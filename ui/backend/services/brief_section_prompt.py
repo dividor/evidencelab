@@ -37,7 +37,7 @@ _LETTERED_GUIDANCE = re.compile(r"(?m)^[ \t]*(?=[a-z][.)][ \t]+)")
 
 class BriefSectionScope(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    selected: list[int] = Field(max_length=1)
+    selected: list[int] = Field(default_factory=list)
 
 
 BRIEF_SECTION_SCOPE: TypeAdapter[BriefSectionScope] = TypeAdapter(BriefSectionScope)
@@ -52,7 +52,9 @@ def brief_child_headings(section: BriefSectionPrompt) -> list[str]:
 
 def brief_introduction_headings(section: BriefSectionPrompt) -> list[str]:
     """Find child headings that need an introduction from this section."""
-    return [] if (section.focus or "").strip() else brief_child_headings(section)
+    return (
+        [] if brief_section_research_focus(section) else brief_child_headings(section)
+    )
 
 
 def _instruction_choices(blocks: list[str]) -> list[str]:
@@ -102,8 +104,6 @@ def apply_brief_section_scope(
     if any(index < 1 or index > len(choices) for index in indices):
         raise ValueError("The Brief planner selected instructions outside the list")
     selected = [text for index, text in enumerate(choices, 1) if index in indices]
-    if brief_introduction_headings(section):
-        selected = [text.splitlines()[0] for text in selected]
     guidance = "\n\n".join(filter(None, (common, *selected)))
     return section.model_copy(update={"instructions": guidance})
 
@@ -237,12 +237,6 @@ def outline_context(section: BriefSectionPrompt) -> str:
         "Keep this section strictly to its own scope: do NOT repeat or pre-empt "
         "material that belongs in the other sections listed above.",
     ]
-    if subs := brief_introduction_headings(section):
-        parts.append(
-            f"This section has sub-sections ({'; '.join(subs)}) — write it as "
-            "a short high-level introduction to the theme and leave the "
-            "detail to those sub-sections."
-        )
     return " ".join(parts)
 
 
@@ -326,6 +320,8 @@ def build_section_prompt(section: BriefSectionPrompt) -> str:
             guidance,
             section.published_after,
         )
+        if section.focus and section.focus.strip():
+            prompt += f" Focus for this section: {section.focus.strip()}"
     else:
         prompt = _generate_prompt(
             scope,

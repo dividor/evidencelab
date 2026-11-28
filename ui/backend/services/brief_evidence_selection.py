@@ -28,7 +28,7 @@ class BriefPassageExcerpts(BaseModel):
     model_config = ConfigDict(extra="forbid")
     citation: int
     subject_line: int
-    finding_lines: list[int] = Field(min_length=1)
+    finding_lines: list[int]
 
 
 class BriefEvidenceSelection(BaseModel):
@@ -141,7 +141,16 @@ async def select_brief_evidence(
             right, right_subject = await select_group(dict(items[middle:]))
             return {**left, **right}, left_subject if left else right_subject
 
-    accepted, subject = await select_group(entries)
+    # Several lines per passage can make a single tool response very large.
+    # Keep the labels stable across batches and check every returned line.
+    items = list(entries.items())
+    accepted = {}
+    subject = ""
+    for start in range(0, len(items), 12):
+        selected, group_subject = await select_group(dict(items[start : start + 12]))
+        accepted.update(selected)
+        if selected or not subject:
+            subject = group_subject
     return (
         {
             label: {**evidence[label], "brief_subject_evidence": quotes[0]}

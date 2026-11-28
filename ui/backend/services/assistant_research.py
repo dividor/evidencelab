@@ -129,7 +129,6 @@ class ResearchState(TypedDict, total=False):
     verified_draft: str
     answer_evidence: dict[int, Passage]
     brief_focus: str | None
-    brief_section_instructions: str | None
 
 
 _Plan = TypeVar("_Plan")
@@ -258,9 +257,8 @@ class ResearchWorkflow:
         started: ResearchState = {"evidence": evidence, "searches": [query]}
         if self.brief_section is not None:
             section = await self._scope_brief(self.brief_section, config)
-            started["query"] = build_section_prompt(section)
+            started["query"] = build_section_prompt(self.brief_section)
             started["brief_focus"] = brief_section_research_focus(section)
-            started["brief_section_instructions"] = section.instructions
         return started
 
     async def _scope_brief(
@@ -497,9 +495,7 @@ class ResearchWorkflow:
                 state,
                 config,
                 {**leading, **evidence},
-                self.brief_section.model_copy(
-                    update={"instructions": state["brief_section_instructions"]}
-                ),
+                self.brief_section,
             )
             return {"draft": section or _NO_EVIDENCE, "structured_brief": True}
         draft = (
@@ -539,7 +535,9 @@ class ResearchWorkflow:
             assignment={
                 "heading": section.outline[section.current].title,
                 "topic": section.topic,
-                "author_guidance": brief_section_research_focus(section),
+                "document_instructions": section.instructions,
+                "section_instructions": section.focus,
+                "target_words": target,
                 "writing_guidance": self.writer,
                 "voice": section.voice_instructions,
                 "introduces": brief_introduction_headings(section),
@@ -602,7 +600,7 @@ class ResearchWorkflow:
         if draft and not editorial_issues:
             return draft
         if not revision:
-            return ""
+            return draft
         edited = await review_remaining_prose(revision, removable, prose_issues)
         if edited:
             return edited

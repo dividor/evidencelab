@@ -54,6 +54,22 @@ def _matrix():
     }
 
 
+@pytest.mark.asyncio
+async def test_judge_call_removes_markdown_around_a_verdict(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from langchain_core.messages import AIMessage
+
+    from utils import llm_factory
+
+    verdict = '{"reason":"Separate country profiles","unmet":["synthesis"],"score":0.4}'
+    model = AsyncMock()
+    model.ainvoke.return_value = AIMessage(content=f"```json\n{verdict}\n```")
+    monkeypatch.setattr(llm_factory, "get_llm", lambda **kwargs: model)
+    raw, _ = await test_runner._judge_call("Assess the section", "nova-2-lite")
+    assert raw == verdict
+
+
 async def test_resolve_case_plan_returns_only_checked_columns():
     active, assertions = _resolve_case_plan(_matrix(), "c1")
     assert active is True

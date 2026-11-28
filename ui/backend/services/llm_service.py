@@ -6,7 +6,6 @@ import html
 import json
 import logging
 import re
-import sys
 import uuid as uuid_mod
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -15,14 +14,8 @@ from jinja2 import Environment, FileSystemLoader
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import HumanMessage, SystemMessage
 
-# Add utils to path for imports
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-from utils.llm_factory import (  # noqa: E402
-    get_llm,
-    message_text,
-    resolve_effective_model_key,
-)
-from utils.tracing import get_trace_recorder  # noqa: E402
+from utils.llm_factory import get_llm, message_text, resolve_effective_model_key
+from utils.tracing import get_trace_recorder
 
 logger = logging.getLogger(__name__)
 
@@ -466,6 +459,10 @@ async def revise_brief_section(
     max_tokens: int | None = None,
     voice_instructions: str | None = None,
     introduces_sub_sections: List[str] | None = None,
+    writing_guide: str | None = None,
+    document_instructions: str | None = None,
+    section_instructions: str | None = None,
+    target_words: int | None = None,
 ) -> tuple[str, Dict[str, Any]]:
     """Surgically revise one brief section's markdown per an instruction.
 
@@ -484,8 +481,14 @@ async def revise_brief_section(
     # revised section verbatim. The user template disables autoescape in-place
     # ({% autoescape false %}), so pass the values as plain strings; unescape
     # entities already baked into stored content by renders predating this fix.
+    from ui.backend.services.brief_section_prompt import brief_section_prompt_default
+
     system_prompt = _brief_revise_system_template.render()
     user_prompt = _brief_revise_user_template.render(
+        writing_guide=writing_guide or brief_section_prompt_default(),
+        document_instructions=document_instructions,
+        section_instructions=section_instructions,
+        target_words=target_words,
         instruction=html.unescape(instruction.strip()),
         content=html.unescape(content),
         voice_instructions=(

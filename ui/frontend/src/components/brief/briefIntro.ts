@@ -1,28 +1,11 @@
 import configJson from '../../config.json';
 
-/**
- * Introduction sections.
- *
- * A top-level heading with sub-headings and no section-specific guidance is
- * written as a short introduction. It frames what the sub-sections examine,
- * but has no headings of its own and none of their detail. The research
- * request carries the sub-headings so the backend prompt applies those rules,
- * the introduction gets its own shorter length, and one that still comes back
- * with headings is re-researched. The length and the number of re-runs are
- * set in config.json (application.brief.introductions). A deployment whose
- * config.json predates the setting, or leaves out one of its values, gets
- * BRIEF_INTRO_DEFAULTS for what is missing; a value that is present but
- * invalid stops the app with an error naming it.
- */
+/** Default length for a parent section with no section or document word target. */
 export interface BriefIntroConfig {
-  // Default length of an introduction that has no length of its own.
   target_words: number;
-  // How many times an introduction that comes back with headings is
-  // re-researched before it is kept, with a warning. 0 turns re-runs off.
-  heading_retries: number;
 }
 
-export const BRIEF_INTRO_DEFAULTS: BriefIntroConfig = { target_words: 120, heading_retries: 1 };
+export const BRIEF_INTRO_DEFAULTS: BriefIntroConfig = { target_words: 120 };
 
 const INTRO_KEY = 'application.brief.introductions';
 
@@ -49,12 +32,6 @@ export const resolveIntroConfig = (raw: unknown): BriefIntroConfig => {
   const settings = raw as Record<string, unknown>;
   return {
     target_words: checkedSetting(settings.target_words, 'target_words', 1, BRIEF_INTRO_DEFAULTS.target_words),
-    heading_retries: checkedSetting(
-      settings.heading_retries,
-      'heading_retries',
-      0,
-      BRIEF_INTRO_DEFAULTS.heading_retries,
-    ),
   };
 };
 
@@ -89,11 +66,7 @@ export const introChildTitles = (sections: OutlineEntry[], id: string, focus?: s
   return focus?.trim() || section?.guidance?.trim() ? [] : subSectionTitles(sections, id);
 };
 
-/**
- * The length a section is written to. The section's own length always wins.
- * Otherwise an introduction uses the introduction length (never longer than
- * the brief's own target), and any other section the brief's target.
- */
+/** Section targets override document targets. Untargeted introductions use the configured length. */
 export const sectionTargetWords = (
   sectionTarget: number | null | undefined,
   subSections: string[],
@@ -101,24 +74,7 @@ export const sectionTargetWords = (
   introTarget: number = BRIEF_INTRO.target_words,
 ): number | null => {
   if (sectionTarget != null) return sectionTarget;
-  if (!subSections.length) return briefTarget;
-  return briefTarget != null ? Math.min(introTarget, briefTarget) : introTarget;
-};
-
-const HEADING_LINE_RE = /^#{1,6}\s+\S/;
-
-/**
- * Heading lines a section wrote into its text. A leading heading (the model
- * often restates the section's own title, which the page already hides) does
- * not count; any other markdown heading does.
- */
-export const extraHeadingLines = (markdown: string): string[] => {
-  const lines = (markdown || '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const body = lines.length && HEADING_LINE_RE.test(lines[0]) ? lines.slice(1) : lines;
-  return body.filter((l) => HEADING_LINE_RE.test(l));
+  return briefTarget ?? (subSections.length ? introTarget : null);
 };
 
 /**

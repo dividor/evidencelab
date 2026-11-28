@@ -97,3 +97,22 @@ async def test_other_bedrock_errors_keep_the_provider_error(code):
 
     assert failure.value is error
     invoke.assert_awaited_once()
+
+
+def test_a_rejected_duplicate_plan_explains_what_the_model_must_change():
+    from ui.backend.services.assistant_research_plan import StreamPlan
+    from ui.backend.services.assistant_structured_response import _result_errors
+
+    duplicate = {"topic": "Hours", "query": "Clinic opening hours"}
+    response = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "submit_result",
+                "id": "plan",
+                "args": {"streams": [duplicate, duplicate], "geographic_scope": ""},
+            }
+        ],
+    )
+    _, errors = _result_errors(response, TypeAdapter(StreamPlan), False)
+    assert any("distinct" in message for _, message in errors)

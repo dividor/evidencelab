@@ -61,7 +61,10 @@ def _result_errors(response: AIMessage, schema: TypeAdapter[_Result], wrapped: b
         return schema.validate_python(arguments["result"] if wrapped else arguments), []
     except ValidationError as exc:
         return None, [
-            (error["loc"], error["type"])
+            (
+                error["loc"],
+                error["msg"] if error["type"] == "value_error" else error["type"],
+            )
             for error in exc.errors(
                 include_input=False, include_context=False, include_url=False
             )

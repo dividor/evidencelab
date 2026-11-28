@@ -59,7 +59,8 @@ def test_brief_defaults_and_reviewer_only_discuss_evidence_gaps_when_assigned(pr
         review = prompts.get_template("brief_prose_check.j2").render(
             system=True, final=final
         )
-        assert "Flag unsolicited commentary" in review
+        expected = "referents are clear" if final else "Apply default writing guidance"
+        assert expected in review
 
 
 @pytest.mark.parametrize("stage", [{}, {"organize": True}, {"contextualize": True}])
@@ -108,9 +109,9 @@ def test_brief_section_prompt_preserves_length_and_introduction_rules(prompts):
     assert "organize headings around findings" in writer.render()
 
     intro = writer.render(**settings, intro_sub_sections=["Financing", "Coverage"])
-    assert "without reproducing their findings" in intro
-    assert "- Financing" in intro and "- Coverage" in intro
-    assert "Keep the introduction to at most about 350 words." in intro
+    assert "Related child sections: Financing, Coverage." in intro
+    assert "approximately 350 words" in intro
+    assert "no headings" not in intro
 
 
 def test_deep_research_instructs_both_stages_to_check_conflicts(prompts):

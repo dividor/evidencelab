@@ -28,6 +28,10 @@ from ui.backend.services.assistant_grounding import (
     numbered_sentences,
     retain_supported_sentences,
 )
+from ui.backend.services.assistant_sentences import (
+    extract_section_labels,
+    restore_section_labels,
+)
 from ui.backend.services.assistant_settings import assistant_prompt_templates
 from ui.backend.services.brief_citation_model import cited_numbers_in_order
 from ui.backend.services.brief_evidence_selection import (
@@ -106,12 +110,7 @@ def _prepare_finding(
         quote = match_key(src.quote)
         if len(quote.split()) < 2 or f" {quote} " not in excerpts.get(src.citation, ""):
             return None
-    if (
-        not key
-        or len(split_sentences(text)) != 1
-        or text.startswith(("#", "-", "*"))
-        or "[" in text
-    ):
+    if not key or len(split_sentences(text)) != 1 or "[" in text:
         return None
     markers = ", ".join(str(label) for label in citations)
     return f"{text} [{markers}].", key, finding.sources
@@ -377,7 +376,6 @@ def _sourced_scope_revision(
     if not (
         revision
         and len(revision) <= 550
-        and not revision.startswith(("#", "-", "*"))
         and "[" not in revision
         and len(split_sentences(revision)) == 1
     ):
@@ -603,6 +601,8 @@ async def write_grounded_brief(
                     subject=subject,
                     writing_guide=writing_guide,
                     voice=section.voice_instructions,
+                    document_guidance=section.instructions,
+                    section_guidance=section.focus,
                     introduces=introduces,
                     evidence=passages,
                     issues=issues,
@@ -616,8 +616,9 @@ async def write_grounded_brief(
             ),
         ]
         reply = await writer.ainvoke(messages, config=config)
+        prose, labels = extract_section_labels(message_text(reply))
         raw, retry_citations = await _match_draft_citations(
-            message_text(reply),
+            prose,
             passages,
             quotes,
             config,
@@ -656,7 +657,7 @@ async def write_grounded_brief(
         if _prefer_section_revision(
             words, written_words, repair_draft, minimum_words, issues
         ):
-            accepted, written_words = candidate, words
+            accepted, written_words = restore_section_labels(candidate, labels), words
         draft_words = len(strip_citation_markers(text).split())
         if attempt == 0 and _exceeds_word_budget(draft_words, target_words):
             repair_draft = _revision_notes(text, selected_sources)

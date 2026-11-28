@@ -68,7 +68,7 @@ def test_saved_snapshot_uses_section_overrides_children_and_complete_outline():
         "Meter",
         "Limitations",
     ]
-    assert intro["assignment"]["target_words"] == saved.introduction_word_target()
+    assert intro["assignment"]["target_words"] == 350
     assert child["assignment"]["target_words"] == 200 and missing
     assert child["assignment"]["instructions"] == "Use SI units."
     assert child["siblings"][0]["content"] == intro["summary"]
@@ -188,11 +188,15 @@ async def test_saved_and_experiment_distinguish_failed_evidence_from_a_judge_tim
 
 
 @pytest.mark.asyncio
-async def test_missing_draft_has_nine_ungraded_results_and_no_passages():
+async def test_missing_draft_has_all_ungraded_results_and_no_passages():
     empty, sid, _ = list(saved.section_inputs(brief_content(), {}))[2]
     checks = await saved.grade_saved_section(empty, 2, False, None)
     rows = claim_rows(empty, checks, sid)
-    assert not rows and len(checks) == 9 and all(c["not_run"] for c in checks)
+    assert (
+        not rows
+        and len(checks) == len(saved.DEFAULT_BRIEF_EXPECTATIONS)
+        and all(c["not_run"] for c in checks)
+    )
     assert saved.section_result(empty, checks, sid, False)["status"] == "error"
 
 

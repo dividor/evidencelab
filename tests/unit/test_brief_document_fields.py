@@ -127,3 +127,26 @@ async def test_unusable_selection_reduces_only_the_affected_request(count, error
         assert list(selected) == list(evidence)
         assert [citation for citation, _ in quotes.values()] == list(evidence)
         assert seen[0] == list(evidence)
+
+
+def test_passages_without_findings_do_not_invalidate_selected_evidence():
+    from ui.backend.services.brief_evidence_selection import (
+        BriefEvidenceSelection,
+        _check_selection,
+    )
+
+    selection = BriefEvidenceSelection.model_validate(
+        {
+            "section_subject": "Clinic opening hours",
+            "passages": [
+                {"citation": 1, "subject_line": 0, "finding_lines": []},
+                {"citation": 2, "subject_line": 0, "finding_lines": [1]},
+            ],
+        }
+    )
+    selected, issues = _check_selection(
+        selection,
+        {1: ["Survey"], 2: ["Clinic schedule", "Weekday hours are 08:00 to 16:00."]},
+    )
+    assert selected == {2: ["Clinic schedule", "Weekday hours are 08:00 to 16:00."]}
+    assert issues == []

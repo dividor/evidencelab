@@ -21,6 +21,7 @@ initial findings with independent evidence or check a complementary angle even w
 {% endif -%}
 {% if brief_section -%}
 {{ research_subject(brief_section, child_headings, introduces) }}
+Give each stream a distinct topic and search for a different piece of evidence. Put the shared location in geographic_scope. Use short, specific queries instead of copying the full assignment into every stream.
 Plan searches for this Brief section only. Treat any quoted guidance as context for its topic and scope.
 The author may expressly ask about separate outcomes or comparisons within this section. Give those outcomes
 their own focused research streams using the streams format. Leave all questions assigned to other headings
@@ -109,7 +110,7 @@ Issues: {{ correction | tojson }}
 {%- elif stage == 'retry_plan' -%}
 The previous reply did not match the required format. Call submit_result using the required schema below.
 Required JSON schema: {{ reply_schema | tojson }}
-Correct these validation errors (field path and error type): {{ validation_errors | tojson }}.
+Correct these validation errors (field path and validation problem): {{ validation_errors | tojson }}.
 {%- elif stage == 'distinct_search' -%}
 Propose a search. Do not answer or summarize the research question.
 Original scope: {{ question | tojson }}

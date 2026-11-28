@@ -160,7 +160,10 @@ async def run_research(
             issues = prose(messages[-1].content) if prose is not None else []
             return AIMessage(
                 content=json.dumps(
-                    issues if isinstance(issues, dict) else {"issues": issues}
+                    {
+                        **{"verdict": "revise" if issues else "accept"},
+                        **(issues if isinstance(issues, dict) else {"issues": issues}),
+                    }
                 )
             )
         if messages[0].content.startswith("Check whether the proposed answer"):
@@ -526,13 +529,13 @@ async def test_brief_search_planning_is_scoped_and_only_the_writer_gets_the_full
     for focus in (selection_focus, writing_focus):
         assert heading in focus and guidance in focus
         assert brief_section.focus in focus
-        assert other_question not in focus and excluded_heading not in focus
+        assert other_question in focus and excluded_heading not in focus
     assert heading in scope_verifier and excluded_heading in scope_verifier
     assert (
         "Search AI Summary prompt"
         not in llm.ainvoke.await_args_list[4].args[0][0].content
     )
-    assert other_question not in writer and other_question not in verifier
+    assert other_question in writer and other_question in verifier
     assert (
         next(event["token"] for event in events if event["type"] == "token") == answer
     )
@@ -1060,7 +1063,7 @@ async def test_brief_revises_a_short_draft_as_one_paragraph_and_rechecks_each_se
     ]
     assert len(drafts) == 2 and "complete revised section" in drafts[-1]
     assert (
-        'Writing guidance: "Report independent findings without extra headings."'
+        'a choice open): "Report independent findings without extra headings."'
         in drafts[0]
     )
     assert lead in drafts[-1]
@@ -2267,7 +2270,7 @@ async def test_brief_scope_reviewer_knows_which_headings_belong_under_an_introdu
         for call in llm.ainvoke.await_args_list
         if call.args[0][0].content.startswith("Write the prose of one section")
     )
-    assert 'This section opens these subheadings: ["Packaging", "Temperature"]' in draft
+    assert "Related child sections: Packaging, Temperature" in draft
     assert next(e["token"] for e in events if e["type"] == "token") == f"{finding} [1]."
 
 
