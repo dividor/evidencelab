@@ -38,6 +38,7 @@ from ui.backend.services.group_settings import CITATION_CHECK_DEFAULT, user_grou
 from ui.backend.services.llm_choice import (
     BRIEF,
     CITATION_CHECK,
+    EMBEDDING,
     combo_default,
     config_defaults,
     run_combo,
@@ -196,6 +197,18 @@ async def _anext_or_stop(ait):
 # ---------------------------------------------------------------------------
 # Streaming chat helpers
 # ---------------------------------------------------------------------------
+
+
+async def _group_search_settings(body: AssistantChatRequest, user, session):
+    search_kwargs = (
+        body.search_settings.model_dump(exclude_none=True)
+        if body.search_settings
+        else {}
+    )
+    embedding = await user_group_choice(session, user, EMBEDDING)
+    if embedding:
+        search_kwargs["embedding_model"] = embedding
+    return search_kwargs or None
 
 
 def _research_input(body: AssistantChatRequest) -> tuple[str, str | None]:
@@ -379,16 +392,13 @@ async def stream_assistant_chat(
         check_citations, user, session, body.model_combo
     )
 
+    search_kwargs = await _group_search_settings(body, user, session)
+
     async def event_generator():
         thread_id = body.thread_id
         last_synthesis = ""
         last_sources = None
         try:
-            search_kwargs = (
-                body.search_settings.model_dump(exclude_none=True)
-                if body.search_settings
-                else None
-            )
             ait = stream_research_response(
                 query=research_query,
                 initial_search_query=initial_search_query,

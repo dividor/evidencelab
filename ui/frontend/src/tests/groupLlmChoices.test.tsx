@@ -35,6 +35,7 @@ const DEFAULTS = { summary: NOVA_LITE, brief: NOVA_LITE, judge: 'nova-pro', cita
 
 const serve = (settings: Record<string, unknown> | null) => {
   mockedAxios.get.mockImplementation((url: string) => {
+    if (url.endsWith('/config/models')) return Promise.resolve({ data: [{ name: 'cohere1536', description: 'Cohere Embed v4 (1536 dimensions)' }] });
     if (url.endsWith('/config/llms')) return Promise.resolve({ data: LLMS });
     if (url.endsWith('/config/llm-defaults')) return Promise.resolve({ data: DEFAULTS });
     return Promise.resolve({ data: [group(settings)] });
@@ -75,6 +76,7 @@ describe('Group Settings > LLMs', () => {
     render(<GroupSettingsManager />);
     await openLlmsTab();
 
+    fireEvent.change(screen.getByLabelText('Search embedding model'), { target: { value: 'cohere1536' } });
     fireEvent.change(screen.getByLabelText('Search AI summary'), { target: { value: 'nova-pro' } });
     fireEvent.change(screen.getByLabelText('Evaluation judge'), { target: { value: SONNET } });
     fireEvent.change(screen.getByLabelText('Automatic citation check'), { target: { value: 'nova-pro' } });
@@ -82,7 +84,7 @@ describe('Group Settings > LLMs', () => {
 
     await waitFor(() =>
       expect(mockedAxios.patch).toHaveBeenCalledWith('/api/groups/g1', {
-        search_settings: { rerank: false, summaryModel: 'nova-pro', judgeModel: SONNET, citationCheckModel: 'nova-pro' },
+        search_settings: { rerank: false, embeddingModel: 'cohere1536', summaryModel: 'nova-pro', judgeModel: SONNET, citationCheckModel: 'nova-pro' },
         summary_prompt: '',
       }),
     );

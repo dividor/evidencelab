@@ -201,6 +201,7 @@ class SearchSettings(BaseModel):
     # Group Settings > LLMs: supported_llms keys that override config.json's
     # model for the search AI summary, Briefs and evaluation judging
     # (ui.backend.services.llm_choice).
+    embeddingModel: Optional[str] = None
     summaryModel: Optional[str] = None
     briefModel: Optional[str] = None
     judgeModel: Optional[str] = None
