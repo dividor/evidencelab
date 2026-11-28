@@ -61,7 +61,9 @@ The `application` section controls global behavior:
 
 Evidence Lab maintains three model registries. Each entry uses a short nickname as its key.
 
-> **Plan your models upfront.** When the pipeline first indexes a datasource, Qdrant creates vector collections with named slots for each embedding model listed in the datasource's `dense_models` array. These slots are fixed at collection creation time — **adding a new embedding model later requires a full re-ingest** of all documents for that datasource. Define all the embedding models you may want to use (even if you don't plan to use them immediately) in `supported_embedding_models` and include them in your datasource's `dense_models` list before your first pipeline run.
+The registry defines each embedding model and vector size. A datasource's `pipeline.index.dense_models` selects which models the pipeline indexes and which named vector fields it creates for new collections.
+
+On Qdrant 1.18 or later, you can add a named vector to existing chunk and document collections in place. Add the field, embed the existing text with the new model, and write the results to that field with Qdrant’s update-vectors operation. Keep indexing new records with both models while you populate the field. Once you verify coverage, you can select the new model for search. [Qdrant migration guide](https://qdrant.tech/documentation/tutorials-operations/embedding-model-migration/)
 
 #### Embedding Models (`supported_embedding_models`)
 
@@ -190,9 +192,11 @@ The stock `config.json` includes Bedrock models and an **AWS Bedrock** model com
 
 Evidence Lab calls Bedrock with the standard AWS credentials: `AWS_REGION` plus `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` for temporary credentials) in `.env`, or the task role when running on Amazon ECS. The credentials need permission for `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`.
 
+The registry also defines six Cohere slots for Bedrock. Embed v4 uses `aws_cohere_embed_v4` for 1024 dimensions and the suffixes `_256`, `_512` and `_1536` for its other sizes. Embed English v3 and Embed Multilingual v3 each use 1024 dimensions. The current Bedrock embedding client supports Titan only. Indexing and searching with these Cohere entries requires Cohere support in that client.
+
 Model availability differs by region. Check what your region offers with `aws bedrock list-foundation-models --region <region>`, then adjust the entries:
 
-- **Embedding:** Titan Text Embeddings V2 is offered in most regions. Embedding models cannot be changed after a data source is indexed.
+- **Embedding:** Titan Text Embeddings V2 is offered in most regions.
 - **LLM:** Nova 2 Lite is called through an inference profile whose prefix matches your region's geography: `us.` in the United States, `eu.` in Europe, `apac.` in Asia Pacific. Other Bedrock chat models work the same way: add them to `supported_llms` with `"provider": "aws_bedrock"` and their model or inference profile ID, and give each a `price_per_million` for your region (the stock entries carry Ohio, `us-east-2`, list prices from November 2026). A model with no price shows no cost, and the daily AI limit can't count it. Anthropic models need the account's one-time Anthropic use-case form, in the Bedrock console, before the first call; until then Bedrock refuses them with "Model use case details have not been submitted for this account".
 - **Reranker:** rerank models are offered in only a few regions, so set `region` to one near you. Amazon Rerank 1.0 is offered in `us-west-2`, `ca-central-1`, `eu-central-1` and `ap-northeast-1`; Cohere Rerank 3.5 in those and `us-east-1` ([AWS's list](https://docs.aws.amazon.com/bedrock/latest/userguide/rerank-supported.html)). Amazon Rerank is Amazon's own model. Cohere Rerank is sold through AWS Marketplace, so your account must accept Cohere's terms before the first call; to use it instead, name `cohere-rerank-3.5-bedrock` as the combo's `reranker_model`.
 
