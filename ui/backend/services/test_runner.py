@@ -438,6 +438,7 @@ _GROUP_SETTING_MAP = {
 # Group Settings > LLMs: the group's models override the model combo's. Kept
 # apart from _GROUP_SETTING_MAP, whose keys are search settings with a UI default.
 _GROUP_MODEL_MAP = {
+    "embeddingModel": "embedding_model",
     "summaryModel": "summary_model",
     "judgeModel": "judge_model",
 }
