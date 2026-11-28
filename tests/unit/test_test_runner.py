@@ -156,6 +156,7 @@ async def test_effective_config_explicit_value_overrides_combo(monkeypatch):
 
 async def test_group_settings_to_config_maps_keys_and_serializes():
     settings = {
+        "embeddingModel": "cohere1536",
         "rerank": True,
         "denseWeight": 0.7,
         "sectionTypes": ["findings", "recommendations"],
@@ -163,6 +164,7 @@ async def test_group_settings_to_config_maps_keys_and_serializes():
         "minChunkSize": 100,
     }
     out = _group_settings_to_config(settings)
+    assert out["embedding_model"] == "cohere1536"
     assert out["rerank"] is True
     assert out["dense_weight"] == 0.7
     assert out["min_chunk_size"] == 100

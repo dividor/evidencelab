@@ -48,17 +48,9 @@ def _normalize_datetimes(value: Any) -> Any:
 
 
 def _swap_internal_host(host: str) -> str:
-    if "://db" in host or "://qdrant" in host or host == "db" or host == "qdrant":
-        logger.debug(
-            "Detected internal Qdrant host '%s'. Swapping to 'localhost'.", host
-        )
-        host = host.replace("://db", "://localhost")
-        host = host.replace("://qdrant", "://localhost")
-        if host == "db":
-            host = "localhost"
-        if host == "qdrant":
-            host = "localhost"
-    return host
+    if host in {"db", "qdrant"}:
+        return "localhost"
+    return host.replace("://db", "://localhost").replace("://qdrant", "://localhost")
 
 
 def _normalize_qdrant_url(host: str) -> str:
@@ -78,7 +70,11 @@ def _split_qdrant_url(host: str) -> tuple[str, str | None]:
 
 class Database:
     def __init__(
-        self, data_source: Optional[str] = None, *, create_indexes: bool = True
+        self,
+        data_source: Optional[str] = None,
+        *,
+        create_indexes: bool = True,
+        existing_only: bool = False,
     ):
         """
         Initialize database connection with optional data source isolation.
@@ -96,7 +92,8 @@ class Database:
         self.documents_collection = f"documents_{sanitized_source}"
         self.chunks_collection = f"chunks_{sanitized_source}"
         self.pg = PostgresClient(source)
-        self.pg.ensure_sidecar_tables()
+        if not existing_only:
+            self.pg.ensure_sidecar_tables()
 
         # Get Qdrant configuration
         host = os.getenv("QDRANT_HOST", "http://qdrant:6333")
@@ -141,6 +138,8 @@ class Database:
             self.documents_collection,
             self.chunks_collection,
         )
+        if existing_only:
+            return
         self.init_collections()
         if create_indexes:
             self.create_payload_indexes()  # Automatically create indexes for faceting

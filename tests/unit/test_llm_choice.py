@@ -437,3 +437,41 @@ async def test_checker_inherits_the_run_judge_unless_explicitly_selected(
 def test_unknown_run_combo_is_rejected():
     with pytest.raises(HTTPException, match="Unknown model combo"):
         llm_choice.run_combo("missing")
+
+
+def test_group_embedding_model_uses_vector_registry_and_group_precedence(monkeypatch):
+    monkeypatch.setattr(
+        llm_choice.db_config, "DB_VECTORS", {"cohere1536": {}, "titan": {}}
+    )
+    groups = [
+        _group("Analysts", embeddingModel="cohere1536"),
+        _group("Default", embeddingModel="titan"),
+    ]
+    llm_choice.validate_group_model_choices(groups[0].search_settings)
+    assert llm_choice.group_choice(groups, llm_choice.EMBEDDING) == "cohere1536"
+    assert llm_choice.group_choice([], llm_choice.EMBEDDING) is None
+    with pytest.raises(HTTPException) as exc:
+        llm_choice.validate_group_model_choices({"embeddingModel": "nova-pro"})
+    assert exc.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_group_embedding_overrides_assistant_and_brief_search(monkeypatch):
+    from ui.backend.auth.schemas import AssistantChatRequest
+    from ui.backend.routes import assistant
+
+    monkeypatch.setattr(llm_choice.db_config, "DB_VECTORS", {"cohere1536": {}})
+
+    async def groups(session, user_id):
+        return [_group("Analysts", embeddingModel="cohere1536")]
+
+    monkeypatch.setattr(group_settings_module, "user_groups", groups)
+    body = AssistantChatRequest(
+        query="test", search_settings={"embedding_model": "titan"}
+    )
+    result = await assistant._group_search_settings(
+        body, SimpleNamespace(id="u1"), object()
+    )
+    assert result["embedding_model"] == "cohere1536"
+    result = await assistant._group_search_settings(body, None, None)
+    assert result["embedding_model"] == "titan"

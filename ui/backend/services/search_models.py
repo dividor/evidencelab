@@ -285,7 +285,9 @@ def _init_dense_model(vector_name: str, vec_config: Dict[str, Any]) -> Any:
 
     if source == "aws_bedrock":
         return BedrockEmbeddingClient(
-            model_id=str(model_id), dimensions=vec_config.get("size")
+            model_id=str(model_id),
+            dimensions=vec_config.get("size"),
+            input_type="search_query",
         )
 
     if source == "openai":

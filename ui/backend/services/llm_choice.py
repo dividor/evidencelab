@@ -27,6 +27,7 @@ SUMMARY = "summary"
 BRIEF = "brief"
 JUDGE = "judge"
 CITATION_CHECK = "citation_check"
+EMBEDDING = "embedding"
 
 # The search_settings key each job's group choice is stored under.
 JOB_SETTING: Dict[str, str] = {
@@ -34,6 +35,7 @@ JOB_SETTING: Dict[str, str] = {
     BRIEF: "briefModel",
     JUDGE: "judgeModel",
     CITATION_CHECK: "citationCheckModel",
+    EMBEDDING: "embeddingModel",
 }
 
 # What each job is called in messages.
@@ -42,6 +44,7 @@ JOB_LABEL: Dict[str, str] = {
     BRIEF: "Briefs",
     JUDGE: "evaluation judging",
     CITATION_CHECK: "automatic citation checking",
+    EMBEDDING: "search embeddings",
 }
 
 
@@ -53,17 +56,20 @@ def validate_group_model_choices(settings: Optional[Dict[str, Any]]) -> None:
     """
     if not settings:
         return
-    for key in JOB_SETTING.values():
+    for job, key in JOB_SETTING.items():
         value = settings.get(key)
         if value is None:
             continue
-        if not isinstance(value, str) or value not in db_config.SUPPORTED_LLMS:
-            listed = ", ".join(db_config.SUPPORTED_LLMS) or "none"
+        registry = (
+            db_config.DB_VECTORS if job == EMBEDDING else db_config.SUPPORTED_LLMS
+        )
+        if not isinstance(value, str) or value not in registry:
+            listed = ", ".join(registry) or "none"
             raise HTTPException(
                 status_code=422,
                 detail=(
                     f"{key} must be one of the models in config.json's "
-                    f"supported_llms ({listed}); got {value!r}"
+                    f"model registry ({listed}); got {value!r}"
                 ),
             )
 
@@ -81,7 +87,10 @@ def group_choice(groups: Sequence[Any], job: str) -> Optional[str]:
         value = (group.search_settings or {}).get(key)
         if not value:
             continue
-        if value not in db_config.SUPPORTED_LLMS:
+        registry = (
+            db_config.DB_VECTORS if job == EMBEDDING else db_config.SUPPORTED_LLMS
+        )
+        if value not in registry:
             logger.error(
                 "Group %r chooses %r for %s, which config.json does not list",
                 group.name,
@@ -155,4 +164,4 @@ def run_combo(name: Optional[str]) -> Dict[str, Any]:
 def config_defaults() -> Dict[str, Optional[str]]:
     """config.json's model for each job, in the default model combo."""
     combo = default_combo()
-    return {job: combo_default(job, combo) for job in JOB_SETTING}
+    return {job: combo_default(job, combo) for job in JOB_SETTING if job != EMBEDDING}

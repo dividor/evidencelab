@@ -124,3 +124,7 @@ export function useGroupDefaults(
 
   return groupDefaults;
 }
+
+export function groupSearchModel(settings: EffectiveSettings | undefined, requested: string | null) {
+  return settings?.embeddingModel || requested;
+}
