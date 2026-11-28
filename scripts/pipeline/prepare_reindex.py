@@ -12,7 +12,13 @@ embedding model. This script:
        python -m pipeline.orchestrator --data-source <name> --skip-download \\
            --skip-scan --skip-parse --skip-summarize --skip-tag
 
-Usage:
+To add a named Cohere vector in place, use --add-model. Existing vectors and
+payloads are preserved. Only chunks missing the selected vector are embedded.
+
+    python -m scripts.pipeline.prepare_reindex --data-source wfp \
+        --add-model aws_cohere_embed_v4_1536 [--dry-run]
+
+Full rebuild usage:
     python scripts/pipeline/prepare_reindex.py --data-source wfp [--dry-run]
 
 --dry-run counts the documents and changes nothing.
@@ -22,7 +28,10 @@ import argparse
 import time
 from typing import Callable
 
+from pipeline.db import DB_VECTORS
 from pipeline.db.database import Database
+from pipeline.utilities.embedding_service import EmbeddingService
+from scripts.pipeline.add_embedding_vectors import add_embedding_vectors
 
 FROM_STATUS = "indexed"
 TO_STATUS = "tagged"
@@ -69,7 +78,24 @@ def main() -> None:
     parser.add_argument(
         "--dry-run", action="store_true", help="count only; change nothing"
     )
+    parser.add_argument(
+        "--add-model",
+        choices=sorted(DB_VECTORS),
+        help="Add missing Cohere vectors in place and preserve existing data.",
+    )
     args = parser.parse_args()
+    if args.add_model:
+        cfg = DB_VECTORS[args.add_model]
+        if not cfg["model_id"].startswith("cohere.embed"):
+            parser.error("--add-model requires a Cohere embedding model")
+        db = Database(data_source=args.data_source, existing_only=True)
+        embedder = (
+            None if args.dry_run else EmbeddingService().get_model(args.add_model)
+        )
+        add_embedding_vectors(
+            db, args.add_model, cfg["size"], embedder, dry_run=args.dry_run
+        )
+        return
     prepare_reindex(args.data_source, dry_run=args.dry_run)
 
 
