@@ -1,9 +1,9 @@
 import asyncio
 import os
 import time
-from typing import Any, Dict, List, Optional, Union
+from typing import Annotated, Any, Dict, List, Optional, Union
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from qdrant_client.http import models as qmodels
 
@@ -14,8 +14,10 @@ from pipeline.db import (
     resolve_data_source,
 )
 from pipeline.utilities.text_cleaning import clean_text
+from ui.backend.auth.optional_user import optional_session, resolve_optional_user
 from ui.backend.routes.highlight import infer_paragraphs_from_bboxes
 from ui.backend.schemas import Facets, FacetValue, SearchResponse, SearchResult
+from ui.backend.services.llm_choice import EMBEDDING, user_group_choice
 from ui.backend.services.search import (
     get_search_facets,
     scroll_filtered_chunks,
@@ -904,6 +906,8 @@ async def search(
         description="Comma-separated core field names to boost (e.g. 'country,organization'). "
         "Each field gets a 0.5 weight multiplier.",
     ),
+    user: Annotated[Any, Depends(resolve_optional_user)] = None,
+    session: Annotated[Any, Depends(optional_session)] = None,
 ):
     """
     Perform semantic search over document chunks.
@@ -914,6 +918,7 @@ async def search(
 
     t_start = time.time()
     source = resolve_data_source(data_source if isinstance(data_source, str) else None)
+    model = await user_group_choice(session, user, EMBEDDING) or model
     db = get_db_for_source(source)
     pg = get_pg_for_source(source)
 
