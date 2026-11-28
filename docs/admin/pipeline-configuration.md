@@ -192,7 +192,7 @@ The stock `config.json` includes Bedrock models and an **AWS Bedrock** model com
 
 Evidence Lab calls Bedrock with the standard AWS credentials: `AWS_REGION` plus `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` for temporary credentials) in `.env`, or the task role when running on Amazon ECS. The credentials need permission for `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`.
 
-The registry also defines six Cohere slots for Bedrock. Embed v4 uses `aws_cohere_embed_v4` for 1024 dimensions and the suffixes `_256`, `_512` and `_1536` for its other sizes. Embed English v3 and Embed Multilingual v3 each use 1024 dimensions. The current Bedrock embedding client supports Titan only. Indexing and searching with these Cohere entries requires Cohere support in that client.
+The registry also defines six Cohere slots for Bedrock. Embed v4 uses `aws_cohere_embed_v4` for 1024 dimensions and the suffixes `_256`, `_512` and `_1536` for its other sizes. Embed English v3 and Embed Multilingual v3 each use 1024 dimensions. The Bedrock client uses the document input type for indexing and the query input type for search.
 
 Model availability differs by region. Check what your region offers with `aws bedrock list-foundation-models --region <region>`, then adjust the entries:
 
@@ -630,3 +630,13 @@ Evidence Lab validates your configuration at startup:
 - **Taxonomy templates** — each configured taxonomy must have matching Jinja2 prompt templates in the `prompts/` directory
 
 Invalid configuration raises a `ValueError` and prevents the application from starting, so you'll catch errors early rather than encountering them mid-pipeline.
+
+### Add Cohere vectors to an existing index
+
+From the pipeline image, count the chunks missing multilingual Embed v4 vectors at 1536 dimensions:
+
+```sh
+python -m scripts.pipeline.prepare_reindex --data-source wfp --add-model aws_cohere_embed_v4_1536 --dry-run
+```
+
+When ready, run the same command with `--add-model` and omit `--dry-run`. Keep `--add-model` on every invocation for this operation. The command adds the named field to both existing collections and embeds the saved PostgreSQL text for each missing chunk. Document points hold metadata. A retry skips chunks that already have the field. The final count must show zero missing chunks before switching a group. Include the chosen model alongside Titan in the datasource’s `pipeline.index.dense_models` for subsequent ingestion.
