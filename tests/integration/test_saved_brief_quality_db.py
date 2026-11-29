@@ -159,7 +159,15 @@ async def test_saved_and_historical_check_remain_distinct_after_an_edit(
     assert check.summary_stats["section_counts"] == {"pass": 0, "fail": 1, "error": 0}
     [result] = check.section_results
     assert result["actual_output"]["summary"] == "Output rose [1]. Losses tripled."
-    assert len(result["assertion_results"]) == 9
+    assert [check["type"] for check in result["assertion_results"]] == [
+        "brief_structure",
+        "brief_length",
+        "brief_overlap",
+        "brief_factual",
+        "brief_relevance",
+        "brief_voice",
+        "brief_writing",
+    ]
     assert not check.passages
     claims = check_rows(check)
     assert [r["verdict"] for r in claims] == ["supported", "unsupported"]

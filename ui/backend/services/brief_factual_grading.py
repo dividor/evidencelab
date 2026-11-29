@@ -5,7 +5,11 @@ from starlette.concurrency import run_in_threadpool
 
 from ui.backend.services.assistant_settings import assistant_prompt_templates
 from ui.backend.services.brief_experiment_claims import brief_claim_evidence
-from ui.backend.services.citation_fidelity import locate_quote, quotable_text
+from ui.backend.services.citation_fidelity import (
+    locate_quote,
+    quotable_text,
+    strip_inline_markdown,
+)
 
 
 class SupportingQuote(BaseModel):
@@ -80,7 +84,9 @@ def _claim_inputs(output):
             claims.append(
                 dict(
                     claim=len(claims) + 1,
-                    text="".join(p["text"] for p in claim["parts"]),
+                    text=strip_inline_markdown(
+                        "".join(p["text"] for p in claim["parts"])
+                    ),
                     citations=labels,
                 )
             )
@@ -231,7 +237,9 @@ async def grade_factual_claims(output, rubric, model):
         batch = claims[start : start + 8]
         context = dict(
             rubric=rubric,
-            draft=output["summary"],
+            draft="\n".join(
+                strip_inline_markdown(line) for line in output["summary"].splitlines()
+            ),
             guidance={
                 k: v
                 for k, v in output.get("reference_standard", {}).items()

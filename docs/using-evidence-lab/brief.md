@@ -93,12 +93,9 @@ Each researched section shows its word count next to its heading, and the line u
 
 #### Introductions to sub-headings
 
-A top-level heading that has sub-headings is written as a short **introduction**: it frames the theme and says what each sub-heading goes on to examine, and leaves the findings to the sub-sections. It never adds headings of its own, and it does not cover in detail what its sub-headings will.
+A top-level heading can introduce its sub-headings or answer a question of its own. The Brief writer follows the default writing prompt, the document instructions and the section instructions. More specific instructions take precedence. The writer also receives the selected voice and tone.
 
-- **Length** — an introduction inherits the smaller of the brief’s target and the introduction default (normally 120 words). A target you set directly on the introduction takes precedence. Administrators can change the default length (`target_words`) and the number of automatic re-runs (`heading_retries`) in `config.json` under `application.brief.introductions`; if the setting is left out, 120 words and one re-run are used.
-- **Order** — **Start deep research** and **Regenerate All** write each heading's sub-sections first and its introduction last, so the introduction can point to what the sub-sections actually say.
-- **Headings** — if an introduction still comes back with headings of its own, it is researched again automatically (once by default). If it still has them after that, it is kept as written, with a warning on the section and a note in its **Section History**, so you can edit them out or choose **Regenerate** under **Ask AI**.
-- **Edits** — **Edit** and **Get Updates** preserve the section's role as an introduction.
+**Start deep research** and **Regenerate All** write the sub-sections before the parent so it can draw on their findings. The section word target takes precedence over the document target. When neither has a target, introductions use the default length in `application.brief.introductions.target_words` (normally 120 words).
 
 #### How a section is drafted and revised
 

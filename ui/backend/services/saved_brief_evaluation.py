@@ -45,7 +45,7 @@ async def version_profiles(session, content, version_time):
     }
 
 
-def section_inputs(content, profiles):
+def section_inputs(content, profiles, writing_guidance=None):
     visible = {s["id"]: s for s in researched_sections(content)}
     sections = content.get("sections", [])
     outline = [
@@ -73,6 +73,7 @@ def section_inputs(content, profiles):
             heading_number=numbers[i],
             child_headings=[s["title"] for s in children],
             outline_headings=[s["title"] for s in outline],
+            writing_guidance=writing_guidance,
             instructions=content.get("instructions"),
             guidance=section.get("guidance") or "",
             target_words=section_word_target(

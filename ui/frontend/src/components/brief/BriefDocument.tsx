@@ -167,17 +167,6 @@ export const UnresolvedCitationsWarning: React.FC<{
   );
 };
 
-// An introduction (a top-level heading with sub-headings) that kept headings of
-// its own after its re-runs; see briefIntro.ts.
-export const IntroHeadingWarning: React.FC<{ headings?: number }> = ({ headings }) =>
-  headings ? (
-    <div className="brief-section-warning" role="status">
-      This introduction still has {headings} heading{headings === 1 ? '' : 's'} of its own after
-      re-running. An introduction should frame its sub-sections without headings: edit them out, or
-      choose Regenerate under Ask AI.
-    </div>
-  ) : null;
-
 // A textarea for editing a section's heading guidance / regenerating, shown for
 // both pending sections (research with guidance) and done sections (re-research).
 
@@ -750,7 +739,6 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
         />
       )}
 
-      <IntroHeadingWarning headings={isDone ? section.introHeadingWarning : undefined} />
       {isDone && (
         <UnresolvedCitationsWarning
           unresolved={section.unresolved}

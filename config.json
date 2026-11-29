@@ -15,8 +15,7 @@
         "tolerance": 0.25
       },
       "introductions": {
-        "target_words": 120,
-        "heading_retries": 1
+        "target_words": 120
       },
       "versions": {
         "merge_minutes": 5
