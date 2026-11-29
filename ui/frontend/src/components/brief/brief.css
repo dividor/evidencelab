@@ -4122,6 +4122,11 @@
   .brief-doc-header-actions { margin: -20px -18px 20px; padding: 12px 6px; }
 }
 
+@media (max-width: 360px) {
+  .brief-doc-header-actions > .brief-action-menu > button svg:last-child { width: 12px; }
+  .brief-doc-header-actions > .brief-action-menu > button { padding-inline: 3px; gap: 2px; }
+}
+
 .brief-expanded-actions { display: contents; }
 .brief-expanded-actions button, .brief-secondary-start > .brief-ai-primary { min-height: 44px; border-radius: .35rem; font: 600 13px var(--font-heading); }
 .brief-doc-header-actions > button,

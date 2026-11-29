@@ -42,7 +42,7 @@ export function DocumentAiActions({ actions, disabled, compact }: {
 
 export function BriefDocumentActions({ actions, compact }: { actions: BriefAction[]; compact: boolean }) {
   if (!actions.length) return null;
-  if (compact) return <BriefActionMenu label="More actions" buttonText="More"
+  if (compact) return <BriefActionMenu label="More Actions" buttonText="More Actions"
     buttonClass="brief-regen-all brief-more-actions" actions={actions} />;
   return <div className="brief-expanded-actions">
     <div className="brief-secondary-start"><ActionButtons actions={actions.filter(action => action.align !== 'end')} /></div>
