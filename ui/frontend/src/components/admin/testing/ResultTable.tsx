@@ -1,4 +1,3 @@
-import { SavedBriefLink } from './SavedBriefLink';
 import React, { useState } from 'react';
 import type { TestResult } from '../../../types/testing';
 import { formatMs, formatScore, prettyJson } from './testingFormat';
@@ -183,15 +182,15 @@ function TemplateSettings({ assignment }: { assignment?: Record<string, unknown>
   </details>;
 }
 
-export const BriefSectionTitle = ({ template, heading, number, briefId }: SectionLabel) => (
+export const BriefSectionTitle = ({ template, heading, number }: { template: string; heading: string; number?: string }) => (
   <td className="testing-brief-section-title" title={[`${template} ·`, number, heading].filter(Boolean).join(' ')}>
-    <strong>{number && <span className="testing-heading-number">{number} </span>}{heading}</strong><small>{briefId ? <SavedBriefLink id={briefId} title={template} /> : template}</small>
+    <strong>{number && <span className="testing-heading-number">{number} </span>}{heading}</strong><small>{template}</small>
   </td>
 );
 
-export function RemainingSections({ sections, briefId }: { sections?: SectionLabel[]; briefId?: string }) {
+export function RemainingSections({ sections }: { sections?: SectionLabel[] }) {
   return <>{sections?.map((section, index) => (
-    <tr key={section.number || index}><td /><BriefSectionTitle {...section} briefId={briefId} />
+    <tr key={section.number || index}><td /><BriefSectionTitle {...section} />
       <td>{index === 0 ? 'Running' : 'Queued'}</td><td colSpan={5} /></tr>
   ))}</>;
 }
@@ -205,7 +204,7 @@ const ResultToggle = ({expanded, label}: {expanded: boolean; label: string}) => 
   </td>
 );
 
-type SectionLabel = { briefId?: string; template: string; heading: string; number?: string };
+type SectionLabel = { template: string; heading: string; number?: string };
 type ResultData = Pick<TestResult, 'factual_claim_mean_score' | 'factual_claim_pass_rate' | 'status' | 'actual_output' | 'brief_evidence' | 'score' | 'latency_ms' | 'error_message' | 'assertion_results'>;
 
 function Expectations({ result, template }: { result: ResultData; template: boolean }) {

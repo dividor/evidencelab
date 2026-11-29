@@ -1,4 +1,3 @@
-import { SavedBriefLink } from './SavedBriefLink';
 import { WanderingSpinner } from '../../WanderingSpinner';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
@@ -178,7 +177,7 @@ const BriefCheckList: React.FC<BriefCheckListProps> = ({ modelCombo, onOpenCheck
                     onClick={() => last && onOpenCheck(last)}
                   >
                     <td className="testing-brief-section-title" title={b.title}>
-                      <strong><SavedBriefLink id={b.id} title={b.title} /></strong>
+                      <strong>{b.title}</strong>
                       <small>{b.data_source}</small>
                       {b.access === 'shared' && <span className="testing-config-badge">shared</span>}
                     </td>

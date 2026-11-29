@@ -96,12 +96,8 @@ describe('BriefTestingManager', () => {
     expect(screen.getByRole('region', { name: 'Saved briefs table' })).toContainElement(screen.getByRole('table'));
     expect(screen.queryByLabelText('Judge model combo')).toBeNull();
     expect(screen.queryByText(/summarisation model/)).toBeNull();
-    const link = screen.getByRole('link', { name: BRIEF_TITLE });
-    expect(link).toHaveAttribute('href', '/brief/b1');
-    expect(link).toHaveAttribute('target', '_blank');
-    fireEvent.click(link);
-    expect(screen.getByRole('table')).toBeVisible();
-    fireEvent.click(screen.getByText('Jan'));
+    expect(screen.queryByRole('link', { name: BRIEF_TITLE })).toBeNull();
+    fireEvent.click(screen.getByText(BRIEF_TITLE));
     await waitFor(() => expect(screen.getByRole('button', { name: /Briefs/ })).toBeInTheDocument());
   });
 });
@@ -157,7 +153,9 @@ describe('BriefCheckDetail', () => {
     expect(onResultClick).toHaveBeenCalledWith(
       expect.objectContaining({ doc_id: '', title: KENYA, page_num: 4, text: 'Dropout fell from 12 to 7 percent.', data_source: 'wfp' }),
     );
-    expect(screen.getByRole('link', { name: BRIEF_TITLE })).toHaveAttribute('target', '_blank');
+    const briefLink = screen.getByRole('link', { name: BRIEF_TITLE });
+    expect(briefLink).toHaveAttribute('href', '/brief/b1');
+    expect(briefLink).toHaveAttribute('target', '_blank');
     expect(screen.getByText(GIRLS)).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Flagged only'));
