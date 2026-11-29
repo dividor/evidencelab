@@ -2,6 +2,12 @@ from typing import Annotated, Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from ui.backend.auth.schemas import (
+    BRIEF_PROMPT_MAX_CHARS,
+    TARGET_WORDS_MAX,
+    TARGET_WORDS_MIN,
+)
+
 
 class SearchResult(BaseModel):
     id: Optional[str] = None
@@ -246,6 +252,11 @@ class BriefOutlineResponse(BaseModel):
 
 
 class BriefReviseRequest(BaseModel):
+    document_instructions: Optional[str] = Field(
+        None, max_length=BRIEF_PROMPT_MAX_CHARS
+    )
+    section_instructions: Optional[str] = Field(None, max_length=BRIEF_PROMPT_MAX_CHARS)
+    target_words: Optional[int] = Field(None, ge=TARGET_WORDS_MIN, le=TARGET_WORDS_MAX)
     # The section's current markdown (with its inline [n] citation markers).
     content: str
     # The user's edit instruction (what to change).

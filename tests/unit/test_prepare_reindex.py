@@ -46,3 +46,58 @@ class TestPrepareReindex:
         assert pr.prepare_reindex("wfp", database=factory) == 0
         db.clear_all_data.assert_called_once_with()
         db.pg.merge_doc_sys_fields.assert_not_called()
+
+
+def test_add_model_keeps_existing_vectors_payloads_and_document_statuses(monkeypatch):
+    import sys
+
+    import numpy as np
+    from qdrant_client import QdrantClient, models
+
+    client = QdrantClient(":memory:")
+    factory, db = _database([])
+    db.client = client
+    for name in [db.chunks_collection, db.documents_collection]:
+        client.create_collection(
+            name,
+            vectors_config={"titan": models.VectorParams(size=2, distance="Cosine")},
+        )
+        client.upsert(
+            name,
+            [
+                models.PointStruct(
+                    id=1, vector={"titan": [1.0, 0.0]}, payload={"keep": "yes"}
+                )
+            ],
+        )
+    db.pg.fetch_chunks.return_value = {"1": {"sys_text": "synthetic evidence"}}
+    service = MagicMock()
+    model = service.return_value.get_model.return_value
+    model.embed.return_value = [np.ones(1536, dtype=np.float32)]
+    monkeypatch.setattr(pr, "Database", factory)
+    monkeypatch.setattr(pr, "EmbeddingService", service)
+    slot = "aws_cohere_embed_v4_1536"
+    args = ["prepare_reindex", "--data-source", "wfp", "--add-model", slot]
+    monkeypatch.setattr(sys, "argv", args + ["--dry-run"])
+    pr.main()
+    service.assert_not_called()
+    assert slot not in client.get_collection(db.chunks_collection).config.params.vectors
+    monkeypatch.setattr(sys, "argv", args)
+    pr.main()
+    pr.main()
+    factory.assert_called_with(data_source="wfp", existing_only=True)
+    model.embed.assert_called_once_with(["synthetic evidence"])
+    for name in [db.chunks_collection, db.documents_collection]:
+        (point,) = client.retrieve(name, ids=[1], with_vectors=True)
+        assert point.payload == {"keep": "yes"}
+        assert point.vector["titan"] == [1.0, 0.0]
+    assert (
+        len(
+            client.retrieve(db.chunks_collection, ids=[1], with_vectors=True)[0].vector[
+                slot
+            ]
+        )
+        == 1536
+    )
+    db.clear_all_data.assert_not_called()
+    db.pg.merge_doc_sys_fields.assert_not_called()

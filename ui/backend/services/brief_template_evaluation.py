@@ -115,9 +115,7 @@ def introduction_word_target():
 
 
 def section_word_target(override, brief_target, children, intro_target):
-    if override or not children:
-        return override or brief_target
-    return min(brief_target or intro_target, intro_target)
+    return override or brief_target or (intro_target if children else None)
 
 
 @dataclass

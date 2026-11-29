@@ -1,6 +1,7 @@
 """Validate the research planner's response and the scope of its searches."""
 
 import re
+from itertools import combinations
 from typing import Literal, Self
 
 from pydantic import (
@@ -72,11 +73,10 @@ class StreamPlan(BaseModel):
     @model_validator(mode="after")
     def distinct_streams(self) -> Self:
         topics = {stream.topic.casefold() for stream in self.streams}
-        searches: list[str] = []
-        for stream in self.streams:
-            if not is_new_query(stream.query, searches):
-                raise ValueError("Each stream needs a distinct search")
-            searches.append(stream.query)
+        # Parallel comparisons often differ in just the term being compared.
+        searches = [_search_terms(stream.query) for stream in self.streams]
+        if any(a <= b or b <= a for a, b in combinations(searches, 2)):
+            raise ValueError("Each stream needs a distinct search")
         if len(topics) != len(self.streams):
             raise ValueError("Each stream needs a distinct topic")
         return self

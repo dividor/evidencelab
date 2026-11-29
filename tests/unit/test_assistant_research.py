@@ -160,7 +160,10 @@ async def run_research(
             issues = prose(messages[-1].content) if prose is not None else []
             return AIMessage(
                 content=json.dumps(
-                    issues if isinstance(issues, dict) else {"issues": issues}
+                    {
+                        **{"verdict": "revise" if issues else "accept"},
+                        **(issues if isinstance(issues, dict) else {"issues": issues}),
+                    }
                 )
             )
         if messages[0].content.startswith("Check whether the proposed answer"):
@@ -191,7 +194,7 @@ async def run_research(
                     _citation_tool_result({"scope_issues": [], "sentences": checks})
                 )
             )
-        if messages[0].content.startswith("Develop one additional paragraph"):
+        if messages[0].content.startswith("Develop the remaining part"):
             return AIMessage(
                 content=_fixture_excerpt_labels(continuation, messages[-1].content)
             )
@@ -545,7 +548,7 @@ async def test_brief_search_planning_is_scoped_and_only_the_writer_gets_the_full
         "Search AI Summary prompt"
         not in llm.ainvoke.await_args_list[4].args[0][0].content
     )
-    assert other_question not in writer and other_question not in verifier
+    assert other_question in writer and other_question in verifier
     assert (
         next(event["token"] for event in events if event["type"] == "token") == answer
     )
@@ -1073,7 +1076,7 @@ async def test_brief_revises_a_short_draft_as_one_paragraph_and_rechecks_each_se
     ]
     assert len(drafts) == 2 and "complete revised section" in drafts[-1]
     assert (
-        'Writing guidance: "Report independent findings without extra headings."'
+        'a choice open): "Report independent findings without extra headings."'
         in drafts[0]
     )
     assert lead in drafts[-1]
@@ -1139,7 +1142,7 @@ async def test_brief_develops_a_reviewed_paragraph_without_replacing_its_finding
         and f'Already covered in the section: "{first}."' in selections[-1]
     )
     addition = [
-        r for r in requests if r[0].content.startswith("Develop one additional")
+        r for r in requests if r[0].content.startswith("Develop the remaining part")
     ]
     assert len(addition) == 1 and first in addition[0][-1].content
     assert "18 words of additional supported prose" in addition[0][-1].content
@@ -1263,7 +1266,8 @@ async def test_brief_researches_separate_outcomes_within_one_section():
     ]
     assert len(planning) == 3
     for request in planning:
-        assert 'Subheadings introduced here: ["Continuity", "Recovery"]' in request
+        assert 'Related child headings: ["Continuity", "Recovery"]' in request
+        assert "Research the question assigned to this heading" in request
         assert 'Brief topic: "Equipment after a firmware upgrade"' in request
         assert f'Assigned heading: "{heading}"' in request
     assert search.call_count == 3
@@ -2279,7 +2283,7 @@ async def test_brief_scope_reviewer_knows_which_headings_belong_under_an_introdu
         for call in llm.ainvoke.await_args_list
         if call.args[0][0].content.startswith("Write the prose of one section")
     )
-    assert 'This section opens these subheadings: ["Packaging", "Temperature"]' in draft
+    assert "Related child sections: Packaging, Temperature" in draft
     assert next(e["token"] for e in events if e["type"] == "token") == f"{finding} [1]."
 
 

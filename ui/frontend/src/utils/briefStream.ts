@@ -124,6 +124,9 @@ export const requestBriefRevise = async ({
   instruction,
   model,
   voiceInstructions,
+  documentInstructions,
+  sectionInstructions,
+  targetWords,
   introducesSubSections = null,
   activityId,
   signal,
@@ -133,6 +136,9 @@ export const requestBriefRevise = async ({
   content: string;
   instruction: string;
   model?: string | null;
+  documentInstructions?: string | null;
+  sectionInstructions?: string | null;
+  targetWords?: number | null;
   voiceInstructions?: string | null;
   // Sub-headings the section introduces; keeps a revision an introduction.
   introducesSubSections?: string[] | null;
@@ -149,6 +155,9 @@ export const requestBriefRevise = async ({
       instruction,
       data_source: dataSource,
       model: model ?? null,
+      document_instructions: documentInstructions || undefined,
+      section_instructions: sectionInstructions || undefined,
+      target_words: targetWords ?? undefined,
       voice_instructions: voiceInstructions ?? null,
       introduces_sub_sections: introducesSubSections?.length ? introducesSubSections : null,
       activity_id: activityId ?? null,

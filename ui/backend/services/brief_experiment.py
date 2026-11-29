@@ -10,6 +10,7 @@ from ui.backend.auth.schemas import (
     BriefSectionPrompt,
 )
 from ui.backend.schemas.testing import BriefCase
+from ui.backend.services.assistant_sentences import section_label_depth
 from ui.backend.services.assistant_service import stream_research_response
 from ui.backend.services.assistant_settings import assistant_prompt_templates
 from ui.backend.services.brief_citation_model import cited_numbers_in_order
@@ -17,8 +18,11 @@ from ui.backend.services.brief_experiment_claims import is_factual_criterion
 from ui.backend.services.brief_experiment_overlap import OverlapVerdict
 from ui.backend.services.brief_factual_grading import grade_factual_claims
 from ui.backend.services.brief_section_prompt import (
+    BriefSectionScope,
+    apply_brief_section_scope,
     brief_search_query,
     brief_section_prompt_default,
+    brief_section_scope_request,
 )
 from ui.backend.services.citation_fidelity import (
     strip_citation_markers,
@@ -74,6 +78,7 @@ def _case_assignment(raw):
             *(child.model_copy(update={"level": 2}) for child in case.children),
         ],
         current=len(case.siblings),
+        instructions=case.instructions,
         focus=case.guidance,
         voice_instructions=(
             case.voice_profile.instructions if case.voice_profile else case.voice
@@ -118,6 +123,7 @@ async def run_brief_case(raw, config, source):
             outline_headings=[item.title for item in section.outline],
             guidance=case.guidance,
             instructions=section.instructions,
+            writing_guidance=config["brief_prompt"],
             voice=section.voice_instructions,
             voice_profile=(
                 case.voice_profile.model_dump(mode="json")
@@ -163,19 +169,16 @@ def structure_result(output):
         problems.append(
             "The section needs citations that resolve to returned passages."
         )
-    opening = re.split(r"\n\s*\n", draft.strip(), maxsplit=1)[0]
+    body = [line for line in draft.splitlines() if not section_label_depth(line)]
+    opening = re.split(r"\n\s*\n", "\n".join(body).strip(), maxsplit=1)[0]
     if draft.strip() and not cited_numbers_in_order(opening):
         problems.append("The opening paragraph needs a citation.")
-    if re.search(r"(?m)^\s*(?:[-+*]\s+|\d+[.)]\s+)", draft):
-        problems.append("Write the section in paragraphs instead of a list.")
-    if re.search(r"(?m)^\s*(?:#{1,6}\s+|\*\*[^*]+\*\*\s*$)", draft):
-        problems.append("The section contains an extra heading.")
     return {
         "type": "brief_structure",
         "passed": not problems,
         "score": float(not problems),
         "message": " ".join(problems)
-        or f"{output['words']} words. Cited passages: {len(cited)}. No extra headings.",
+        or f"{output['words']} words. Cited passages: {len(cited)}. Citations resolve.",
     }
 
 
@@ -254,7 +257,9 @@ def _brief_grade_request(template, output, kind, rubric):
             "",
             template.render(voice_system=True),
             template.render(
-                profile=assignment["voice_profile"], draft=output["summary"]
+                profile=assignment["voice_profile"],
+                target_words=assignment.get("target_words"),
+                draft=output["summary"],
             ),
         )
     if kind == "brief_intro_scope":
@@ -301,9 +306,36 @@ def _brief_grade_request(template, output, kind, rubric):
     )
 
 
+async def _relevance_assignment(output, model):
+    """Grade the document questions assigned to this section, retaining shared instructions."""
+    assignment = output["assignment"]
+    headings = assignment.get("outline_headings") or []
+    if len(headings) < 2 or not assignment.get("instructions"):
+        return assignment
+    section = BriefSectionPrompt(
+        outline=[BriefOutlineSection(title=title, level=1) for title in headings],
+        current=headings.index(assignment["heading"]),
+        instructions=assignment["instructions"],
+        focus=assignment.get("guidance"),
+    )
+    system, prompt, common, choices = brief_section_scope_request(section)
+    if len(choices) < 2:
+        return assignment
+    selection, _ = await _grade(output, prompt, model, system, BriefSectionScope)
+    scoped = apply_brief_section_scope(section, common, choices, selection)
+    return {**assignment, "instructions": scoped.instructions}
+
+
 async def _grade_criterion(template, output, kind, assertion, model, schema):
     if not output["written"]:
         return (0.0, "No section was written.", "")
+    if kind == "brief_relevance":
+        assignment = await _relevance_assignment(output, model)
+        output = {
+            **output,
+            "assignment": assignment,
+            "judge_usage": output.setdefault("judge_usage", []),
+        }
     issue, system, prompt = _brief_grade_request(
         template, output, kind, assertion.get("rubric", "")
     )

@@ -257,6 +257,7 @@ def record_run(
         "mode": run["mode"],
         "at": _now_ms(now_ms),
         "content": run["content"],
+        "sectionTitle": section.get("title", ""),
         "sources": copy.deepcopy(sources),
         "sourcesRetained": SOURCES_EXACT,
         "mapping": mapping,
@@ -437,7 +438,7 @@ def _renumber_section(
     body = run_body(run)
     rewritten = CITATION_RE.sub(
         lambda m: _rewrite_marker(parse_marker_numbers(m.group(1)), display_of),
-        strip_leading_title(body, section.get("title") or ""),
+        strip_leading_title(body, run.get("sectionTitle", section.get("title")) or ""),
     )
     section["renumbered"] = {
         "content": collapse_adjacent_duplicates(rewritten),
@@ -513,6 +514,9 @@ def _new_section(section_id: str) -> Dict[str, Any]:
 
 
 def _merge_section(stored: Dict[str, Any], client: Dict[str, Any]) -> Dict[str, Any]:
+    if "title" in client and client["title"] != stored.get("title"):
+        for run in stored.get("runs", []):
+            run.setdefault("sectionTitle", stored.get("title", ""))
     for key in SECTION_STRUCTURE_FIELDS:
         if key in client and key != "status":
             stored[key] = client[key]

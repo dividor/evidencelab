@@ -453,3 +453,42 @@ async def test_malformed_repair_retains_the_previous_assessed_evidence_failure(
     assert failed["outcome"] == "unverified_evidence" and failed["score"] == 0
     assert "nonexistent quotation" in failed["reason"]
     assert '"claim":2' in call.await_args.args[2]
+
+
+async def test_factual_judge_reads_the_words_of_headings_and_keeps_their_claim_ids(
+    monkeypatch,
+):
+    source_text = "### Attendance records\n\n### Attendance doubled"
+    draft = {**output(), "summary": source_text}
+    check = {"type": "brief_factual", "rubric": RUBRIC}
+    grades = [
+        dict(
+            claim=1,
+            factual=False,
+            score=1,
+            reason="Names a topic.",
+            unmet=[],
+            supporting_quotes=[],
+        ),
+        dict(
+            claim=2,
+            factual=True,
+            score=0,
+            reason="No evidence for the increase.",
+            unmet=["doubled"],
+            supporting_quotes=[],
+        ),
+    ]
+    call = AsyncMock(return_value=(json.dumps({"claims": grades}), {}))
+    monkeypatch.setattr(test_runner, "_judge_call", call)
+    result = evaluate_assertion(
+        check, draft, await judge_brief(draft, [check], "model")
+    )
+    prompt = call.await_args.args[0]
+    assert "### Attendance" not in prompt
+    assert "Attendance records" in prompt and "Attendance doubled" in prompt
+    assert [(g["claim"], g["outcome"]) for g in result["claim_grades"]] == [
+        (1, "nonfactual"),
+        (2, "uncited"),
+    ]
+    assert draft["summary"] == source_text

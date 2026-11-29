@@ -73,11 +73,38 @@ class TestBedrockEmbeddingClient:
         with pytest.raises(ValueError, match="empty or non-text"):
             list(client.embed(["ok", "  "]))
 
-    def test_init_when_model_is_not_titan_v2_then_raises(self):
-        with pytest.raises(ValueError, match="Titan Text Embeddings V2"):
+    def test_init_when_embedding_model_is_unknown_then_raises(self):
+        with pytest.raises(ValueError, match="Unsupported Bedrock embedding model"):
             bedrock.BedrockEmbeddingClient(
-                "cohere.embed-v4:0", client=FakeBedrock(titan_reply)
+                "invalid-model", client=FakeBedrock(titan_reply)
             )
+
+
+@pytest.mark.parametrize("purpose", ["search_query", "search_document"])
+@pytest.mark.parametrize(
+    "model,size",
+    [
+        ("cohere.embed-v4:0", 256),
+        ("cohere.embed-english-v3", 1024),
+        ("cohere.embed-multilingual-v3", 1024),
+    ],
+)
+def test_cohere_embedding_request(purpose, model, size):
+    def reply(body):
+        assert body["input_type"] == purpose
+        vectors = [[float(i)] * size for i in range(len(body["texts"]))]
+        if model == "cohere.embed-v4:0":
+            assert body["output_dimension"] == size
+            return {"embeddings": {"float": vectors}}
+        return {"embeddings": vectors}
+
+    fake = FakeBedrock(reply)
+    client = bedrock.BedrockEmbeddingClient(
+        model, dimensions=size, input_type=purpose, client=fake
+    )
+    result = list(client.embed(["first", "second", "third"], batch_size=2))
+    assert [vec[0] for vec in result] == [0, 1, 0]
+    assert len(fake.requests) == 2
 
 
 class TestBedrockRerank:

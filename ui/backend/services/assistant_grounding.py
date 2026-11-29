@@ -25,6 +25,7 @@ from ui.backend.services.assistant_sentences import (
     HEADING,
     numbered_sentences,
     retain_supported_sentences,
+    section_label_depth,
 )
 from ui.backend.services.assistant_settings import assistant_prompt_templates
 from ui.backend.services.assistant_source_attribution import source_attribution_issues
@@ -69,6 +70,7 @@ class CitationCheck(CitationScope):
 
 class BriefProseCheck(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    verdict: Literal["accept", "revise"]
     issues: list[str]
     removable_sentences: list[int] = Field(default_factory=list)
 
@@ -88,6 +90,10 @@ class InvalidAssistantResponse(ValueError):
 
 class TruncatedAssistantResponse(InvalidAssistantResponse):
     """The structured reply exhausted its output budget."""
+
+
+class MalformedAssistantToolResponse(InvalidAssistantResponse):
+    """The model provider could not return a valid tool invocation."""
 
 
 class ReviewRequest(Protocol):
@@ -187,17 +193,19 @@ async def review_brief_prose(
             final=final,
             indexed=bool(sentences),
         ),
-        template.render(assignment=assignment, draft=draft, sentences=sentences),
+        template.render(
+            assignment=assignment, draft=draft, sentences=sentences, final=final
+        ),
         [],
         config,
         BRIEF_PROSE_CHECK,
     )
-    if removable is not None and prose.issues:
+    if removable is not None and prose.verdict == "revise":
         proposed = set(prose.removable_sentences)
         if proposed.issubset({row["id"] for row in sentences}):
             removable.update(proposed)
-    issues = list(prose.issues)
-    opening = split_sentences(draft.strip())
+    issues = list(prose.issues) if prose.verdict == "revise" else []
+    opening = [s for s in split_sentences(draft.strip()) if not section_label_depth(s)]
     if not opening or not cited_numbers_in_order(opening[0]):
         issues.append(
             "The opening sentence needs a finding supported by a citation "
