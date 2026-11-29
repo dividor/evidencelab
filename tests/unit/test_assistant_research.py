@@ -190,7 +190,7 @@ async def run_research(
             return AIMessage(
                 content=json.dumps({"scope_issues": [], "sentences": checks})
             )
-        if messages[0].content.startswith("Develop one additional paragraph"):
+        if messages[0].content.startswith("Develop the remaining part"):
             return AIMessage(
                 content=_fixture_excerpt_labels(continuation, messages[-1].content)
             )
@@ -529,7 +529,7 @@ async def test_brief_search_planning_is_scoped_and_only_the_writer_gets_the_full
     for focus in (selection_focus, writing_focus):
         assert heading in focus and guidance in focus
         assert brief_section.focus in focus
-        assert other_question in focus and excluded_heading not in focus
+        assert other_question not in focus and excluded_heading not in focus
     assert heading in scope_verifier and excluded_heading in scope_verifier
     assert (
         "Search AI Summary prompt"
@@ -1129,7 +1129,7 @@ async def test_brief_develops_a_reviewed_paragraph_without_replacing_its_finding
         and f'Already covered in the section: "{first}."' in selections[-1]
     )
     addition = [
-        r for r in requests if r[0].content.startswith("Develop one additional")
+        r for r in requests if r[0].content.startswith("Develop the remaining part")
     ]
     assert len(addition) == 1 and first in addition[0][-1].content
     assert "18 words of additional supported prose" in addition[0][-1].content

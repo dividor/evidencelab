@@ -521,7 +521,7 @@ class ResearchWorkflow:
         write = partial(
             write_grounded_brief,
             state["query"],
-            state["searches"][0],
+            state.get("brief_focus") or state["searches"][0],
             self.writer,
             config=config,
             writer=self.llm,

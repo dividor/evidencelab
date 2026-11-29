@@ -43,10 +43,7 @@ from ui.backend.services.brief_excerpt_citations import (
     expand_excerpt_ranges,
 )
 from ui.backend.services.brief_repetition import remove_repeated_brief_findings
-from ui.backend.services.brief_section_prompt import (
-    brief_introduction_headings,
-    brief_section_research_focus,
-)
+from ui.backend.services.brief_section_prompt import brief_introduction_headings
 from ui.backend.services.citation_fidelity import (
     match_key,
     split_sentences,
@@ -546,7 +543,7 @@ async def write_grounded_brief(
         return earlier_text
     focus = {
         "heading": section.outline[section.current].title,
-        "guidance": brief_section_research_focus(section),
+        "guidance": search_focus,
         "covered": strip_citation_markers(continuation),
     }
     evidence, (passages, quotes), subject = await select_brief_evidence(
@@ -601,7 +598,7 @@ async def write_grounded_brief(
                     subject=subject,
                     writing_guide=writing_guide,
                     voice=section.voice_instructions,
-                    document_guidance=section.instructions,
+                    document_guidance=search_focus,
                     section_guidance=section.focus,
                     introduces=introduces,
                     evidence=passages,
