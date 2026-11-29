@@ -167,6 +167,52 @@
       "type": "dense",
       "max_tokens": 8192
     },
+    "aws_cohere_embed_v4_1536": {
+      "model_id": "cohere.embed-v4:0",
+      "size": 1536,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 128000,
+      "output_dimensionality": 1536
+    },
+    "aws_cohere_embed_v4": {
+      "model_id": "cohere.embed-v4:0",
+      "size": 1024,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 128000,
+      "output_dimensionality": 1024
+    },
+    "aws_cohere_embed_v4_512": {
+      "model_id": "cohere.embed-v4:0",
+      "size": 512,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 128000,
+      "output_dimensionality": 512
+    },
+    "aws_cohere_embed_v4_256": {
+      "model_id": "cohere.embed-v4:0",
+      "size": 256,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 128000,
+      "output_dimensionality": 256
+    },
+    "aws_cohere_embed_english_v3": {
+      "model_id": "cohere.embed-english-v3",
+      "size": 1024,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 512
+    },
+    "aws_cohere_embed_multilingual_v3": {
+      "model_id": "cohere.embed-multilingual-v3",
+      "size": 1024,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 512
+    },
     "openai_small": {
       "model_id": "text-embedding-3-small",
       "size": 1536,

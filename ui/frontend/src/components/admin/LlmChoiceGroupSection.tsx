@@ -19,7 +19,11 @@ export interface LlmDefaults {
   citation_check: string | null;
 }
 
-type ChoiceKey = keyof GroupLlmChoices;
+type ChoiceKey = Exclude<keyof GroupLlmChoices, 'embeddingModel'>;
+interface EmbeddingChoice {
+  name: string;
+  description: string;
+}
 
 /** The jobs a group can choose a model for, in the order they are shown. */
 export const LLM_JOBS: {
@@ -56,6 +60,7 @@ export const LLM_JOBS: {
 
 /** The model choices stored in a group's search_settings. */
 export const readLlmChoices = (settings: GroupLlmChoices | null | undefined): GroupLlmChoices => ({
+  embeddingModel: settings?.embeddingModel || undefined,
   summaryModel: settings?.summaryModel || undefined,
   briefModel: settings?.briefModel || undefined,
   judgeModel: settings?.judgeModel || undefined,
@@ -68,6 +73,7 @@ export const llmChoicePayload = (value: GroupLlmChoices): GroupLlmChoices => {
   for (const job of LLM_JOBS) {
     if (value[job.key]) payload[job.key] = value[job.key];
   }
+  if (value.embeddingModel) payload.embeddingModel = value.embeddingModel;
   return payload;
 };
 
@@ -133,6 +139,7 @@ interface LlmChoiceGroupSectionProps {
 
 /** Group Settings > LLMs: which model each AI job uses for this group. */
 export const LlmChoiceGroupSection: React.FC<LlmChoiceGroupSectionProps> = ({ value, onChange }) => {
+  const [embeddings, setEmbeddings] = useState<EmbeddingChoice[]>([]);
   const [llms, setLlms] = useState<OfferedLlm[]>([]);
   const [defaults, setDefaults] = useState<LlmDefaults | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -141,11 +148,13 @@ export const LlmChoiceGroupSection: React.FC<LlmChoiceGroupSectionProps> = ({ va
     let cancelled = false;
     Promise.all([
       axios.get<OfferedLlm[]>(`${API_BASE_URL}/config/llms`),
+      axios.get<EmbeddingChoice[]>(`${API_BASE_URL}/config/models`),
       axios.get<LlmDefaults>(`${API_BASE_URL}/config/llm-defaults`),
     ])
-      .then(([llmResp, defaultsResp]) => {
+      .then(([llmResp, embeddingResp, defaultsResp]) => {
         if (cancelled) return;
         setLlms(llmResp.data);
+        setEmbeddings(embeddingResp.data);
         setDefaults(defaultsResp.data);
       })
       .catch(() => {
@@ -169,6 +178,17 @@ export const LlmChoiceGroupSection: React.FC<LlmChoiceGroupSectionProps> = ({ va
           {loadError}
         </span>
       )}
+      <div className="search-settings-group">
+        <label className="search-settings-label" htmlFor="group-embedding-model">Search embedding model</label>
+        <select id="group-embedding-model" style={SELECT_STYLE} value={value.embeddingModel || ''}
+          onChange={(event) => onChange({ ...value, embeddingModel: event.target.value || undefined })}>
+          <option value="">Use the selected model combo</option>
+          {embeddings.map((model) => <option key={model.name} value={model.name}>{model.description}</option>)}
+          {value.embeddingModel && !embeddings.some((model) => model.name === value.embeddingModel) &&
+            <option value={value.embeddingModel}>{value.embeddingModel} (no longer offered)</option>}
+        </select>
+        <span className="group-llm-choice-hint">Choose a model after its vectors have been indexed for this group’s datasets.</span>
+      </div>
       {LLM_JOBS.map((job) => (
         <JobChoice
           key={job.key}
