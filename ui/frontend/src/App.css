@@ -11456,21 +11456,6 @@ a.admin-citation-clickable:hover {
   border: 0;
 }
 
-.citation-unmatched-flash {
-  animation: citationUnmatchedFlash 1.6s ease-out;
-}
-
-@keyframes citationUnmatchedFlash {
-  0%,
-  45% {
-    background: #fecaca;
-    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.35);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
-  }
-}
-
 /* Footer row: references (left) + rating stars (right) */
 .chat-message-footer {
   display: flex;
