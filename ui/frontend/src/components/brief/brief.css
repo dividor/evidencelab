@@ -3444,16 +3444,6 @@
   color: #991b1b;
 }
 
-.brief-unmatched-log {
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  text-decoration: underline;
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-
 /* An introduction that kept headings of its own after its re-runs. */
 .brief-section-warning {
   margin: 8px 0 12px;
@@ -4142,3 +4132,14 @@
 .brief-secondary-end { margin-left: auto; }
 
 .brief-fact-hide { color: var(--brand-accent); background: none; border: none; font: inherit; text-decoration: underline; cursor: pointer; }
+
+button.citation-unmatched { cursor: pointer; }
+.missing-citation-dialog { overflow-wrap: anywhere; }
+.missing-citation-dialog h2 { font-size: 1.2rem; margin: 0; }
+.missing-citation-search { display: grid; gap: .25rem; font-size: .875rem; }
+.missing-citation-search input { min-width: 0; padding: .55rem .7rem; font: inherit; color: inherit; background: var(--brand-surface); border: 1px solid var(--brand-border); border-radius: .3rem; }
+.missing-citation-count, .missing-citation-numbers { font-size: .875rem; }
+.missing-citation-result { padding: .65rem .85rem; }
+.missing-citation-result h4, .missing-citation-result .missing-citation-numbers { margin: 0 0 .25rem; }
+.missing-citation-result summary { cursor: pointer; color: var(--brand-accent); }
+.missing-citation-result .brief-fact-excerpt { padding: .65rem 0 0; }

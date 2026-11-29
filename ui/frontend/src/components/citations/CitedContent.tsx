@@ -19,18 +19,20 @@ const CITATION_OR_UNMATCHED_REGEX = new RegExp(
   'g',
 );
 
-/** A citation with no source, drawn as a red number badge. The section's
- *  warning finds these by `data-unmatched` to jump to them. */
-export const UnmatchedCitation: React.FC<{ n: number }> = ({ n }) => (
-  <span
-    className="citation-unmatched"
-    data-unmatched={n}
-    title={`No source for [${n}]: the research agent cited a number it was never given.`}
-  >
-    {n}
-    <span className="visually-hidden"> (no source)</span>
-  </span>
-);
+const UnmatchedClick = React.createContext<((number: number) => void) | undefined>(undefined);
+
+export const UnmatchedCitation: React.FC<{ n: number }> = ({ n }) => {
+  const inspect = React.useContext(UnmatchedClick);
+  const title = `No source for citation ${n}`;
+  if (inspect) return (
+    <button type="button" className="citation-unmatched" data-unmatched={n}
+      aria-label={`Inspect citation ${n}`} aria-haspopup="dialog"
+      onClick={event => { event.stopPropagation(); inspect(n); }}>{n}</button>
+  );
+  return <span className="citation-unmatched" data-unmatched={n} title={title}>
+    {n}<span className="visually-hidden"> (no source)</span>
+  </span>;
+};
 
 const parseCitationNumbers = (raw: string): number[] =>
   raw
@@ -382,9 +384,10 @@ export const CitedMarkdown: React.FC<{
   content: string;
   sources: SourceReference[];
   onSourceClick?: (source: SourceReference) => void;
+  onUnmatchedClick?: (number: number) => void;
   // Called when a hover card opens on a citation with no highlights yet.
   onRequestHighlight?: RequestCitationHighlight;
-}> = ({ content, sources, onSourceClick, onRequestHighlight }) => {
+}> = ({ content, sources, onSourceClick, onRequestHighlight, onUnmatchedClick }) => {
   const sourceByIndex = useMemo(() => {
     const map = new Map<number, SourceReference>();
     sources.forEach((s) => {
@@ -412,9 +415,9 @@ export const CitedMarkdown: React.FC<{
   );
 
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-      {content}
-    </ReactMarkdown>
+    <UnmatchedClick.Provider value={onUnmatchedClick}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
+    </UnmatchedClick.Provider>
   );
 };
 

@@ -27,6 +27,7 @@ import { UseBriefReturn } from './useBrief';
 import { BriefDiff } from './BriefDiff';
 import { BriefSectionAudit } from './BriefSectionAudit';
 import { ReviewBar, SectionVersionView, useSectionChanges } from './BriefSectionChanges';
+import { MissingCitationDialog } from './MissingCitationDialog';
 import { BriefRunOriginal } from './BriefRunOriginal';
 import { BriefVersionsModal } from './BriefVersionsModal';
 import { AutoGrowTextarea } from '../AutoGrowTextarea';
@@ -105,67 +106,30 @@ const sectionWordsTitle = (section: BriefSection, briefTarget: number | null): s
   return target ? `Target: about ${target} words` : 'No length target';
 };
 
-const UNMATCHED_FLASH_MS = 1600;
-
-// Citations of the section the API could not match to a source: the agent
-// cited a number it never returned, or returned a record without a chunk id.
-// The text shows each as a red number badge (UnmatchedCitation); this header
-// names them, and clicking one scrolls to it in the section, stepping through
-// its uses on each click.
-export const UnresolvedCitationsWarning: React.FC<{
+export function UnresolvedCitationsWarning({ unresolved, onInspect }: {
   unresolved?: UnresolvedMarker[];
-  // The section has a log (Section History) holding the run's original output.
-  canOpenLog?: boolean;
-  onOpenLog?: () => void;
-}> = ({ unresolved, canOpenLog, onOpenLog }) => {
-  const ref = useRef<HTMLDivElement>(null);
-  const visits = useRef<Map<number, number>>(new Map());
-  if (!unresolved || !unresolved.length) return null;
-  const noChunk = unresolved.some((u) => u.reason === 'no-chunk-id');
-  const jumpTo = (n: number) => {
-    const section = ref.current?.closest('.brief-doc-section');
-    const marks = Array.from(
-      section?.querySelectorAll<HTMLElement>(`.citation-unmatched[data-unmatched="${n}"]`) ?? [],
-    );
-    if (!marks.length) return;
-    const visit = visits.current.get(n) ?? 0;
-    const mark = marks[visit % marks.length];
-    visits.current.set(n, visit + 1);
-    mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    mark.classList.add('citation-unmatched-flash');
-    window.setTimeout(() => mark.classList.remove('citation-unmatched-flash'), UNMATCHED_FLASH_MS);
-  };
+  onInspect: (number: number) => void;
+}) {
+  if (!unresolved?.length) return null;
   return (
-    <div className="brief-unmatched-warning" role="status" ref={ref}>
+    <div className="brief-unmatched-warning" role="status">
       <span className="brief-unmatched-title">
         {unresolved.length === 1 ? '1 citation has' : `${unresolved.length} citations have`} no source
       </span>
-      {unresolved.map((u) => (
-        <button
-          key={u.n}
-          type="button"
-          className="citation-unmatched citation-unmatched-chip"
-          onClick={() => jumpTo(u.n)}
-          title={`Show where citation ${u.n} has no source`}
-          aria-label={`Show where citation ${u.n} has no source`}
-        >
-          {u.n}
+      {unresolved.map(({ n }) => (
+        <button key={n} type="button" className="citation-unmatched citation-unmatched-chip"
+          aria-label={`Inspect citation ${n}`} aria-haspopup="dialog" onClick={() => onInspect(n)}>
+          {n}
         </button>
       ))}
       <span className="brief-unmatched-detail">
-        The research agent cited {unresolved.length === 1 ? 'a number' : 'numbers'} it was never
-        given{noChunk ? ', or a source with no chunk id' : ''}.{' '}
-        {canOpenLog && onOpenLog ? (
-          <button type="button" className="brief-unmatched-log" onClick={onOpenLog}>
-            See its original output
-          </button>
-        ) : (
-          'Section History has its original output.'
-        )}
+        {unresolved.some(marker => marker.reason === 'no-chunk-id')
+          ? 'The research agent cited a number without a matching source passage.'
+          : `The research agent cited ${unresolved.length === 1 ? 'a number' : 'numbers'} it was never given.`}
       </span>
     </div>
   );
-};
+}
 
 // A textarea for editing a section's heading guidance / regenerating, shown for
 // both pending sections (research with guidance) and done sections (re-research).
@@ -384,6 +348,7 @@ const SectionDoneBody: React.FC<{
   onToggleChanges: () => void;
   onSourceClick: (source: SourceReference) => void;
   onRequestHighlight?: RequestCitationHighlight;
+  onInspectCitation: (number: number) => void;
   marks?: CommentMark[];
   onOpenThread?: (threadId: string) => void;
   activeThreadId?: string | null;
@@ -402,6 +367,7 @@ const SectionDoneBody: React.FC<{
   onToggleChanges,
   onSourceClick,
   onRequestHighlight,
+  onInspectCitation,
   marks,
   onOpenThread,
   activeThreadId,
@@ -517,6 +483,7 @@ const SectionDoneBody: React.FC<{
               sources={sources}
               onSourceClick={onSourceClick}
               onRequestHighlight={onRequestHighlight}
+              onUnmatchedClick={onInspectCitation}
             />
           </div>
         </>
@@ -654,6 +621,15 @@ function SectionHeading({ section, num, brief, readOnly }: Pick<SectionViewProps
   );
 }
 
+function SectionMissingCitation({ brief, section, number, onClose }: {
+  brief: UseBriefReturn; section: BriefSection; number: number; onClose: () => void;
+}) {
+  const runId = section.currentRunId ?? null;
+  const { original, originalError } = useRunOriginal(brief, section.id, runId);
+  return <MissingCitationDialog number={number} content={section.content} detail={original}
+    loadFailed={!!originalError || !runId} onClose={onClose} />;
+}
+
 const BriefSectionView: React.FC<SectionViewProps> = ({
   section,
   num,
@@ -672,6 +648,7 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
   const [editing, setEditing] = useState(false);
   // The stored original being viewed from the Log, and its load state.
   const [originalRunId, setOriginalRunId] = useState<string | null>(null);
+  const [citation, setCitation] = useState<number | null>(null);
   const { original, originalError } = useRunOriginal(brief, section.id, originalRunId);
   // AI Edit/Update instruction panel + audit modal + changes toggle.
   const [aiPanel, setAiPanel] = useState<null | 'edit' | 'update'>(null);
@@ -742,8 +719,7 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
       {isDone && (
         <UnresolvedCitationsWarning
           unresolved={section.unresolved}
-          canOpenLog={showLog}
-          onOpenLog={() => setLogOpen(true)}
+          onInspect={setCitation}
         />
       )}
 
@@ -781,6 +757,11 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
         />
       )}
 
+      {citation !== null && (
+        <SectionMissingCitation key={`${section.currentRunId}-${citation}`} number={citation}
+          brief={brief} section={section} onClose={() => setCitation(null)} />
+      )}
+
       {originalRunId && (
         <BriefRunOriginal
           title={section.title}
@@ -795,6 +776,7 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
 
       {isDone && (
         <SectionDoneBody
+          onInspectCitation={setCitation}
           section={section}
           brief={brief}
           editing={editing && !checkingFacts}
