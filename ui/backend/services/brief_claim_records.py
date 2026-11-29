@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from uuid import uuid5
 
+from ui.backend.services.brief_experiment_claims import with_claim_verdicts
 from ui.backend.services.citation_fidelity import CitedPassage
 
 SOURCE_FIELDS = (
@@ -89,7 +90,7 @@ def claim_passages(sections, passage_id=None):
 
     for section in sections:
         claims = {c["claim_id"]: c for c in _claims(section)}
-        assessment = _factual(section)
+        assessment = with_claim_verdicts(_factual(section), section["brief_evidence"])
         for grade in assessment.get("claim_grades", []):
             pid = grade["passage_id"]
             if passage_id is not None and pid != passage_id:

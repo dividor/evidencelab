@@ -81,33 +81,61 @@ def factual_verdict(score, missing_source=False):
     return "partially_supported" if score > 0 else "unsupported"
 
 
+def unsupported_citation_grade(number, labels):
+    numbers = ", ".join(label.lstrip("?") for label in labels)
+    reason = (
+        f"The claim cites {numbers}, which has no matching source."
+        if len(labels) == 1
+        else f"The claim cites {numbers}. None of these numbers matches a source."
+    )
+    return dict(
+        claim=number,
+        factual=True,
+        score=0.0,
+        passed=False,
+        evidence_failed=True,
+        verdict="unsupported",
+        outcome="unmatched_citation",
+        reason=reason,
+        supporting_quotes=[],
+        unmet=[reason],
+    )
+
+
+def _claim_verdict(grade, refs):
+    # Older runs stored unresolved numbers as missing-excerpt errors.
+    if (
+        grade.get("outcome") == "missing_source"
+        and refs
+        and all(ref["label"].startswith("?") for ref in refs)
+    ):
+        return {
+            **grade,
+            **unsupported_citation_grade(
+                grade["claim"], [ref["label"] for ref in refs]
+            ),
+            "error": False,
+        }
+    if "verdict" in grade:
+        return grade
+    unavailable = bool(refs) and all(ref["source_position"] is None for ref in refs)
+    return {**grade, "verdict": factual_verdict(grade.get("score"), unavailable)}
+
+
 def with_claim_verdicts(assessment, evidence):
     grades = assessment.get("claim_grades")
     if not grades or not evidence:
         return assessment
     references = evidence["references"]
-    unavailable = {
-        i
-        for i, claim in enumerate(
-            (c for paragraph in evidence["paragraphs"] for c in paragraph), start=1
-        )
-        if claim["references"]
-        and all(references[r]["source_position"] is None for r in claim["references"])
-    }
+    refs_by_claim = [
+        [references[i] for i in claim["references"]]
+        for paragraph in evidence["paragraphs"]
+        for claim in paragraph
+    ]
     return {
         **assessment,
         "claim_grades": [
-            (
-                g
-                if "verdict" in g
-                else {
-                    **g,
-                    "verdict": factual_verdict(
-                        g.get("score"), g["claim"] in unavailable
-                    ),
-                }
-            )
-            for g in grades
+            _claim_verdict(grade, refs_by_claim[grade["claim"] - 1]) for grade in grades
         ],
     }
 

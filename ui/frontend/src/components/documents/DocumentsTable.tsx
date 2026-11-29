@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React from 'react';
 import { DocumentsFilterPopover } from './DocumentsFilterPopover';
 import { DocumentsPagination } from './DocumentsPagination';
@@ -270,15 +271,7 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
       />
 
       {loadingTable ? (
-        <div className="statistics-loading">
-          <span className="generating-text">
-            {'Loading documents ...'.split('').map((char, index) => (
-              <span key={index} className="wave-char" style={{ animationDelay: `${index * 0.05}s` }}>
-                {char === ' ' ? '\u00A0' : char}
-              </span>
-            ))}
-          </span>
-        </div>
+        <WanderingSpinner label="Loading documents" />
       ) : (
       <>
       <div className="documents-table-scroll-shell">

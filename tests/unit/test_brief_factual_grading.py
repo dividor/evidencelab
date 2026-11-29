@@ -492,3 +492,20 @@ async def test_factual_judge_reads_the_words_of_headings_and_keeps_their_claim_i
         (2, "uncited"),
     ]
     assert draft["summary"] == source_text
+
+
+async def test_unmatched_marker_fails_factual_support_even_at_zero_threshold(
+    monkeypatch,
+):
+    draft = {**output(), "summary": "Costs fell [?273]."}
+    call = AsyncMock(return_value=reply([(1, 1, "The costs decreased.")]))
+    monkeypatch.setattr(test_runner, "_judge_call", call)
+    check = dict(type="brief_factual", rubric=RUBRIC, threshold=0)
+    result = evaluate_assertion(
+        check, draft, await judge_brief(draft, [check], "model")
+    )
+    [grade] = result["claim_grades"]
+    assert grade["verdict"] == "unsupported"
+    assert grade["score"] == 0 and grade["passed"] is False
+    assert "273" in grade["reason"] and not result.get("error")
+    assert not result["passed"]

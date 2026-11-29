@@ -1,3 +1,5 @@
+import { SavedBriefLink } from './SavedBriefLink';
+import { WanderingSpinner } from '../../WanderingSpinner';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
@@ -106,7 +108,7 @@ const BriefCheckList: React.FC<BriefCheckListProps> = ({ modelCombo, onOpenCheck
       (!needle || b.title.toLowerCase().includes(needle)),
   );
 
-  if (loading) return <div className="admin-loading">Loading...</div>;
+  if (loading) return <WanderingSpinner label="Loading saved briefs" />;
 
   return (
     <div className="admin-section testing-section">
@@ -176,7 +178,7 @@ const BriefCheckList: React.FC<BriefCheckListProps> = ({ modelCombo, onOpenCheck
                     onClick={() => last && onOpenCheck(last)}
                   >
                     <td className="testing-brief-section-title" title={b.title}>
-                      <strong>{b.title}</strong>
+                      <strong><SavedBriefLink id={b.id} title={b.title} /></strong>
                       <small>{b.data_source}</small>
                       {b.access === 'shared' && <span className="testing-config-badge">shared</span>}
                     </td>

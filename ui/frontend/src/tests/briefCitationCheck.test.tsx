@@ -96,7 +96,12 @@ describe('BriefTestingManager', () => {
     expect(screen.getByRole('region', { name: 'Saved briefs table' })).toContainElement(screen.getByRole('table'));
     expect(screen.queryByLabelText('Judge model combo')).toBeNull();
     expect(screen.queryByText(/summarisation model/)).toBeNull();
-    fireEvent.click(screen.getByText(BRIEF_TITLE));
+    const link = screen.getByRole('link', { name: BRIEF_TITLE });
+    expect(link).toHaveAttribute('href', '/brief/b1');
+    expect(link).toHaveAttribute('target', '_blank');
+    fireEvent.click(link);
+    expect(screen.getByRole('table')).toBeVisible();
+    fireEvent.click(screen.getByText('Jan'));
     await waitFor(() => expect(screen.getByRole('button', { name: /Briefs/ })).toBeInTheDocument());
   });
 });
@@ -142,6 +147,7 @@ describe('BriefCheckDetail', () => {
   test('shows the summary, filters the table and expands a passage', async () => {
     const onResultClick = jest.fn();
     render(<BriefCheckDetail checkId={check.id} dataSource="wfp" onBack={jest.fn()} onResultClick={onResultClick} />);
+    expect(screen.getByRole('status', { name: 'Loading citation check' })).toHaveClass('search-loading-wandering');
     await waitFor(() => expect(screen.getByText(TEST_TEXT_1, { exact: false })).toBeInTheDocument());
     expect(screen.getByText(/brief version 4/)).toBeInTheDocument();
     expect(screen.getByText(/· ran 1\.5 s/)).toBeInTheDocument();
@@ -151,7 +157,7 @@ describe('BriefCheckDetail', () => {
     expect(onResultClick).toHaveBeenCalledWith(
       expect.objectContaining({ doc_id: '', title: KENYA, page_num: 4, text: 'Dropout fell from 12 to 7 percent.', data_source: 'wfp' }),
     );
-    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByRole('link', { name: BRIEF_TITLE })).toHaveAttribute('target', '_blank');
     expect(screen.getByText(GIRLS)).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Flagged only'));

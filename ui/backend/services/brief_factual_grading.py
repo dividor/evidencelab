@@ -4,7 +4,10 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from ui.backend.services.assistant_settings import assistant_prompt_templates
-from ui.backend.services.brief_experiment_claims import brief_claim_evidence
+from ui.backend.services.brief_experiment_claims import (
+    brief_claim_evidence,
+    unsupported_citation_grade,
+)
 from ui.backend.services.citation_fidelity import (
     locate_quote,
     quotable_text,
@@ -115,6 +118,8 @@ def _read_claim(rows, claim, sources):
         for label in claim["citations"]
     )
     if grade.factual and claim["citations"] and not cited:
+        if all(label.startswith("?") for label in claim["citations"]):
+            return unsupported_citation_grade(number, claim["citations"]), ""
         return (
             dict(
                 claim=number,

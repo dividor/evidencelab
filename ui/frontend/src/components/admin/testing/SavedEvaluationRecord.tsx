@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../../WanderingSpinner';
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
@@ -22,6 +23,6 @@ export default function SavedEvaluationRecord<T>({ id, collection, onBack, child
   }, [collection, id]);
 
   if (failed) return <div role="alert">Could not open this {label}. <button onClick={onBack}>Back to {collection}</button></div>;
-  if (!record) return <p role="status">Loading {label}…</p>;
+  if (!record) return <WanderingSpinner label={`Loading ${label}`} compact />;
   return <>{children(record)}</>;
 }

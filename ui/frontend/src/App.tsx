@@ -2730,7 +2730,7 @@ function App() {
 
   const pipelineLoadingContent = (
     <div className="main-content">
-      <div style={{ padding: '2rem', textAlign: 'center' }}>Loading processing stats ...</div>
+      <WanderingSpinner label="Loading processing stats" />
     </div>
   );
 

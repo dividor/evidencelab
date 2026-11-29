@@ -1,3 +1,5 @@
+import { SavedBriefLink } from './SavedBriefLink';
+import { WanderingSpinner } from '../../WanderingSpinner';
 import '../../brief/claimAssessment.css';
 import type { BriefSectionReview, RunProgress } from '../../../types/testing';
 import { RunStats, RunProgressBar } from './BriefScoreStats';
@@ -74,7 +76,7 @@ const isActive = (status?: string): boolean => status === 'pending' || status ==
 /*  Summary header                                                    */
 /* ------------------------------------------------------------------ */
 
-function SectionReviews({ sections, counts, title, remaining }: { remaining?: RunProgress['remaining_sections']; title: string; sections: BriefSectionReview[]; counts?: NonNullable<CheckDetailType['summary_stats']>['section_counts'] }) {
+function SectionReviews({ sections, counts, title, briefId, remaining }: { remaining?: RunProgress['remaining_sections']; title: string; briefId: string; sections: BriefSectionReview[]; counts?: NonNullable<CheckDetailType['summary_stats']>['section_counts'] }) {
   const [showAll, setShowAll] = useState(true);
   const attention = sections.filter(section => section.status !== 'pass');
   const shown = showAll || !attention.length ? sections : attention;
@@ -88,8 +90,8 @@ function SectionReviews({ sections, counts, title, remaining }: { remaining?: Ru
     <div className="testing-run"><div className="testing-run-body">
     <ResultTable brief heading="Section and brief" timeLabel="Check time">
       {shown.map(section => <ResultRow brief key={section.section_id} result={section}
-        savedSection={{ template: title, number: section.number, heading: section.heading }} />)}
-      <RemainingSections sections={remaining} />
+        savedSection={{ template: title, briefId, number: section.number, heading: section.heading }} />)}
+      <RemainingSections briefId={briefId} sections={remaining} />
     </ResultTable>
     </div></div>
   </div>;
@@ -149,7 +151,7 @@ function CheckResults({ detail, children }: React.PropsWithChildren<{ detail: Ch
     <RunStats brief stats={detail.summary_stats} total={detail.summary_stats?.progress?.total ?? detail.section_results?.length}
       passed={detail.summary_stats?.section_counts?.pass} failed={detail.summary_stats?.section_counts?.fail}
       errored={detail.summary_stats?.section_counts?.error} started={detail.started_at} finished={detail.finished_at} />
-    <SectionReviews title={detail.brief_title} sections={detail.section_results || []} counts={detail.summary_stats?.section_counts}
+    <SectionReviews briefId={detail.brief_id} title={detail.brief_title} sections={detail.section_results || []} counts={detail.summary_stats?.section_counts}
       remaining={active ? detail.summary_stats?.progress?.remaining_sections : undefined} />
     {detail.status === 'completed' &&
     <details className="testing-case-block">
@@ -503,7 +505,7 @@ const BriefCheckDetail: React.FC<BriefCheckDetailProps> = ({
 
   if (!detail) return <div className="admin-section testing-section">
     <button className="btn-sm" onClick={onBack}>&larr; Briefs</button>
-    {error ? <p role="alert">{error}</p> : <p role="status">Loading citation check…</p>}
+    {error ? <p role="alert">{error}</p> : <WanderingSpinner label="Loading citation check" />}
   </div>;
   const check = detail;
   const status = check.status;
@@ -523,7 +525,7 @@ const BriefCheckDetail: React.FC<BriefCheckDetailProps> = ({
           &larr; Briefs
         </button>
         <div>
-          <strong>{check.brief_title}</strong>
+          <strong><SavedBriefLink id={check.brief_id} title={check.brief_title} /></strong>
           <div className="text-muted">
             {check.check_kind === 'full' ? 'Full Brief check' : 'Citation check'} · Started {formatTimestamp(check.created_at)} · judge {check.judge_model || '—'}
             {check.model_combo ? ` (${check.model_combo})` : ''}

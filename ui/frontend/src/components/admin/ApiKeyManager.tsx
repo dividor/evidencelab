@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../config';
@@ -77,7 +78,7 @@ const ApiKeyManager: React.FC = () => {
     }
   };
 
-  if (loading) return <p>Loading...</p>;
+  if (loading) return <WanderingSpinner label="Loading API keys" />;
 
   const fullKey = currentKey?.key_value || null;
   const displayValue = fullKey || (currentKey ? `${currentKey.key_prefix}${MASK}` : '');

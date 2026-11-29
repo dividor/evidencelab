@@ -233,7 +233,7 @@ describe('UserMenu', () => {
       } });
 
       const dialog = openImpact();
-      expect(dialog.getByRole('status')).toHaveTextContent('Loading');
+      expect(dialog.getByRole('status', { name: 'Loading your environmental impact' })).toBeVisible();
       expect(dialog.getByRole('button', { name: 'Last 30 days' })).toHaveAttribute('aria-pressed', 'true');
       expect(await dialog.findByText('1–2')).toBeInTheDocument();
       expect(dialog.getByText('Electricity')).toBeInTheDocument();

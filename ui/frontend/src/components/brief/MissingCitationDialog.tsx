@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { escapeRegExp } from '../../utils/textHighlighting';
@@ -68,6 +69,6 @@ export function MissingCitationDialog({ number, content, detail, loadFailed, onC
     {!claims.length && <p>This citation has no claim in the current text.</p>}
     <h3>Source results</h3>
     {loadFailed ? <p role="alert">The original results are unavailable.</p> :
-      detail ? <OriginalResults detail={detail} /> : <p role="status">Loading original results…</p>}
+      detail ? <OriginalResults detail={detail} /> : <WanderingSpinner label="Loading original results" compact />}
   </dialog>, document.body);
 }
