@@ -298,7 +298,8 @@ async def test_completed_grade_without_evidence_fails_even_at_zero_threshold(
     result = evaluate_assertion(check, o, grade)
     if not sources:
         assert (
-            result["error"] and result["claim_grades"][0]["outcome"] == "missing_source"
+            result["passed"] is False
+            and result["claim_grades"][0]["outcome"] == "missing_excerpt"
         )
         assert call.await_count == 1
     else:
@@ -509,3 +510,14 @@ async def test_unmatched_marker_fails_factual_support_even_at_zero_threshold(
     assert grade["score"] == 0 and grade["passed"] is False
     assert "273" in grade["reason"] and not result.get("error")
     assert not result["passed"]
+
+
+async def test_timeout_retries_only_the_current_claim_batch(monkeypatch):
+    draft = {**output(), "summary": "Costs fell [4]."}
+    call = AsyncMock(side_effect=[TimeoutError(), reply([(1, 1, "Costs fell.")])])
+    monkeypatch.setattr(test_runner, "_judge_call", call)
+    check = dict(type="brief_factual", rubric=RUBRIC)
+    result = evaluate_assertion(
+        check, draft, await judge_brief(draft, [check], "model")
+    )
+    assert result["passed"] and call.await_count == 2

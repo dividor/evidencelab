@@ -82,9 +82,7 @@ async def run_full_check(session, check):
         if not await _has_status(session, check, "running"):
             return
         sections.append(
-            await run_in_threadpool(
-                section_result, output, checks, section_id, missing_voice
-            )
+            await run_in_threadpool(section_result, output, checks, section_id)
         )
         section = sections[-1]
         section["latency_ms"] = int((time.monotonic() - section_started) * 1000)
@@ -123,14 +121,20 @@ def full_summary(rows, sections, usage, started, model):
     completion = sum(e.get("completion_tokens") or 0 for e in usage)
     cost = compute_cost(model, prompt, completion)
     stats.update(
-        **saved_brief_scores(sections),
+        **section_summary(sections),
         prompt_tokens=prompt,
         completion_tokens=completion,
         total_tokens=prompt + completion,
         cost_usd=float(cost) if cost is not None else None,
+    )
+    return stats
+
+
+def section_summary(sections):
+    return dict(
+        **saved_brief_scores(sections),
         section_counts={
             s: sum(row["status"] == s for row in sections)
             for s in ("pass", "fail", "error")
         },
     )
-    return stats

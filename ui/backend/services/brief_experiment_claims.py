@@ -88,6 +88,11 @@ def unsupported_citation_grade(number, labels):
         if len(labels) == 1
         else f"The claim cites {numbers}. None of these numbers matches a source."
     )
+    unmatched = all(label.startswith("?") for label in labels)
+    if not unmatched:
+        reason = (
+            f"The brief contains no source excerpt for the cited evidence ({numbers})."
+        )
     return dict(
         claim=number,
         factual=True,
@@ -95,7 +100,7 @@ def unsupported_citation_grade(number, labels):
         passed=False,
         evidence_failed=True,
         verdict="unsupported",
-        outcome="unmatched_citation",
+        outcome="unmatched_citation" if unmatched else "missing_excerpt",
         reason=reason,
         supporting_quotes=[],
         unmet=[reason],
@@ -104,11 +109,7 @@ def unsupported_citation_grade(number, labels):
 
 def _claim_verdict(grade, refs):
     # Older runs stored unresolved numbers as missing-excerpt errors.
-    if (
-        grade.get("outcome") == "missing_source"
-        and refs
-        and all(ref["label"].startswith("?") for ref in refs)
-    ):
+    if grade.get("outcome") == "missing_source" and refs:
         return {
             **grade,
             **unsupported_citation_grade(

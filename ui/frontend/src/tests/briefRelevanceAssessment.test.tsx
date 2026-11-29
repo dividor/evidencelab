@@ -76,3 +76,12 @@ test.each([
   fireEvent.click(reference);
   expect(within(block).getByText('Crews reported faster repairs.')).toBeVisible();
 });
+
+
+test('identifies a section-level technical error without attributing it to any claim', () => {
+  const message = 'The repetition judge could not verify its quoted text against both sections.';
+  render(<AssertionResultRow testResult={saved} result={{ type: 'brief_overlap', error: true, message }} />);
+  expect(screen.getByText('Cross-section repetition')).toBeVisible();
+  expect(screen.getByText('Section grading error')).toBeVisible();
+  expect(screen.getByText(message)).toBeVisible();
+});

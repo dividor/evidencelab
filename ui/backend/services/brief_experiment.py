@@ -227,7 +227,12 @@ async def _grade(output, prompt, model, system, schema=BriefVerdict):
     from ui.backend.services.test_runner import _judge_call
 
     for attempt in range(2):
-        raw, usage = await _judge_call(prompt, model, system, max_tokens=900)
+        try:
+            raw, usage = await _judge_call(prompt, model, system, max_tokens=900)
+        except Exception:
+            if attempt:
+                raise
+            continue
         output.setdefault("judge_usage", []).append(usage)
         try:
             return schema.model_validate_json(raw, context=output), prompt

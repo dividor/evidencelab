@@ -14,8 +14,9 @@ const expectationName = (result: AssertionResult) => result.type === 'llm_judge'
     ? judgeCriterionName(result.type, result.rubric, result.label)
     : result.label || briefCheckLabels[result.type] || result.type.replace(/_/g, ' ');
 
-function ungradedStatus(result: AssertionResult) {
+function ungradedStatus(result: AssertionResult, brief: boolean) {
   if (result.not_run) return 'Not graded';
+  if (result.error && brief) return result.claim_grades?.length ? 'Claim grading error' : 'Section grading error';
   if (result.error) return 'Grading error';
   return result.applicable === false ? 'Not applicable' : '';
 }
@@ -52,7 +53,7 @@ function BriefAssessment({ result, testResult }: ResultProps) {
   const evidence = <AssertionEvidence assessment={result} result={testResult} />;
   if (result.factual_support || result.type === 'brief_factual') return <>
     {evidence}
-    {result.message && (testResult.brief_evidence
+    {result.message && (testResult.brief_evidence && !result.error
       ? <details><summary>Original section assessment</summary><p>{result.message}</p></details>
       : <p>{result.message}</p>)}
   </>;
@@ -66,7 +67,7 @@ function BriefAssessment({ result, testResult }: ResultProps) {
 const AssertionResultRow: React.FC<ResultProps> = ({ result, testResult }) => {
   const [open, setOpen] = useState(false);
   const label = expectationName(result);
-  const status = ungradedStatus(result);
+  const status = ungradedStatus(result, testResult.actual_output?.capability === 'brief');
   const hasSectionDetails = testResult.actual_output?.capability === 'brief'
     && (result.type === 'brief_length' || showsSectionWithClaims(result));
   if (status && !hasSectionDetails && !result.claim_grades?.length) return <div className="testing-assertion-result">

@@ -104,7 +104,7 @@ def test_previous_claim_scores_get_their_verdict_without_changing_the_saved_grad
     assert all("verdict" not in g for g in original["claim_grades"])
 
 
-def test_saved_missing_source_grade_only_changes_for_unmatched_markers():
+def test_saved_missing_source_grades_explain_unmatched_numbers_and_missing_excerpts():
     evidence = brief_claim_evidence(
         dict(capability="brief", summary="Costs fell [?273]. Demand rose [1].")
     )
@@ -118,5 +118,5 @@ def test_saved_missing_source_grade_only_changes_for_unmatched_markers():
     unmatched, unavailable = assessment["claim_grades"]
     assert unmatched["verdict"] == "unsupported" and unmatched["score"] == 0
     assert not unmatched["error"] and "273" in unmatched["reason"]
-    assert unavailable == grades[1]
+    assert unavailable["outcome"] == "missing_excerpt" and unavailable["score"] == 0
     assert grades[0]["error"]

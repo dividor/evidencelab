@@ -25,7 +25,7 @@ pytestmark = pytest.mark.unit
 def claim_rows(draft, checks, section_id):
     from ui.backend.services.brief_claim_records import bind_claims, claim_passages
 
-    section = saved.section_result(draft, deepcopy(checks), section_id, False)
+    section = saved.section_result(draft, deepcopy(checks), section_id)
     bind_claims(section, uuid4(), 0)
     return [row for _, _, row in claim_passages([section])]
 
@@ -126,7 +126,7 @@ async def test_factual_prompt_and_grade_match_experiment_and_marks_include_uncit
     assert call.await_args_list[0] == call.await_args_list[1]
     assert len(rows) == 2 and rows[0]["quotes_verified"] == "1/1"
     assert rows[1]["verdict"] == "unsupported" and not rows[1]["citations"]
-    assert saved.section_result(draft, checks, sid, False)["status"] == "fail"
+    assert saved.section_result(draft, checks, sid)["status"] == "fail"
     content["sections"] = [content["sections"][1]]
     pairs = judged_passages(
         content, [SimpleNamespace(**r) for r in rows], include_uncited=True
@@ -176,8 +176,9 @@ async def test_saved_and_experiment_distinguish_failed_evidence_from_a_judge_tim
     checks = await saved.grade_saved_section(draft, 0, False, "model")
     [passage] = claim_rows(draft, checks, sid)
     assert checks == [experiment]
-    section = saved.section_result(draft, checks, sid, False)
+    section = saved.section_result(draft, checks, sid)
     if timeout:
+        assert call.await_count == 4  # Two attempts per evaluation.
         assert section["status"] == "error" and checks[0]["error"]
         assert "timed out" in checks[0]["message"]
         assert passage["verdict"] == "cannot_assess"
@@ -195,9 +196,9 @@ async def test_missing_draft_has_all_ungraded_results_and_no_passages():
     assert (
         not rows
         and len(checks) == len(saved.DEFAULT_BRIEF_EXPECTATIONS)
-        and all(c["not_run"] for c in checks)
+        and all(c["not_run"] for c in checks if c["type"] != "brief_structure")
     )
-    assert saved.section_result(empty, checks, sid, False)["status"] == "error"
+    assert saved.section_result(empty, checks, sid)["status"] == "fail"
 
 
 def test_changed_evidence_cannot_keep_a_saved_quality_verdict_for_unchanged_words():
@@ -231,7 +232,7 @@ def test_same_words_and_shuffled_grades_keep_their_own_reference_and_identity():
         for n in [2, 1]
     ]
     section = saved.section_result(
-        draft, [dict(type="brief_factual", claim_grades=grades)], sid, False
+        draft, [dict(type="brief_factual", claim_grades=grades)], sid
     )
     version = uuid4()
     bind_claims(section, version, 7)
