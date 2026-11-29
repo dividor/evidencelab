@@ -231,7 +231,7 @@ const SectionTools: React.FC<{
       buttonClass="brief-regen-btn"
       actions={[
         {
-          label: regenerationFailed ? 'AI Research Settings' : 'AI Regenerate',
+          label: regenerationFailed ? 'AI Generate' : 'AI Regenerate',
           icon: IconRefresh,
           onSelect: onRegenerate,
         },
