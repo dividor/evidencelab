@@ -124,6 +124,9 @@ export const requestBriefRevise = async ({
   instruction,
   model,
   voiceInstructions,
+  documentInstructions,
+  sectionInstructions,
+  targetWords,
   introducesSubSections = null,
   activityId,
   signal,
@@ -133,6 +136,9 @@ export const requestBriefRevise = async ({
   content: string;
   instruction: string;
   model?: string | null;
+  documentInstructions?: string | null;
+  sectionInstructions?: string | null;
+  targetWords?: number | null;
   voiceInstructions?: string | null;
   // Sub-headings the section introduces; keeps a revision an introduction.
   introducesSubSections?: string[] | null;
@@ -149,6 +155,9 @@ export const requestBriefRevise = async ({
       instruction,
       data_source: dataSource,
       model: model ?? null,
+      document_instructions: documentInstructions || undefined,
+      section_instructions: sectionInstructions || undefined,
+      target_words: targetWords ?? undefined,
       voice_instructions: voiceInstructions ?? null,
       introduces_sub_sections: introducesSubSections?.length ? introducesSubSections : null,
       activity_id: activityId ?? null,
@@ -197,6 +206,7 @@ const PHASE_PROGRESS: Record<string, number> = {
   searching: 30,
   reading: 45,
   synthesizing: 65,
+  checking_citations: 85,
   reflecting: 80,
 };
 
@@ -205,6 +215,7 @@ export interface RunDeepResearchOptions {
   dataSource: string;
   query: string;
   doneLabel?: string;
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   // Reranker + search settings. Logged-in briefs pass the group's settings so
   // they search like the rest of the app; otherwise these are null (no rerank —
@@ -237,6 +248,7 @@ export const runDeepResearch = async ({
   dataSource,
   query,
   doneLabel = 'Section complete',
+  modelCombo,
   assistantModelConfig,
   rerankerModel = null,
   searchSettings = null,
@@ -257,6 +269,7 @@ export const runDeepResearch = async ({
     query,
     dataSource,
     deepResearch: true,
+    modelCombo,
     assistantModelConfig: assistantModelConfig ?? null,
     rerankerModel: rerankerModel ?? null,
     searchSettings: searchSettings ?? null,
@@ -275,6 +288,8 @@ export const runDeepResearch = async ({
           handlers.onActivity({ tag: 'SCAN', text: 'Planning document-library searches' });
         } else if (phase === 'synthesizing') {
           handlers.onActivity({ tag: 'DRAFT', text: 'Synthesising findings' });
+        } else if (phase === 'checking_citations') {
+          handlers.onActivity({ tag: 'DRAFT', text: 'Checking citations' });
         }
       },
       onPlan: (queries) => {
@@ -298,6 +313,10 @@ export const runDeepResearch = async ({
         handlers.onSources(sources);
       },
       onDone: (data) => {
+        if (data.sectionWritten === false) {
+          handlers.onError('Research did not produce a verified section.');
+          return;
+        }
         handlers.onProgress(100);
         handlers.onActivity({ tag: 'DONE', text: doneLabel });
         handlers.onDone({ content: latestContent, sources: latestSources, runId: data.runId });
@@ -322,6 +341,7 @@ export interface ResearchSectionOptions {
   briefTopic?: string | null;
   // Author guidance that shaped the outline; also steers section research.
   briefInstructions?: string | null;
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   rerankerModel?: string | null;
   searchSettings?: AssistantSearchSettings | null;
@@ -422,6 +442,7 @@ export const researchBriefSection = ({
   context,
   briefTopic,
   briefInstructions,
+  modelCombo,
   assistantModelConfig,
   rerankerModel,
   searchSettings,
@@ -452,6 +473,7 @@ export const researchBriefSection = ({
       publishedAfterIso,
       voiceInstructions,
     }),
+    modelCombo,
     assistantModelConfig,
     rerankerModel,
     searchSettings,

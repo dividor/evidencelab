@@ -57,11 +57,9 @@ import { errorText } from './briefErrors';
 import { listItemToStub, migrateLocalBriefs, remoteToRead } from './briefRemote';
 import { restoreBriefVersion as restoreBriefVersionRemote } from './briefVersionsApi';
 import {
-  BRIEF_INTRO,
-  extraHeadingLines,
+  introChildTitles,
   researchOrder,
   sectionTargetWords,
-  subSectionTitles,
 } from './briefIntro';
 import { highlightOneSource, highlightSectionSources } from './briefHighlights';
 import {
@@ -69,6 +67,7 @@ import {
   SEMANTIC_HIGHLIGHT_THRESHOLD,
 } from '../../config';
 import { generateUUID } from '../../utils/uuid';
+import { readResearchFailures, researchFailureSnapshot, storeResearchFailures } from './briefResearchFailures';
 
 let _uid = 0;
 const uid = (): string => `b${++_uid}_${Date.now()}`;
@@ -79,6 +78,11 @@ const newActivityId = (): string => generateUUID();
 // Capitalise the first letter of each word, leaving the rest as-is so existing
 // capitalisation / acronyms (e.g. WFP) survive. Used on generated brief titles.
 const toTitleCase = (s: string): string => s.replace(/\b[a-zA-Z]/g, (c) => c.toUpperCase());
+
+const interruptedResearch = (keepPrevious?: boolean): Partial<BriefSection> =>
+  keepPrevious
+    ? { status: 'done', progress: 100, revising: undefined }
+    : { status: 'pending', progress: 0, content: '', sources: [], revising: undefined };
 
 const makeSection = (title: string, level = 1, sample = false): BriefSection => ({
   id: uid(),
@@ -167,54 +171,9 @@ export const sectionFromTemplateHeading = (h: BriefTemplateHeading): BriefSectio
   return section;
 };
 
-const headingCount = (n: number): string => `${n} heading${n === 1 ? '' : 's'}`;
-
-/** The Log note for an introduction kept with headings after its re-runs. */
-export const introHeadingNote = (headings: number, reruns: number): string =>
-  `This introduction still has ${headingCount(headings)} of its own after ${reruns} re-run${
-    reruns === 1 ? '' : 's'
-  }. Edit them out, or use AI Regenerate.`;
-
-/** Headings an introduction's text has of its own, for its warning; undefined
- *  for a section that is not an introduction or has none. An edit cannot be
- *  re-run like research, so its result is only flagged. */
-const introWarningFor = (sections: BriefSection[], id: string, content: string): number | undefined =>
-  subSectionTitles(sections, id).length ? extraHeadingLines(content).length || undefined : undefined;
-
-const timesText = (n: number): string => (n === 1 ? 'once' : `${n} times`);
-
-/** The Log note for an introduction that needed re-running to lose its headings. */
-export const introRerunNote = (reruns: number): string =>
-  `Re-run ${timesText(reruns)}: the earlier draft had headings of its own, which an introduction should not.`;
-
-/**
- * What a finished draft means for an introduction: how many headings of its
- * own it has, and whether it should be re-run (re-runs left) rather than kept.
- * A section that is not an introduction never has either.
- */
-const introOutcome = (
-  subSectionCount: number,
-  content: string,
-  attempt: number,
-): { headings: number; rerun: boolean } => {
-  const headings = subSectionCount ? extraHeadingLines(content).length : 0;
-  return { headings, rerun: headings > 0 && attempt < BRIEF_INTRO.heading_retries };
-};
-
-/** The Log note for a kept draft: headings left after re-runs, or re-runs that fixed it. */
-const introAuditNote = (headings: number, attempt: number): string | undefined => {
-  if (headings) return introHeadingNote(headings, attempt);
-  return attempt > 0 ? introRerunNote(attempt) : undefined;
-};
-
-const rerunActivityText = (headings: number, attempt: number): string =>
-  `The introduction came back with ${headingCount(headings)}; re-running (${attempt + 1} of ${
-    BRIEF_INTRO.heading_retries
-  })`;
-
 /** The sub-headings a section introduces, for a revise request; null if none. */
 const introSubSectionsOf = (sections: BriefSection[], id: string): string[] | null => {
-  const subs = subSectionTitles(sections, id);
+  const subs = introChildTitles(sections, id);
   return subs.length ? subs : null;
 };
 
@@ -286,6 +245,7 @@ export interface UseBriefOptions {
   // The configured chat / deep-research model (combo.assistant_model). Used for
   // both outline generation and per-section research so the Brief tab uses the
   // same LLM as the rest of the system.
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   // Group search settings to apply to brief searches (reranker + search
   // settings). Passed only for logged-in users so briefs search like the rest
@@ -385,6 +345,7 @@ const computeNumbers = (sections: BriefSection[]): string[] => {
 export const useBrief = ({
   apiBaseUrl,
   dataSource,
+  modelCombo,
   assistantModelConfig,
   rerankerModel,
   searchSettings,
@@ -424,6 +385,13 @@ export const useBrief = ({
   const [history, setHistory] = useState<SavedBrief[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [regeneration, setRegeneration] = useState<{
+    total: number;
+    processed: number;
+    failedIds: string[];
+  } | null>(null);
+  const [openingSavedBrief, setOpeningSavedBrief] = useState(false);
+  const openRequest = useRef(0);
   const [outlineLoading, setOutlineLoading] = useState(false);
   // Show "1.", "2.1" numbering before heading titles. Off by default; the user
   // toggles it from the outline rail. Persisted with the brief.
@@ -448,26 +416,13 @@ export const useBrief = ({
   // Stable Activity-log id for the current brief (one row per brief).
   const briefActivityIdRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  // Set to researchOne once it is defined; it re-runs itself for an
-  // introduction that came back with headings.
-  const researchOneRef = useRef<
-    (
-      id: string,
-      context: string | null,
-      signal: AbortSignal,
-      // `review`: a single-section change that waits for Keep or Reject.
-      opts?: {
-        mode?: SectionResearchMode;
-        instruction?: string | null;
-        attempt?: number;
-        review?: boolean;
-      },
-    ) => Promise<void>
-  >(() => {
-    throw new Error('researchOne used before it was defined');
-  });
   const sectionsRef = useRef<BriefSection[]>(sections);
   sectionsRef.current = sections;
+  const visibleBriefId = briefIdRef.current;
+  const failureSnapshot = useMemo(() => researchFailureSnapshot(sections), [sections]);
+  useEffect(() => {
+    if (visibleBriefId && canEdit) storeResearchFailures(visibleBriefId, failureSnapshot);
+  }, [visibleBriefId, canEdit, failureSnapshot]);
   // Sections whose Keep or Reject is on its way to the API (see decideReview).
   const reviewBusyRef = useRef<Set<string>>(new Set());
   const [reviewBusy, setReviewBusy] = useState<ReadonlySet<string>>(() => new Set());
@@ -572,7 +527,7 @@ export const useBrief = ({
   // which would make that run consider itself stale and stop.
   const enrichingRef = useRef<Set<string>>(new Set());
   // Sources with an on-demand (hover-triggered) highlight in flight.
-  const onDemandRef = useRef<Set<string>>(new Set());
+  const onDemandRef = useRef<Map<string, Promise<void>>>(new Map());
   // Brief id awaiting a highlight-enrichment resume after being opened.
   const resumeRef = useRef<string | null>(null);
   // Sections whose text was edited by hand and not yet recorded as a run.
@@ -617,6 +572,7 @@ export const useBrief = ({
           ...s,
           status: done ? 'done' : 'pending',
           progress: done ? 100 : 0,
+          researchFailure: r.currentRunId === s.currentRunId ? s.researchFailure : undefined,
           content: r.renumbered?.content || '',
           sources: r.renumbered?.sources || [],
           unresolved: r.renumbered?.unresolved || [],
@@ -709,28 +665,30 @@ export const useBrief = ({
   // excerpt has no highlights yet. The card re-renders from section state, so
   // it fills in while the user is still hovering.
   const requestSourceHighlight = useCallback(
-    (sectionId: string, chunkId: string) => {
+    (sectionId: string, chunkId: string, claim?: string) => {
       if (!SEARCH_SEMANTIC_HIGHLIGHTS || !semanticModelConfigRef.current?.model) return;
-      const key = `${sectionId}:${chunkId}`;
-      if (onDemandRef.current.has(key)) return;
+      const key = `${sectionId}:${chunkId}:${claim ?? ''}`;
+      const existing = onDemandRef.current.get(key);
+      if (existing) return existing;
       const section = sectionsRef.current.find((sec) => sec.id === sectionId);
       // Matched by chunk, not index: the card shows the *display* source, whose
       // index is the global citation number, while section state keeps the
       // local research indices. Matching on index found nothing, so the card
       // sat on "Highlighting…" for ever.
       const source = section?.sources.find((src) => src.chunkId === chunkId);
-      if (!section || !source || !source.text || source.claimMatches !== undefined) return;
-      onDemandRef.current.add(key);
+      if (!section || !source || !source.text) return;
       const applyToSection = (enriched: SourceReference): void => {
+        if (!enriched.claimMatches?.length) return;
         const cur = sectionsRef.current.find((sec) => sec.id === sectionId);
-        if (!cur) return;
+        if (!cur || cur.currentRunId !== section.currentRunId) return;
         updateSection(sectionId, {
           sources: cur.sources.map((src) => (src.chunkId === chunkId ? enriched : src)),
         });
       };
-      void highlightOneSource({
+      const request = highlightOneSource({
         source,
         content: section.content,
+        claim,
         threshold: SEMANTIC_HIGHLIGHT_THRESHOLD,
         modelConfig: semanticModelConfigRef.current,
         // Paint each claim as it lands so the open card stops saying
@@ -745,6 +703,8 @@ export const useBrief = ({
           /* the full excerpt remains as the fallback */
         })
         .finally(() => onDemandRef.current.delete(key));
+      onDemandRef.current.set(key, request);
+      return request;
     },
     [updateSection, pushHighlights],
   );
@@ -1017,6 +977,7 @@ export const useBrief = ({
     abortRef.current = controller;
     const guidance = (overrides?.instructions ?? instructions).trim();
     let gathered: BriefSourceSample[] = [];
+    let surveyError: string | null = null;
     // Allocate the new brief's activity id up front so the survey and outline
     // LLM calls record their token usage onto it server-side (tokens are
     // spent even when outline generation is aborted midway). Kept LOCAL until
@@ -1031,6 +992,7 @@ export const useBrief = ({
         query: topic,
         briefSurvey: { topic, instructions: guidance || undefined },
         doneLabel: 'Document library surveyed',
+        modelCombo,
         assistantModelConfig,
         rerankerModel: rerankerModelRef.current,
         searchSettings: searchSettingsRef.current,
@@ -1047,10 +1009,11 @@ export const useBrief = ({
             }));
           },
           onDone: () => {},
-          onError: (m) => setError(m),
+          onError: (message) => { surveyError = message; },
         },
       });
       if (controller.signal.aborted) return;
+      if (surveyError) throw new Error(surveyError);
       setGeneratingActivity((prev) =>
         [{ tag: 'DRAFT' as const, text: 'Drafting outline' }, ...prev].slice(0, 40),
       );
@@ -1085,7 +1048,7 @@ export const useBrief = ({
     } finally {
       setOutlineLoading(false);
     }
-  }, [apiBaseUrl, dataSource, query, instructions, numHeadings, assistantModelConfig, resetCitationState]);
+  }, [apiBaseUrl, dataSource, query, instructions, numHeadings, modelCombo, assistantModelConfig, resetCitationState]);
 
   const startManual = useCallback(() => {
     briefIdRef.current = uid();
@@ -1212,6 +1175,9 @@ export const useBrief = ({
           content: priorContent,
           instruction,
           voiceInstructions: voiceInstructionsFor(section.voiceId),
+          documentInstructions: instructionsRef.current,
+          sectionInstructions: section.guidance,
+          targetWords: sectionTargetWords(section.targetWords, introChildTitles(sectionsRef.current, id), targetWordsRef.current),
           introducesSubSections: introSubSectionsOf(sectionsRef.current, id),
           activityId: briefActivityIdRef.current,
           signal,
@@ -1231,7 +1197,7 @@ export const useBrief = ({
         updateSection(id, {
           status: 'done',
           progress: 100,
-          introHeadingWarning: introWarningFor(sectionsRef.current, id, revised),
+          introHeadingWarning: undefined,
           revising: undefined,
         });
         applyRead(read);
@@ -1268,55 +1234,51 @@ export const useBrief = ({
       id: string,
       context: string | null,
       signal: AbortSignal,
-      // `attempt` counts re-runs of an introduction that came back with headings.
       // `review`: a single-section change that waits for Keep or Reject.
       opts?: {
         mode?: SectionResearchMode;
         instruction?: string | null;
-        attempt?: number;
         review?: boolean;
+        regeneratedText?: Map<string, string | undefined>;
       },
-    ): Promise<void> => {
+    ): Promise<boolean> => {
       const list = sectionsRef.current;
       const idx = list.findIndex((s) => s.id === id);
       const section = list[idx];
-      if (!section) return Promise.resolve();
+      if (!section) return Promise.resolve(false);
       const mode: SectionResearchMode = opts?.mode ?? 'generate';
       const isRevise = mode === 'update';
       const instruction = (opts?.instruction || '').trim() || null;
-      const attempt = opts?.attempt ?? 0;
       // The current display text, for a revise to work from.
       const priorContent = section.content;
+      const keepPrevious = isRevise || section.status === 'done' || section.revising;
+      const fail = (message: string) => updateSection(id, {
+        ...interruptedResearch(keepPrevious),
+        researchFailure: { mode, message, instruction },
+      });
       // Update: only surface sources newer than the last time this section ran.
       const publishedAfterIso =
         mode === 'update' && section.lastResearchedAt
           ? new Date(section.lastResearchedAt).toISOString()
           : null;
-      // Generate clears the section; Edit/Update keep the current draft in place
-      // (rendered greyed-out, still in the citation numbering) and swap
-      // atomically on completion.
-      // A re-run keeps the activity so far, including why it re-ran.
-      const activityReset = attempt > 0 ? {} : { activity: [] };
+      // Keep the current draft and its citations visible until the new run is saved.
       updateSection(
         id,
-        isRevise
-          ? { status: 'researching', progress: 4, ...activityReset, revising: true }
-          : { status: 'researching', progress: 4, content: '', sources: [], ...activityReset },
+        keepPrevious
+          ? { status: 'researching', progress: 4, activity: [], revising: true }
+          : { status: 'researching', progress: 4, content: '', sources: [], activity: [] },
       );
       const briefTopic = queryRef.current.trim() || briefTitleRef.current;
-      // A top-level heading with sub-headings is their introduction: the
-      // backend writes it without headings or their detail, at the shorter
-      // introduction length unless the section has its own (see briefIntro.ts).
-      const subSections = subSectionTitles(list, id);
+      const focus = context?.trim() || section.guidance?.trim() || null;
+      const subSections = introChildTitles(list, id, focus);
       const sectionTarget = sectionTargetWords(section.targetWords, subSections, targetWordsRef.current);
       // Set by onDone when the finished section overshoots its target; the
       // research promise waits for it so a document-wide run stays sequential.
       let condensePass: Promise<void> = Promise.resolve();
-      // Set by onDone when an introduction came back with headings and has
-      // re-runs left; the promise then researches it again instead.
-      let rerun = false;
       // Set by onDone: the API recording the run and returning the brief.
       let postRun: Promise<void> = Promise.resolve();
+      let saved = false;
+      let receivedOutcome = false;
       return researchBriefSection({
         apiBaseUrl,
         dataSource,
@@ -1326,12 +1288,15 @@ export const useBrief = ({
         outline: list.map((s) => ({
           title: s.title,
           level: s.level,
-          content: s.status === 'done' ? s.content : undefined,
+          content: opts?.regeneratedText?.has(s.id)
+            ? opts.regeneratedText.get(s.id)
+            : s.status === 'done' ? s.content : undefined,
         })),
         currentIndex: idx,
-        context,
+        context: focus,
         briefTopic,
         briefInstructions: instructionsRef.current.trim() || null,
+        modelCombo,
         assistantModelConfig,
         rerankerModel: rerankerModelRef.current,
         searchSettings: searchSettingsRef.current,
@@ -1347,30 +1312,20 @@ export const useBrief = ({
         handlers: {
           onActivity: (ev) => pushActivity(id, ev),
           onProgress: (p) => updateSection(id, { progress: p }),
-          // Keep the old draft visible during a revise; swap only at onDone.
           onToken: (t) => {
-            if (!isRevise) updateSection(id, { content: t });
+            if (!keepPrevious) updateSection(id, { content: t });
           },
           onSources: (s) => {
-            if (!isRevise) updateSection(id, { sources: s });
+            if (!keepPrevious) updateSection(id, { sources: s });
           },
           onDone: ({ content, sources, runId }) => {
+            receivedOutcome = true;
+            if (signal.aborted) return;
             // A run that read sources but answered with process narration
             // ("I'll go research that…") instead of the section is a failure —
             // surface it and keep the section pending rather than storing it.
             if (!isRevise && isLikelyNonAnswer(content, sources.length, sectionTarget)) {
-              updateSection(id, { status: 'pending', progress: 0 });
-              setError(
-                `The model did not return researched content for “${section.title}” — please try again.`,
-              );
-              return;
-            }
-            // An introduction must not have headings of its own: re-run it
-            // while re-runs are left, then keep it with a visible warning.
-            const intro = introOutcome(subSections.length, content, attempt);
-            if (intro.rerun) {
-              rerun = true;
-              pushActivity(id, { tag: 'DRAFT', text: rerunActivityText(intro.headings, attempt) });
+              fail('Research did not produce a verified section.');
               return;
             }
             // Record the agent's output with the API exactly as streamed. The
@@ -1383,19 +1338,28 @@ export const useBrief = ({
               runId,
               question: mode === 'generate' ? section.title : undefined,
               instruction: mode === 'generate' ? context || undefined : instruction || undefined,
-              note: introAuditNote(intro.headings, attempt),
               review: !!opts?.review,
             };
             postRun = citationsCall({ type: 'run', sectionId: id, run })
               .then((read) => {
                 if (signal.aborted) return;
                 const shown = read.sections.find((s) => s.id === id);
+                if (!shown || (!opts?.review && (
+                  !shown.currentRunId ||
+                  shown.currentRunId === section.currentRunId ||
+                  !shown.renumbered.content.trim()
+                ))) {
+                  throw new Error('the server did not return a new section version');
+                }
+                saved = true;
+                opts?.regeneratedText?.set(id, shown.renumbered.content);
                 const doneAt = Date.now();
                 updateSection(id, {
                   status: 'done',
                   progress: 100,
-                  introHeadingWarning: intro.headings || undefined,
+                  introHeadingWarning: undefined,
                   lastResearchedAt: doneAt,
+                  researchFailure: undefined,
                   revising: undefined,
                 });
                 applyRead(read);
@@ -1422,49 +1386,35 @@ export const useBrief = ({
               .catch((e) => {
                 if (signal.aborted) return;
                 // The research is lost unless the API recorded it: say so.
-                updateSection(
-                  id,
-                  isRevise
-                    ? { status: 'done', progress: 100, revising: undefined }
-                    : { status: 'pending', progress: 0 },
-                );
-                setError(
-                  `“${section.title}” was researched but could not be saved: ${
-                    errorText(e, 'the citation service failed')
-                  }`,
-                );
+                fail(`The new draft could not be saved. ${errorText(e, 'Try again.')}`);
               });
           },
           onError: (m) => {
-            // A revise keeps its previous good content; a fresh research reverts.
-            updateSection(
-              id,
-              isRevise
-                ? { status: 'done', progress: 100, revising: undefined }
-                : { status: 'pending', progress: 0 },
-            );
-            setError(m);
+            receivedOutcome = true;
+            if (signal.aborted) return;
+            fail(m);
           },
         },
       })
-        .catch(() =>
-          updateSection(
-            id,
-            isRevise
-              ? { status: 'done', progress: 100, revising: undefined }
-              : { status: 'pending', progress: 0 },
-          ),
-        )
-        .then(() => postRun)
-        .then(() =>
-          rerun
-            ? researchOneRef.current(id, context, signal, { ...opts, attempt: attempt + 1 })
-            : condensePass,
-        );
+        .then(() => {
+          if (!signal.aborted && !receivedOutcome) {
+            fail('Research ended before a draft was ready.');
+          }
+          return postRun;
+        })
+        .catch((e) => {
+          if (signal.aborted) return;
+          fail(errorText(e, 'Section research could not be completed.'));
+        })
+        .then(async () => {
+          await condensePass;
+          return saved;
+        });
     },
     [
       apiBaseUrl,
       dataSource,
+      modelCombo,
       assistantModelConfig,
       updateSection,
       pushActivity,
@@ -1477,7 +1427,6 @@ export const useBrief = ({
   );
   // researchOne re-runs itself for an introduction that came back with
   // headings; the ref gives it the current function without a self-reference.
-  researchOneRef.current = researchOne;
 
   // `overrides` come from the Regenerate-all modal. They are written to the
   // refs as well as to state, because the research loop below reads the refs
@@ -1487,6 +1436,7 @@ export const useBrief = ({
       instructions?: string;
       voiceId?: string | null;
       targetWords?: number | null;
+      sectionIds?: readonly string[];
     }) => {
       if (overrides?.instructions !== undefined) {
         instructionsRef.current = overrides.instructions;
@@ -1498,9 +1448,15 @@ export const useBrief = ({
       }
       if (overrides?.targetWords !== undefined) setTargetWords(overrides.targetWords);
       // Sub-sections before their introduction, so it can see what they say.
-      const ids = researchOrder(sectionsRef.current);
+      const selected = overrides?.sectionIds;
+      const ids = researchOrder(sectionsRef.current).filter((id) => !selected || selected.includes(id));
       if (!ids.length) return;
+      const regeneratedText = new Map<string, string | undefined>(ids.map((id) => [id, undefined]));
       setError(null);
+      const total = ids.length;
+      let processed = 0;
+      const failedIds: string[] = [];
+      setRegeneration({ total, processed, failedIds: [] });
       const controller = new AbortController();
       abortRef.current = controller;
       setStage('research');
@@ -1508,8 +1464,13 @@ export const useBrief = ({
         if (controller.signal.aborted) return;
         // Each section carries its own author instructions (set in its Research
         // panel), so a document-wide run honours what the user typed per section.
-        const guidance = sectionsRef.current.find((s) => s.id === id)?.guidance?.trim() || null;
-        await researchOne(id, guidance, controller.signal);
+        const section = sectionsRef.current.find((s) => s.id === id);
+        const saved = await researchOne(id, section?.guidance?.trim() || null, controller.signal, { regeneratedText });
+        if (!saved) regeneratedText.delete(id);
+        if (controller.signal.aborted) return;
+        if (!saved) failedIds.push(id);
+        processed += 1;
+        setRegeneration({ total, processed, failedIds: [...failedIds] });
       }
       if (!controller.signal.aborted) {
         setStage('done');
@@ -1519,15 +1480,23 @@ export const useBrief = ({
     [researchOne, saveCurrent, setTargetWords],
   );
 
+  const retryFailedSections = useCallback(() => {
+    const sectionIds = sectionsRef.current
+      .filter((section) => section.researchFailure?.mode === 'generate')
+      .map((section) => section.id);
+    return startResearch({ sectionIds });
+  }, [startResearch]);
+
   // Run "Get Updates" (fold in sources newer than each section's last run) on
   // every already-researched section, sequentially — the doc-wide counterpart to
-  // the per-section AI Get Updates.
+  // Get Updates for each section.
   const updateAll = useCallback(async () => {
     const ids = sectionsRef.current
       .filter((s) => s.status === 'done' && !!s.content)
       .map((s) => s.id);
     if (!ids.length) return;
     setError(null);
+    setRegeneration(null);
     const controller = new AbortController();
     abortRef.current = controller;
     setStage('research');
@@ -1542,13 +1511,14 @@ export const useBrief = ({
   }, [researchOne, saveCurrent]);
 
   // Abort all in-flight research and return to a stable, editable state: any
-  // section mid-research reverts to pending; completed sections are kept.
+  // An interrupted section returns to its previous draft or to pending.
   const stopResearch = useCallback(() => {
     abortRef.current?.abort();
+    setRegeneration(null);
     setSections((prev) =>
       prev.map((s) =>
         s.status === 'researching'
-          ? { ...s, status: 'pending', progress: 0, activity: [] }
+          ? { ...s, ...interruptedResearch(s.revising), activity: [] }
           : s,
       ),
     );
@@ -1570,6 +1540,7 @@ export const useBrief = ({
       setRegenFor(null);
       setRegenText('');
       setError(null);
+      setRegeneration(null);
       if (stage === 'outline') setStage('research');
       let controller = abortRef.current;
       if (!controller || controller.signal.aborted) controller = new AbortController();
@@ -1606,6 +1577,9 @@ export const useBrief = ({
           content: priorContent,
           instruction: instruction.trim(),
           voiceInstructions: voiceInstructionsFor(section.voiceId),
+          documentInstructions: instructionsRef.current,
+          sectionInstructions: section.guidance,
+          targetWords: sectionTargetWords(section.targetWords, introChildTitles(sectionsRef.current, id), targetWordsRef.current),
           introducesSubSections: introSubSectionsOf(sectionsRef.current, id),
           activityId: briefActivityIdRef.current,
           signal: controller.signal,
@@ -1630,7 +1604,7 @@ export const useBrief = ({
         updateSection(id, {
           status: 'done',
           progress: 100,
-          introHeadingWarning: introWarningFor(sectionsRef.current, id, revised),
+          introHeadingWarning: undefined,
           lastResearchedAt: doneAt,
           revising: undefined,
         });
@@ -1671,6 +1645,7 @@ export const useBrief = ({
       setRegenFor(null);
       setRegenText('');
       setError(null);
+      setRegeneration(null);
       if (stage === 'outline') setStage('research');
       if (mode === 'edit') {
         await editSectionAI(id, (instruction || '').trim());
@@ -1772,6 +1747,7 @@ export const useBrief = ({
       },
     ) => {
       abortRef.current?.abort();
+      setRegeneration(null);
       briefIdRef.current = entry.id;
       if (access.saved) serverIdsRef.current.set(entry.id, entry.id);
       readStampRef.current = 0;
@@ -1786,6 +1762,7 @@ export const useBrief = ({
       setTargetWords(entry.targetWords ?? null);
       // Briefs saved before instructions were kept have none.
       setInstructions(entry.instructions ?? '');
+      const previousFailures = access.canEdit ? readResearchFailures(entry.id) : new Map();
       const sections: BriefSection[] = entry.sections.map((h: BriefSectionRead) => ({
         ...makeSection(h.title, h.level),
         // Keep the saved id: comments anchor to it, and a fresh id each load
@@ -1800,6 +1777,9 @@ export const useBrief = ({
         unresolved: h.renumbered?.unresolved || [],
         runs: h.runs || [],
         currentRunId: h.currentRunId ?? null,
+        researchFailure: previousFailures.get(h.id)?.currentRunId === (h.currentRunId ?? null)
+          ? previousFailures.get(h.id)
+          : undefined,
         audit: h.audit || [],
         pendingReview: h.pendingReview ?? null,
         lastResearchedAt: h.lastResearchedAt,
@@ -1895,22 +1875,29 @@ export const useBrief = ({
     })();
   });
 
+  const loadSavedBrief = useCallback(async (id: string) => {
+    const request = ++openRequest.current;
+    setOpeningSavedBrief(true);
+    try {
+      const full = await getBriefRemote(id);
+      if (request !== openRequest.current) return;
+      applyLoadedBrief(remoteToRead(full), {
+        canEdit: full.can_edit,
+        ownerName: full.owner_name,
+        saved: true,
+        dataSource: full.data_source,
+      });
+    } catch (e) {
+      if (request === openRequest.current) setError(errorText(e, 'Could not open the brief.'));
+    } finally {
+      if (request === openRequest.current) setOpeningSavedBrief(false);
+    }
+  }, [applyLoadedBrief]);
+
   const loadBrief = useCallback(
     (entry: SavedBrief) => {
       if (remote) {
-        // History rows are stubs — fetch the full brief (with access info).
-        getBriefRemote(entry.id)
-          .then((full) =>
-            applyLoadedBrief(remoteToRead(full), {
-              canEdit: full.can_edit,
-              ownerName: full.owner_name,
-              saved: true,
-              dataSource: full.data_source,
-            }),
-          )
-          .catch((e) =>
-            setError(errorText(e, 'Could not open the brief.')),
-          );
+        void loadSavedBrief(entry.id);
         return;
       }
       // A browser-held brief: the API renders its stored form. One saved
@@ -1927,7 +1914,7 @@ export const useBrief = ({
         })
         .catch((e) => setError(errorText(e, 'Could not open the brief.')));
     },
-    [remote, applyLoadedBrief, persistStored],
+    [remote, loadSavedBrief, applyLoadedBrief, persistStored],
   );
 
   // Open a server brief by id (Brief Central cards and /brief/<id> URLs).
@@ -2021,7 +2008,10 @@ export const useBrief = ({
   );
 
   const reset = useCallback(() => {
+    openRequest.current++;
+    setOpeningSavedBrief(false);
     abortRef.current?.abort();
+    setRegeneration(null);
     briefIdRef.current = null;
     briefActivityIdRef.current = null;
     resetCitationState();
@@ -2063,12 +2053,21 @@ export const useBrief = ({
   // ---- derived ----
   const numbers = useMemo(() => computeNumbers(sections), [sections]);
   const doneCount = sections.filter((s) => s.status === 'done').length;
-  const totalProgress = sections.length
+  const regenerating = !!regeneration && regeneration.processed < regeneration.total;
+  const activeSection = sections.find((s) => s.status === 'researching');
+  const researching = regenerating || !!activeSection;
+  const updatedCount = regeneration ? regeneration.processed - regeneration.failedIds.length : 0;
+  const failedGenerationCount = sections.filter((s) => s.researchFailure?.mode === 'generate').length;
+  const currentProgress = activeSection?.progress ?? 0;
+  const documentProgress = sections.length
     ? Math.round(
         sections.reduce((a, s) => a + (s.status === 'done' ? 100 : s.progress), 0) /
           sections.length,
       )
     : 0;
+  const totalProgress = regenerating
+    ? Math.round((100 * regeneration.processed + currentProgress) / regeneration.total)
+    : documentProgress;
   const totalSources = sourceCount;
   const totalWords = useMemo(
     () => sections.reduce((a, s) => a + (s.status === 'done' ? countWords(s.content) : 0), 0),
@@ -2079,7 +2078,7 @@ export const useBrief = ({
     // state
     stage,
     briefTitle,
-    currentBriefId: briefIdRef.current,
+    currentBriefId: remote ? getServerBriefId() : visibleBriefId,
     sections,
     numbers,
     query,
@@ -2094,7 +2093,13 @@ export const useBrief = ({
     historyOpen,
     error,
     outlineLoading,
+    openingSavedBrief,
     doneCount,
+    regeneration,
+    regenerating,
+    researching,
+    updatedCount,
+    failedGenerationCount,
     totalProgress,
     totalSources,
     versionCount,
@@ -2142,6 +2147,7 @@ export const useBrief = ({
     editTitle,
     editContent,
     startResearch,
+    retryFailedSections,
     updateAll,
     stopResearch,
     regenerate,

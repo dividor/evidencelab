@@ -224,9 +224,11 @@ The panel has two sections:
 
 The **Group Settings** tab lets you configure default search behavior for each group. Users inherit these defaults when they log in, and can still override most of them in the UI; the models chosen on the **LLMs** tab they can't.
 
+You can refresh or bookmark an Admin page. In **Group Settings**, the address includes the selected group and settings tab. In **Testing → Experiments**, it can reopen the saved dataset or experiment. Back and Forward move between the pages you visited. Save any form changes before refreshing.
+
 ![Admin Group Settings](../images/admin/group-settings.png)
 
-Select a group using the buttons at the top. The settings are grouped into tabs (Search Settings, Content Settings, Search AI Summary, Brief, Document Summaries, LLMs, Features & Tabs, Appearance); **Save Settings** saves the changes on every tab at once.
+Select a group using the buttons at the top. The settings are grouped into tabs (Search Settings, Content Settings, Search AI Summary, Assistant, Brief, Document Summaries, LLMs, Features & Tabs, Appearance); **Save Settings** saves the changes on every tab at once.
 
 #### Search Settings
 
@@ -276,11 +278,24 @@ Click **Save Settings** to apply, or **Reset to Defaults** to clear all group ov
 
 ---
 
+#### Assistant
+
+Choose **Assistant** in **Group Settings** to set defaults for the group's Assistant conversations.
+
+- **Model**, **Response variability** and **Maximum output tokens** control the model used for planning and writing. Blank values use the selected model combination.
+- **Starting research mode** controls whether Deep Research starts selected. Users can switch modes for a conversation.
+- The search limits apply separately to a focused question and to each stream of a broad question. A broad question also starts with one search for the original question.
+- **Planning prompt** controls how the Assistant chooses follow-up searches. **Answer prompt** guides the final cited answer. The editors show the current defaults, including the group's Search AI Summary instructions in the default answer prompt. Use **Reset to Default** to restore either prompt.
+
+Click **Save Settings** to apply the settings to the group.
+
 #### Brief
 
 | Setting | Description |
 |---------|-------------|
 | **Default section length** | The section length target new briefs start with, in words per section (Short, Standard, Long, a custom number, or no target). Authors can change it per brief and per section; sections that overshoot by more than the configured tolerance are condensed automatically. Default: no target. |
+
+Use **Section prompt** to guide the writing of researched Brief sections. The section still uses its target length and the rest of the Brief outline. Select **Reset to Default** to restore the site prompt, then **Save Settings**.
 
 #### Document Summaries
 
@@ -296,13 +311,14 @@ Defaults for document summaries that administrators regenerate on the Documents 
 
 #### LLMs
 
-Which model does each AI job for the group's members. Each list offers the models in `config.json`'s `supported_llms`. The first option, **Default from config**, names the model `config.json` gives that job, and the group uses it.
+Choose the models used by members of the group. Each list offers the models in `config.json`’s `supported_llms`. **Use evaluation judge** makes automatic citation checking follow the judge for the current run. The other lists offer **Default from config**.
 
 | Setting | What the model does | Default from config |
 |---------|---------------------|---------------------|
 | **Search AI summary** | Writes the AI summary above search results. | The model combo's `summarization_model`. |
 | **Brief** | Writes a Brief's outline, its sections and edits. | The model combo's `assistant_model`, else its `summarization_model`. |
 | **Evaluation judge** | Scores the LLM-judge checks of [evaluation](evaluation.md) runs, and the Brief citation check. | The model combo's `judge_model`, else its `summarization_model`. |
+| **Automatic citation check** | Verifies cited passages while the Assistant or Brief writes. | Uses the run’s evaluation judge. Selecting a checker here overrides that choice. |
 
 - **A choice here overrides `config.json`**, including the model combo a member picks. Members can't change it.
 - **A member of several groups** gets the choice of the first of their groups, by name, that makes one. This is the same rule as every other group setting.
@@ -313,6 +329,12 @@ Which model does each AI job for the group's members. Each list offers the model
 Judging an answer with the model that wrote it tends to favour that model's own style. Choose a judge that differs from the summary and Brief models.
 
 With a [daily AI limit](system-monitoring.md#daily-ai-limit) set, every model a group can choose needs a price. See [Pipeline Configuration](pipeline-configuration.md#llm-models-supported_llms).
+
+#### Features & Tabs
+
+To control access to the [personal environmental impact summary](../using-evidence-lab/using-evidence-lab.md#your-environmental-impact), select a group and open **Features & Tabs**. Set **Personal environmental impact** to **On** or **Off**, then click **Save Settings**. **Use system default (On)** clears the group's explicit choice.
+
+If someone belongs to several groups, the first group in alphabetical order with an explicit choice decides whether they have access. If none of their groups makes a choice, they have access by default. Turning the summary off for a user hides the menu item and blocks their access to the summary. Evidence Lab continues recording estimates for the admin LLM Usage report.
 
 ### User Self-Service
 

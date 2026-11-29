@@ -91,7 +91,7 @@ def get_config_models():
             if source == "azure_foundry":
                 desc = f"Azure Foundry ({name})"
             elif source == "aws_bedrock":
-                desc = f"Amazon Bedrock ({name})"
+                desc = f"{config['model_id']} ({config['size']} dimensions)"
             else:
                 desc = f"{name} ({source})"
 

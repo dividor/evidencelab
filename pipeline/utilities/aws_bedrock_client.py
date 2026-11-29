@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 _RETRY_CONFIG = Config(retries={"max_attempts": 10, "mode": "adaptive"})
 
 TITAN_EMBED_V2 = "amazon.titan-embed-text-v2"
+COHERE_EMBED_V4 = "cohere.embed-v4:0"
+COHERE_EMBED_V3 = {"cohere.embed-english-v3", "cohere.embed-multilingual-v3"}
 COHERE_RERANK = "cohere.rerank"
 AMAZON_RERANK = "amazon.rerank"
 
@@ -58,11 +60,7 @@ def _invoke(client: Any, model_id: str, body: dict) -> dict:
 
 
 class BedrockEmbeddingClient:
-    """Embeddings from Amazon Titan Text Embeddings V2 on Bedrock.
-
-    Implements the same ``embed`` interface as the other embedding clients.
-    Titan takes one text per request, so texts are sent in parallel.
-    """
+    """Embed text with Titan or Cohere on Bedrock."""
 
     def __init__(
         self,
@@ -71,12 +69,26 @@ class BedrockEmbeddingClient:
         region: Optional[str] = None,
         max_workers: int = 8,
         client: Any = None,
+        input_type: str = "search_document",
     ):
-        if not model_id.startswith(TITAN_EMBED_V2):
+        self.is_cohere = model_id in COHERE_EMBED_V3 or model_id == COHERE_EMBED_V4
+        if not self.is_cohere and not model_id.startswith(TITAN_EMBED_V2):
+            raise ValueError(f"Unsupported Bedrock embedding model {model_id!r}")
+        if input_type not in {"search_document", "search_query"}:
+            raise ValueError(f"Unknown retrieval input type {input_type!r}")
+        if model_id in COHERE_EMBED_V3 and dimensions not in (None, 1024):
+            raise ValueError("Cohere Embed v3 requires 1024 dimensions")
+        if model_id == COHERE_EMBED_V4 and dimensions not in (
+            None,
+            256,
+            512,
+            1024,
+            1536,
+        ):
             raise ValueError(
-                f"Unsupported Bedrock embedding model {model_id!r}: only Amazon "
-                f"Titan Text Embeddings V2 ({TITAN_EMBED_V2}:0) is supported."
+                "Cohere Embed v4 supports 256, 512, 1024 or 1536 dimensions"
             )
+        self.input_type = input_type
         self.model_id = model_id
         self.dimensions = dimensions
         self.max_workers = max_workers
@@ -93,9 +105,32 @@ class BedrockEmbeddingClient:
         if not texts:
             return
         _validate_texts(texts)
+        if self.is_cohere:
+            limit = min(batch_size or 32, 96)
+            if limit < 1:
+                raise ValueError("Embedding batch size must be positive")
+            for start in range(0, len(texts), limit):
+                yield from self._embed_cohere(texts[start : start + limit])
+            return
         with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
             for vector in pool.map(self._embed_one, texts):
                 yield np.array(vector, dtype=np.float32)
+
+    def _embed_cohere(self, texts: List[str]) -> Iterable[np.ndarray]:
+        body: dict[str, Any] = {"texts": texts, "input_type": self.input_type}
+        if self.model_id == COHERE_EMBED_V4:
+            size = self.dimensions or 1536
+            body.update(output_dimension=size, embedding_types=["float"])
+            vectors = _invoke(self._client, self.model_id, body)["embeddings"]["float"]
+        else:
+            size = 1024
+            vectors = _invoke(self._client, self.model_id, body)["embeddings"]
+        batch = np.asarray(vectors, dtype=np.float32)
+        if batch.shape != (len(texts), size) or not np.isfinite(batch).all():
+            raise ValueError(
+                f"Invalid embedding batch from {self.model_id}: {batch.shape}"
+            )
+        yield from batch
 
     def _embed_one(self, text: str) -> List[float]:
         body: dict = {"inputText": text, "normalize": True}
