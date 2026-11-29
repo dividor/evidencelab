@@ -35,7 +35,7 @@ const makeBrief = (overrides: Partial<UseBriefReturn> = {}) =>
   }) as UseBriefReturn;
 
 const AI_REGENERATE = 'AI Regenerate';
-const MORE_ACTIONS = 'More actions';
+const MORE_ACTIONS = 'More Actions';
 const REGENERATE_ALL = 'AI Regenerate All Sections';
 const EXPANDED = 'aria-expanded';
 const wholeBriefAskAi = 'Ask AI for the whole brief';
@@ -193,7 +193,7 @@ test('view-only briefs do not offer Ask AI', () => {
   expect(getButton('Section History')).toBeVisible();
 });
 
-test('More actions opens Share and Export and disables export while busy', () => {
+test('More Actions opens Share and Export and disables export while busy', () => {
   const onShare = jest.fn();
   const onExport = jest.fn();
   const { rerender } = render(<BriefDocument brief={makeBrief()} showToc={false} onOpenShare={onShare} onExportWord={onExport} />);

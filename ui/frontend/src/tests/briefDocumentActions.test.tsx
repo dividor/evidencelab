@@ -9,10 +9,12 @@ test('expanded actions are direct buttons and compact actions use the More menu'
   const { rerender } = render(<BriefDocumentActions actions={actions} compact={false} />);
   fireEvent.click(screen.getByRole('button', { name: 'Share' }));
   expect(share).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'More Actions' })).toBeNull();
   rerender(<BriefDocumentActions actions={actions} compact />);
   expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+  const more = screen.getByRole('button', { name: 'More Actions' });
+  expect(more).toHaveTextContent('More Actions');
+  fireEvent.click(more);
   fireEvent.click(screen.getByRole('button', { name: 'Share' }));
   expect(share).toHaveBeenCalledTimes(2);
 });

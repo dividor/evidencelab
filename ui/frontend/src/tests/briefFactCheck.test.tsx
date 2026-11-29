@@ -19,7 +19,7 @@ jest.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }
 const CREATED_AT = '2026-11-01T00:00:00Z';
 const DOC_ONE_LABEL = '[1] Doc One · p. 3';
 const OPEN_BRIEF = 'Open this brief';
-const MORE_ACTIONS = 'More actions';
+const MORE_ACTIONS = 'More Actions';
 const FACT_MARK_SELECTOR = '.brief-fact-mark';
 const MISSING_PERIOD = 'The comparison period is missing.';
 const FACT_LEGEND = 'Fact check results';
