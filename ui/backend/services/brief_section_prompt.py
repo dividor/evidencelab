@@ -85,6 +85,7 @@ def brief_section_scope_request(
     template = assistant_prompt_templates.get_template("brief_section_scope.j2")
     request = template.render(
         heading=section.outline[section.current].title,
+        focus=section.focus,
         headings=[item.title for item in section.outline],
         introduces=brief_introduction_headings(section),
         choices=[

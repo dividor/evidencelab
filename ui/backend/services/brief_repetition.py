@@ -8,9 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from ui.backend.services.assistant_grounding import (
     InvalidAssistantResponse,
-    MalformedAssistantToolResponse,
     ReviewRequest,
-    TruncatedAssistantResponse,
     numbered_sentences,
     retain_supported_sentences,
 )
@@ -148,7 +146,8 @@ async def _check_repeated_findings(findings, earlier, config, request_json):
             config,
             _BRIEF_REPETITION_CHECK,
         )
-    except (MalformedAssistantToolResponse, TruncatedAssistantResponse):
+        return result.confirmed(findings, earlier)
+    except InvalidAssistantResponse:
         if len(findings) < 2:
             raise
         middle = len(findings) // 2
@@ -160,4 +159,3 @@ async def _check_repeated_findings(findings, earlier, config, request_json):
         return repeated | await _check_repeated_findings(
             second, earlier + retained, config, request_json
         )
-    return result.confirmed(findings, earlier)

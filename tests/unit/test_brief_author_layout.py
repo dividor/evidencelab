@@ -40,7 +40,10 @@ def test_author_heading_allowed_but_opening_claim_still_needs_a_source():
 
 
 @pytest.mark.asyncio
-async def test_malformed_repetition_batch_keeps_context_and_requires_proof():
+@pytest.mark.parametrize("invalid_labels", [False, True])
+async def test_malformed_repetition_batch_keeps_context_and_requires_proof(
+    invalid_labels,
+):
     from ui.backend.services.assistant_grounding import MalformedAssistantToolResponse
     from ui.backend.services.brief_repetition import (
         BriefRepetitionCheck,
@@ -53,6 +56,10 @@ async def test_malformed_repetition_batch_keeps_context_and_requires_proof():
     async def request(system, prompt, history, config, schema):
         calls.append(prompt)
         if len(calls) == 1:
+            if invalid_labels:
+                return BriefRepetitionCheck.model_validate(
+                    {"duplicates": [{"id": 99, "pairs": []}]}
+                )
             raise MalformedAssistantToolResponse()
         if len(calls) == 2:
             return BriefRepetitionCheck(duplicates=[])
@@ -116,3 +123,65 @@ async def test_an_affirmative_editorial_verdict_keeps_the_supported_draft():
         )
         == []
     )
+    system, prompt = review.await_args.args[:2]
+    assert "basic readability" in system
+    assert "Describe the schedule." not in prompt and draft.splitlines()[0] in prompt
+
+
+def test_parallel_research_compares_distinct_terms_with_shared_context():
+    from pydantic import ValidationError
+
+    from ui.backend.services.assistant_research_plan import ResearchStream, StreamPlan
+
+    query = "measured effects of weekday clinic hours on attendance in rural districts"
+    weekday = ResearchStream(topic="Weekdays", query=query)
+    weekend = ResearchStream(
+        topic="Weekends", query=query.replace("weekday", "weekend")
+    )
+    assert StreamPlan(streams=[weekday, weekend]).streams == [weekday, weekend]
+    with pytest.raises(ValidationError, match="distinct search"):
+        StreamPlan(
+            streams=[weekday, ResearchStream(topic="Other", query=query.upper())]
+        )
+
+
+@pytest.mark.asyncio
+async def test_relevance_grades_the_authors_question_for_this_heading(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from ui.backend.services import test_runner
+    from ui.backend.services.brief_experiment import judge_brief
+
+    output = {
+        "written": True,
+        "summary": "Patients booked by phone [1].",
+        "sources": [],
+        "siblings": [],
+        "assignment": {
+            "heading": "Booking",
+            "outline_headings": ["Booking", "Waiting times"],
+            "guidance": "Answer question 2 here.",
+            "instructions": "Use plain English.\n1. Measure waiting times.\n2. Describe booking.",
+        },
+        "reference_standard": {},
+    }
+    call = AsyncMock(
+        side_effect=[
+            ('{"selected":[2]}', {"prompt_tokens": 3}),
+            (
+                '{"positives":["Answered."],"negatives":[],"score":1}',
+                {"prompt_tokens": 4},
+            ),
+        ]
+    )
+    monkeypatch.setattr(test_runner, "_judge_call", call)
+    await judge_brief(
+        output,
+        [{"type": "brief_relevance", "rubric": "Check the assigned question."}],
+        "model",
+    )
+    select_prompt, grade_prompt = [c.args[0] for c in call.await_args_list]
+    assert "Answer question 2 here." in select_prompt
+    assert "Use plain English." in grade_prompt and "Describe booking." in grade_prompt
+    assert "Measure waiting times." not in grade_prompt
+    assert [item["prompt_tokens"] for item in output["judge_usage"]] == [3, 4]

@@ -187,7 +187,9 @@ async def review_brief_prose(
             final=final,
             indexed=bool(sentences),
         ),
-        template.render(assignment=assignment, draft=draft, sentences=sentences),
+        template.render(
+            assignment=assignment, draft=draft, sentences=sentences, final=final
+        ),
         [],
         config,
         BRIEF_PROSE_CHECK,

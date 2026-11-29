@@ -18,8 +18,11 @@ from ui.backend.services.brief_experiment_claims import is_factual_criterion
 from ui.backend.services.brief_experiment_overlap import OverlapVerdict
 from ui.backend.services.brief_factual_grading import grade_factual_claims
 from ui.backend.services.brief_section_prompt import (
+    BriefSectionScope,
+    apply_brief_section_scope,
     brief_search_query,
     brief_section_prompt_default,
+    brief_section_scope_request,
 )
 from ui.backend.services.citation_fidelity import (
     strip_citation_markers,
@@ -303,9 +306,36 @@ def _brief_grade_request(template, output, kind, rubric):
     )
 
 
+async def _relevance_assignment(output, model):
+    """Grade the document questions assigned to this section, retaining shared instructions."""
+    assignment = output["assignment"]
+    headings = assignment.get("outline_headings") or []
+    if len(headings) < 2 or not assignment.get("instructions"):
+        return assignment
+    section = BriefSectionPrompt(
+        outline=[BriefOutlineSection(title=title, level=1) for title in headings],
+        current=headings.index(assignment["heading"]),
+        instructions=assignment["instructions"],
+        focus=assignment.get("guidance"),
+    )
+    system, prompt, common, choices = brief_section_scope_request(section)
+    if len(choices) < 2:
+        return assignment
+    selection, _ = await _grade(output, prompt, model, system, BriefSectionScope)
+    scoped = apply_brief_section_scope(section, common, choices, selection)
+    return {**assignment, "instructions": scoped.instructions}
+
+
 async def _grade_criterion(template, output, kind, assertion, model, schema):
     if not output["written"]:
         return (0.0, "No section was written.", "")
+    if kind == "brief_relevance":
+        assignment = await _relevance_assignment(output, model)
+        output = {
+            **output,
+            "assignment": assignment,
+            "judge_usage": output.setdefault("judge_usage", []),
+        }
     issue, system, prompt = _brief_grade_request(
         template, output, kind, assertion.get("rubric", "")
     )

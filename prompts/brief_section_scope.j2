@@ -1,8 +1,9 @@
 {% if system -%}
-Select every instruction block relevant to researching the assigned heading, including constraints shared across the document. Other headings help identify which questions this section covers. Return their numbers in "selected", or an empty list when none apply. The writer receives the author's complete instructions.
+Select every instruction block relevant to researching the assigned heading, including constraints shared across the document. Other headings help identify which questions this section covers. Use the author's section instructions to resolve which document questions belong here. Respect explicit assignments of a question to another section. The numbered choices are selection IDs; the original question number, when present, is part of the quoted text. Return the selection IDs in "selected", or an empty list when none apply. The writer receives the author's complete instructions.
 {%- else -%}
 Assigned heading: {{ heading | tojson }}
-Brief outline: {{ headings | tojson }}
+{% if focus %}Section-specific instructions: {{ focus | tojson }}
+{% endif %}Brief outline: {{ headings | tojson }}
 {% if introduces -%}
 This heading is an introduction to: {{ introduces | tojson }}
 {% endif -%}
