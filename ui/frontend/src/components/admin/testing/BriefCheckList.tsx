@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../../WanderingSpinner';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
@@ -106,7 +107,7 @@ const BriefCheckList: React.FC<BriefCheckListProps> = ({ modelCombo, onOpenCheck
       (!needle || b.title.toLowerCase().includes(needle)),
   );
 
-  if (loading) return <div className="admin-loading">Loading...</div>;
+  if (loading) return <WanderingSpinner label="Loading saved briefs" />;
 
   return (
     <div className="admin-section testing-section">

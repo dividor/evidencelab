@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { BriefFactCheckEvidence, BriefFactCheckMark } from '../../types/testing';
@@ -26,7 +27,7 @@ function SourceExcerpt({ source, onOpen }: { source: BriefFactCheckEvidence; onO
 }
 
 function Sources({ evidence, onOpen }: { evidence: FactEvidenceState | null; onOpen?: OpenSource }) {
-  if (!evidence || evidence.status === 'loading') return <p role="status">Loading the cited excerpts…</p>;
+  if (!evidence || evidence.status === 'loading') return <WanderingSpinner label="Loading the cited excerpts" compact />;
   if (evidence.status === 'failed') return <p role="alert">The cited excerpts could not be loaded.</p>;
   if (!evidence.blocks.length) return <p>No excerpt was stored for this claim.</p>;
   return <>{evidence.blocks.map((source, i) => <SourceExcerpt key={i} source={source} onOpen={onOpen} />)}</>;

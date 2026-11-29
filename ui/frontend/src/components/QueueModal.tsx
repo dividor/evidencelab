@@ -1,3 +1,4 @@
+import { WanderingSpinner } from './WanderingSpinner';
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../config';
@@ -88,7 +89,7 @@ const QueueTaskList = ({
 
 const QueueModalBody = ({ data }: { data: QueueData | null }) => {
     if (!data) {
-        return <div>Loading...</div>;
+        return <WanderingSpinner label="Loading queue" compact />;
     }
 
     if (data.error) {

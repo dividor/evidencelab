@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../../WanderingSpinner';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
@@ -124,7 +125,7 @@ const ExperimentList: React.FC<ExperimentListProps> = ({
   };
 
   const showClaims = dataset?.capability === 'brief' || experiments.some(e => datasets[e.dataset_id]?.capability === 'brief');
-  if (loading) return <div className="admin-loading">Loading...</div>;
+  if (loading) return <WanderingSpinner label="Loading experiments" />;
 
   return (
     <div className="admin-section testing-section">

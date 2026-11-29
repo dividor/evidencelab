@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import { openAdminLocation, useAdminLocation } from '../../utils/adminLocation';
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
@@ -467,7 +468,7 @@ const GroupSettingsManager: React.FC<{ assistantModelConfig?: SummaryModelConfig
 
   const selectedGroup = groups.find((g) => g.id === selectedGroupId);
 
-  if (loading) return <div className="admin-loading">Loading groups...</div>;
+  if (loading) return <WanderingSpinner label="Loading groups" />;
 
   return (
     <div className="admin-section">

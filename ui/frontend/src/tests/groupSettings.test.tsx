@@ -281,7 +281,7 @@ describe('GroupSettingsManager', () => {
   test('shows loading state initially', () => {
     mockedAxios.get.mockReturnValue(new Promise(() => {})); // Never resolves
     render(<GroupSettingsManager />);
-    expect(screen.getByText('Loading groups...')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading groups' })).toBeInTheDocument();
   });
 
   test('changing a setting marks it as overridden in save payload', async () => {

@@ -31,7 +31,7 @@ const computeEdgeRepulsion = (
 /** The app's loading animation: a multicoloured worm of five dots that
  *  circles, then wanders inside its container. Used wherever a page waits
  *  for data (search results, Brief Central). */
-export const WanderingSpinner: React.FC = () => {
+export const WanderingSpinner: React.FC<{ label?: string; compact?: boolean }> = ({ label = 'Loading', compact = false }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const dotsRef = useRef<(HTMLDivElement | null)[]>([]);
   const animFrameRef = useRef<number>(0);
@@ -110,10 +110,10 @@ export const WanderingSpinner: React.FC = () => {
 
   return (
     <div
-      className="search-loading-spinner search-loading-wandering"
+      className={`search-loading-spinner search-loading-wandering${compact ? ' search-loading-compact' : ''}`}
       ref={containerRef}
       role="status"
-      aria-label="Loading"
+      aria-label={label}
     >
       {DOT_SIZES.map((size, i) => (
         <div

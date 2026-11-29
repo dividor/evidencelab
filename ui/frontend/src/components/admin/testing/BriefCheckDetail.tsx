@@ -1,3 +1,5 @@
+import { briefPath } from '../../brief/briefPath';
+import { WanderingSpinner } from '../../WanderingSpinner';
 import '../../brief/claimAssessment.css';
 import type { BriefSectionReview, RunProgress } from '../../../types/testing';
 import { RunStats, RunProgressBar } from './BriefScoreStats';
@@ -503,7 +505,7 @@ const BriefCheckDetail: React.FC<BriefCheckDetailProps> = ({
 
   if (!detail) return <div className="admin-section testing-section">
     <button className="btn-sm" onClick={onBack}>&larr; Briefs</button>
-    {error ? <p role="alert">{error}</p> : <p role="status">Loading citation check…</p>}
+    {error ? <p role="alert">{error}</p> : <WanderingSpinner label="Loading citation check" />}
   </div>;
   const check = detail;
   const status = check.status;
@@ -523,7 +525,7 @@ const BriefCheckDetail: React.FC<BriefCheckDetailProps> = ({
           &larr; Briefs
         </button>
         <div>
-          <strong>{check.brief_title}</strong>
+          <strong><a href={briefPath(check.brief_id)} target="_blank" rel="noopener noreferrer">{check.brief_title}</a></strong>
           <div className="text-muted">
             {check.check_kind === 'full' ? 'Full Brief check' : 'Citation check'} · Started {formatTimestamp(check.created_at)} · judge {check.judge_model || '—'}
             {check.model_combo ? ` (${check.model_combo})` : ''}

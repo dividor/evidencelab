@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import axios from 'axios';
 import React, { useCallback, useState } from 'react';
 import API_BASE_URL from '../../config';
@@ -149,7 +150,7 @@ export const TocValidatorManager: React.FC<TocValidatorManagerProps> = ({
         </button>
       </div>
 
-      {state.loading && <div className="admin-loading">Loading…</div>}
+      {state.loading && <WanderingSpinner label="Loading validation results" />}
 
       <TocValidatorTable
         documents={state.documents}

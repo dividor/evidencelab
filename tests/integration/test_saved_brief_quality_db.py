@@ -274,3 +274,82 @@ async def test_sections_and_progress_become_visible_together_before_the_next_gra
     assert (
         "progress" not in check.summary_stats and check.summary_stats["pass_rate"] == 1
     )
+
+
+async def test_missing_source_migration_updates_claims_sections_and_summary_together(
+    session,
+):
+    from sqlalchemy import text
+
+    from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+    from ui.backend.services.brief_experiment_claims import brief_claim_evidence
+
+    conn = await session.connection()
+    await conn.execute(
+        text(
+            "CREATE TEMP TABLE brief_citation_checks "
+            "(id int, status text, section_results jsonb, summary_stats jsonb) ON COMMIT DROP"
+        )
+    )
+    output = dict(
+        capability="brief", written=True, sources=[], summary="Costs fell [?99]."
+    )
+    evidence = brief_claim_evidence(output)
+    claim_id = str(uuid4())
+    evidence["paragraphs"][0][0]["claim_id"] = claim_id
+    grade = dict(
+        claim=1,
+        claim_id=claim_id,
+        passage_id=1,
+        error=True,
+        outcome="missing_source",
+        verdict="cannot_assess",
+        reason="Missing excerpt.",
+    )
+    factual = dict(
+        type="brief_factual",
+        error=True,
+        claim_grades=[grade],
+        message="Missing excerpt.",
+    )
+    section = dict(
+        section_id="s",
+        heading="Costs",
+        status="error",
+        actual_output=output,
+        brief_evidence=evidence,
+        assertion_results=[factual],
+    )
+    stats = dict(claim_record_version=1, section_counts=dict(error=1), total_tokens=10)
+    await conn.execute(
+        text(
+            "INSERT INTO brief_citation_checks VALUES "
+            "(1, 'completed', CAST(:sections AS jsonb), CAST(:stats AS jsonb))"
+        ),
+        {"sections": json.dumps([section]), "stats": json.dumps(stats)},
+    )
+
+    migration = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "0049_saved_brief_grades"
+    )
+
+    def upgrade(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.module.upgrade()
+
+    await conn.run_sync(upgrade)
+    query = text("SELECT section_results, summary_stats FROM brief_citation_checks")
+    sections, summary = (await conn.execute(query)).one()
+    [fixed] = sections[0]["assertion_results"]
+    assert (
+        sections[0]["status"] == "fail" and not fixed["error"] and not fixed["passed"]
+    )
+    assert fixed["claim_grades"][0]["claim_id"] == claim_id
+    assert summary["section_counts"] == {"pass": 0, "fail": 1, "error": 0}
+    assert summary["verdicts"]["unsupported"] == 1 and summary["not_judged"] == 0
+    assert summary["total_tokens"] == 10
+    await conn.run_sync(upgrade)
+    assert (await conn.execute(query)).one() == (sections, summary)

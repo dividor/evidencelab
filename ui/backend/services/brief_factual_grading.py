@@ -4,7 +4,10 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from ui.backend.services.assistant_settings import assistant_prompt_templates
-from ui.backend.services.brief_experiment_claims import brief_claim_evidence
+from ui.backend.services.brief_experiment_claims import (
+    brief_claim_evidence,
+    unsupported_citation_grade,
+)
 from ui.backend.services.citation_fidelity import (
     locate_quote,
     quotable_text,
@@ -115,15 +118,7 @@ def _read_claim(rows, claim, sources):
         for label in claim["citations"]
     )
     if grade.factual and claim["citations"] and not cited:
-        return (
-            dict(
-                claim=number,
-                error=True,
-                outcome="missing_source",
-                reason="The cited excerpt is missing or empty.",
-            ),
-            "",
-        )
+        return unsupported_citation_grade(number, claim["citations"]), ""
     if grade.factual and not cited and grade.score > 0:
         return grade.model_dump(), "An uncited factual claim cannot receive credit."
     issue = _evidence_issue(grade, claim, sources)
@@ -191,12 +186,32 @@ def _repair_prompt(template, pending, sources, issues, ungraded):
     )
 
 
+def _failed_batch(pending, exc):
+    from ui.backend.services.brief_grading_errors import grading_error_reason
+
+    return {
+        c["claim"]: _unresolved_grade(c["claim"], None, grading_error_reason(exc))
+        for c in pending
+    }
+
+
+def _collect_grades(results, accepted, issues, ungraded):
+    for number, grade, issue in results:
+        if issue:
+            issues[number] = issue
+            if grade is not None or number not in ungraded:
+                ungraded[number] = _unresolved_grade(number, grade, issue)
+        else:
+            accepted[number] = grade
+            issues.pop(number, None)
+
+
 async def _grade_batch(claims, sources, context, template, output, model):
     from ui.backend.services.test_runner import _judge_call
 
     accepted, issues, prompts = {}, {}, []
     ungraded = {}
-    for _ in range(2):
+    for attempt in range(2):
         pending = [c for c in claims if c["claim"] not in accepted]
         labels = {label for c in pending for label in c["citations"]}
         system = template.render(system=True, example_claim=pending[0]["claim"])
@@ -210,18 +225,15 @@ async def _grade_batch(claims, sources, context, template, output, model):
                 _repair_prompt, template, pending, sources, issues, ungraded
             )
         prompts.append(system + "\n\n" + prompt)
-        raw, usage = await _judge_call(prompt, model, system, max_tokens=2400)
+        try:
+            raw, usage = await _judge_call(prompt, model, system, max_tokens=2400)
+        except Exception as exc:
+            if attempt:
+                ungraded.update(_failed_batch(pending, exc))
+            continue
         output.setdefault("judge_usage", []).append(usage)
-        for number, grade, issue in await run_in_threadpool(
-            _read_batch, raw, pending, sources
-        ):
-            if issue:
-                issues[number] = issue
-                if grade is not None or number not in ungraded:
-                    ungraded[number] = _unresolved_grade(number, grade, issue)
-            else:
-                accepted[number] = grade
-                issues.pop(number, None)
+        results = await run_in_threadpool(_read_batch, raw, pending, sources)
+        _collect_grades(results, accepted, issues, ungraded)
         if not issues:
             break
     return [

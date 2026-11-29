@@ -43,6 +43,9 @@ one panel per original source result, with its original and final citation numbe
 Search for a word from a saved passage. Only matching results should remain, their
 passages should open, and each occurrence of the word should be highlighted.
 Check that clearing the search restores the full list with passages collapsed.
+For a checked brief, turn on **View fact check results**. A factual claim supported
+only by unmatched citations must be red and open an **Unsupported** assessment.
+Its citation pill must still open the original results.
 
 ### Administration
 

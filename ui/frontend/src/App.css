@@ -5611,6 +5611,10 @@ li.ai-fact-active::before {
   position: relative;
 }
 
+.search-loading-compact {
+  min-height: 100px;
+}
+
 /* All dots positioned by JS — rainbow color inherited via currentColor */
 .search-loading-wandering {
   animation: rainbowCycle 3s linear infinite;
