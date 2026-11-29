@@ -2,17 +2,19 @@
 
 /authorize sets a PKCE verifier cookie and puts its S256 challenge in the
 signed state; /callback must refuse a state it did not issue to this browser,
-and must send the verifier with the code.
+and must send the verifier with the code. A refused callback starts one new
+sign-in instead of showing an error, and gives up after that.
 """
 
 import base64
+import logging
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from fastapi_users.jwt import generate_jwt
+from fastapi_users.jwt import decode_jwt, generate_jwt
 from fastapi_users.router.oauth import STATE_TOKEN_AUDIENCE, generate_state_token
 from httpx_oauth.clients.google import GoogleOAuth2
 from httpx_oauth.clients.microsoft import MicrosoftGraphOAuth2
@@ -22,15 +24,16 @@ from ui.backend.routes import auth as auth_routes
 from ui.backend.routes.auth import (
     _OAUTH_FLOW_COOKIE,
     _OAUTH_FLOW_SECONDS,
+    _RETRY_CLAIM,
     _make_oauth_router,
     _pkce_challenge,
+    _sign_in_failed_url,
 )
 
 pytestmark = pytest.mark.unit
 
 CALLBACK_PATH = "/auth/microsoft/callback"
 CALLBACK_URL = f"{auth_routes._OAUTH_CALLBACK_BASE}{CALLBACK_PATH}"
-INVALID = {"detail": "OAUTH_INVALID_STATE"}
 
 
 class FakeProvider:
@@ -95,6 +98,25 @@ def _start(client):
     url = response.json()["authorization_url"]
     state = parse_qs(urlparse(url).query)["state"][0]
     return state, client.cookies.get(_OAUTH_FLOW_COOKIE)
+
+
+def _state_in(address):
+    return parse_qs(urlparse(address).query)["state"][0]
+
+
+def _restarted(client, response):
+    """The claims of the new sign-in a refused callback sent the browser to.
+
+    Also checks that the browser now holds the new sign-in's flow cookie.
+    """
+    assert response.status_code == 302
+    address = response.headers["location"]
+    assert address.startswith("https://login.microsoftonline.com/")
+    claims = decode_jwt(_state_in(address), AUTH_SECRET, [STATE_TOKEN_AUDIENCE])
+    assert claims[_RETRY_CLAIM] is True
+    verifier = client.cookies.get(_OAUTH_FLOW_COOKIE)
+    assert verifier and claims["challenge"] == _pkce_challenge(verifier)
+    return claims
 
 
 def _finish(client, state, code="provider-code"):
@@ -223,92 +245,213 @@ class TestCallback:
         assert cleared and "Max-Age=0" in cleared[0]
         assert f"Path={CALLBACK_PATH}" in cleared[0]
 
-    def test_callback_when_no_flow_cookie_then_refuses(self, client, provider):
+    def test_callback_when_no_flow_cookie_then_starts_one_new_sign_in(
+        self, client, provider
+    ):
         state, _ = _start(client)
         client.cookies.clear()
 
         response = _finish(client, state)
 
-        assert response.status_code == 400
-        assert response.json() == INVALID
+        claims = _restarted(client, response)
+        assert claims[_RETRY_CLAIM] is True
+        assert claims["return_to"] == "/?q=meals"
         assert provider.token_calls == []
 
-    def test_callback_when_state_from_another_browser_then_refuses(
+    def test_callback_when_state_from_another_tab_then_starts_one_new_sign_in(
         self, client, provider
     ):
-        other_state, _ = _start(client)
-        client.cookies.clear()
+        first_tab_state, _ = _start(client)
         _start(client)
 
-        response = _finish(client, other_state)
+        response = _finish(client, first_tab_state)
 
-        assert response.status_code == 400
-        assert response.json() == INVALID
+        claims = _restarted(client, response)
+        assert claims["return_to"] == "/?q=meals"
         assert provider.token_calls == []
 
-    def test_callback_when_no_state_then_refuses(self, client, provider):
+    def test_callback_when_state_expired_then_starts_one_new_sign_in_keeping_the_page(
+        self, client, provider
+    ):
+        _, verifier = _start(client)
+        expired = generate_state_token(
+            {"challenge": _pkce_challenge(verifier), "return_to": "/?q=late"},
+            AUTH_SECRET,
+            lifetime_seconds=-1,
+        )
+
+        response = _finish(client, expired)
+
+        claims = _restarted(client, response)
+        assert claims["return_to"] == "/?q=late"
+        assert provider.token_calls == []
+
+    def test_callback_when_no_state_then_starts_one_new_sign_in(self, client, provider):
         _start(client)
 
         response = _finish(client, None)
 
-        assert response.status_code == 400
-        assert response.json() == INVALID
+        claims = _restarted(client, response)
+        assert "return_to" not in claims
         assert provider.token_calls == []
 
-    def test_callback_when_state_not_ours_then_refuses(self, client, provider):
+    def test_callback_when_state_not_ours_then_restarts_without_its_return_path(
+        self, client, provider
+    ):
         _, verifier = _start(client)
         forged = generate_state_token(
-            {"challenge": _pkce_challenge(verifier)},
+            {"challenge": _pkce_challenge(verifier), "return_to": "/?q=forged"},
             "another-secret-of-at-least-32-chars!!",
         )
 
         response = _finish(client, forged)
 
-        assert response.status_code == 400
+        claims = _restarted(client, response)
+        assert "return_to" not in claims
         assert provider.token_calls == []
 
-    def test_callback_when_state_garbage_then_refuses(self, client, provider):
+    def test_callback_when_state_garbage_then_starts_one_new_sign_in(
+        self, client, provider
+    ):
         _start(client)
 
         response = _finish(client, "not-a-token")
 
-        assert response.status_code == 400
+        claims = _restarted(client, response)
+        assert "return_to" not in claims
         assert provider.token_calls == []
 
-    def test_callback_when_state_expired_then_refuses(self, client, provider):
-        _, verifier = _start(client)
-        expired = generate_state_token(
-            {"challenge": _pkce_challenge(verifier)}, AUTH_SECRET, lifetime_seconds=-1
-        )
-
-        response = _finish(client, expired)
-
-        assert response.status_code == 400
-        assert provider.token_calls == []
-
-    def test_callback_when_token_for_another_audience_then_refuses(
+    def test_callback_when_token_for_another_audience_then_restarts_without_its_path(
         self, client, provider
     ):
         _, verifier = _start(client)
         session_like = generate_jwt(
-            {"challenge": _pkce_challenge(verifier), "aud": "fastapi-users:auth"},
+            {
+                "challenge": _pkce_challenge(verifier),
+                "return_to": "/?q=session",
+                "aud": "fastapi-users:auth",
+            },
             AUTH_SECRET,
             600,
         )
 
         response = _finish(client, session_like)
 
-        assert response.status_code == 400
+        claims = _restarted(client, response)
+        assert "return_to" not in claims
         assert provider.token_calls == []
 
-    def test_callback_when_state_has_no_challenge_then_refuses(self, client, provider):
+    def test_callback_when_state_has_no_challenge_then_starts_one_new_sign_in(
+        self, client, provider
+    ):
         _start(client)
         old_style = generate_state_token({"sub": "203.0.113.9"}, AUTH_SECRET)
 
         response = _finish(client, old_style)
 
-        assert response.status_code == 400
+        _restarted(client, response)
         assert provider.token_calls == []
+
+
+class TestCallbackRestart:
+    """A refused callback starts one new sign-in, and gives up after that."""
+
+    def test_restart_when_refused_then_asks_for_the_account_picker(
+        self, client, provider
+    ):
+        state, _ = _start(client)
+        client.cookies.clear()
+
+        _restarted(client, _finish(client, state))
+
+        assert "prompt" not in provider.authorize_calls[0][3]
+        assert provider.authorize_calls[-1][3]["prompt"] == "select_account"
+
+    def test_restart_when_provider_comes_back_then_signs_in_on_the_same_page(
+        self, client, provider
+    ):
+        state, _ = _start(client)
+        client.cookies.clear()
+        restart = _finish(client, state)
+        _restarted(client, restart)
+        new_state = _state_in(restart.headers["location"])
+        new_verifier = client.cookies.get(_OAUTH_FLOW_COOKIE)
+
+        response = _finish(client, new_state)
+
+        assert response.status_code == 302
+        assert response.headers["location"] == (
+            auth_routes._APP_BASE_URL.rstrip("/") + "/?q=meals"
+        )
+        assert provider.token_calls == [("provider-code", CALLBACK_URL, new_verifier)]
+
+    def test_restart_when_refused_again_then_goes_back_to_the_app_marked(
+        self, client, provider
+    ):
+        state, _ = _start(client)
+        client.cookies.clear()
+        restart = _finish(client, state)
+        new_state = _state_in(restart.headers["location"])
+        client.cookies.clear()
+        calls_before = len(provider.authorize_calls)
+
+        response = _finish(client, new_state)
+
+        assert response.status_code == 302
+        assert response.headers["location"] == (
+            auth_routes._APP_BASE_URL.rstrip("/") + "/?q=meals&sign_in=failed"
+        )
+        assert len(provider.authorize_calls) == calls_before
+        assert provider.token_calls == []
+        cleared = [
+            c
+            for c in response.headers.get_list("set-cookie")
+            if c.startswith(f"{_OAUTH_FLOW_COOKIE}=")
+        ]
+        assert cleared and "Max-Age=0" in cleared[0]
+
+    def test_restart_when_refused_then_logs_why_but_not_the_state(self, client, caplog):
+        _, verifier = _start(client)
+        expired = generate_state_token(
+            {"challenge": _pkce_challenge(verifier)}, AUTH_SECRET, lifetime_seconds=-1
+        )
+
+        with caplog.at_level(logging.INFO, logger=auth_routes.logger.name):
+            _finish(client, expired)
+
+        assert "sign-in refused (state expired); starting a new one" in caplog.text
+        assert expired not in caplog.text
+
+    def test_restart_when_refused_again_then_warns(self, client, caplog):
+        state, _ = _start(client)
+        client.cookies.clear()
+        new_state = _state_in(_finish(client, state).headers["location"])
+        client.cookies.clear()
+
+        with caplog.at_level(logging.INFO, logger=auth_routes.logger.name):
+            _finish(client, new_state)
+
+        refusals = [r for r in caplog.records if "refused again" in r.getMessage()]
+        assert [r.levelno for r in refusals] == [logging.WARNING]
+        assert "(no sign-in cookie)" in refusals[0].getMessage()
+
+
+class TestSignInFailedUrl:
+    def test_sign_in_failed_url_when_path_has_a_query_then_adds_the_mark(self):
+        assert _sign_in_failed_url("/search?q=meals&page=2") == (
+            auth_routes._APP_BASE_URL.rstrip("/")
+            + "/search?q=meals&page=2&sign_in=failed"
+        )
+
+    def test_sign_in_failed_url_when_no_query_then_starts_one(self):
+        assert _sign_in_failed_url("/brief") == (
+            auth_routes._APP_BASE_URL.rstrip("/") + "/brief?sign_in=failed"
+        )
+
+    def test_sign_in_failed_url_when_no_path_then_marks_the_home_page(self):
+        assert _sign_in_failed_url(None) == (
+            auth_routes._APP_BASE_URL.rstrip("/") + "/?sign_in=failed"
+        )
 
 
 REAL_PROVIDERS = [
