@@ -419,8 +419,13 @@ class TestCallbackRestart:
         with caplog.at_level(logging.INFO, logger=auth_routes.logger.name):
             _finish(client, expired)
 
-        assert "sign-in refused (state expired); starting a new one" in caplog.text
-        assert expired not in caplog.text
+        # Only the sign-in routes' own lines: the test client's HTTP library
+        # logs each request's address, state included, which a server never does.
+        logged = "\n".join(
+            r.getMessage() for r in caplog.records if r.name == auth_routes.logger.name
+        )
+        assert "sign-in refused (state expired); starting a new one" in logged
+        assert expired not in logged
 
     def test_restart_when_refused_again_then_warns(self, client, caplog):
         state, _ = _start(client)
