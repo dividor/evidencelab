@@ -8,7 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from ui.backend.services.assistant_grounding import (
     InvalidAssistantResponse,
+    MalformedAssistantToolResponse,
     ReviewRequest,
+    TruncatedAssistantResponse,
     numbered_sentences,
     retain_supported_sentences,
 )
@@ -84,7 +86,7 @@ class BriefRepetitionCheck(BaseModel):
 _BRIEF_REPETITION_CHECK = TypeAdapter(BriefRepetitionCheck)
 
 
-def _sibling_batches(findings: list[tuple[str, str]], budget: int = 3200):
+def _sibling_batches(findings: list[tuple[str, str]], budget: int = 12000):
     """Compare all written sections in bounded requests, including long manual edits."""
     batch: list[dict[str, str]] = []
     size = 0
@@ -147,7 +149,23 @@ async def _check_repeated_findings(findings, earlier, config, request_json):
             _BRIEF_REPETITION_CHECK,
         )
         return result.confirmed(findings, earlier)
-    except InvalidAssistantResponse:
+    except InvalidAssistantResponse as error:
+        if isinstance(
+            error, (MalformedAssistantToolResponse, TruncatedAssistantResponse)
+        ):
+            # A long comparison can fail even with a single candidate finding.
+            batches = list(
+                _sibling_batches([("", row["finding"]) for row in earlier], 3200)
+            )
+            if len(batches) > 1:
+                repeated = set()
+                for batch in batches:
+                    repeated.update(
+                        await _check_repeated_findings(
+                            findings, batch, config, request_json
+                        )
+                    )
+                return repeated
         if len(findings) < 2:
             raise
         middle = len(findings) // 2

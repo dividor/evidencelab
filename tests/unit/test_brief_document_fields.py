@@ -89,6 +89,30 @@ async def test_repetition_requires_evidence_for_every_clause_before_removing_a_f
     assert kept == "It also drifted under load [1]."
 
 
+@pytest.mark.parametrize(
+    "error_type", [MalformedAssistantToolResponse, TruncatedAssistantResponse]
+)
+async def test_single_finding_is_compared_with_all_prior_text_after_provider_failure(
+    error_type,
+):
+    earlier = [
+        ("Setup", "Earlier readings. " * 120),
+        ("Results", "Another reading. " * 120),
+    ]
+    calls = []
+
+    async def review(system, request, history, config, schema):
+        previous = json.loads(request)["previous_sections"]
+        calls.append(previous)
+        if len(previous) > 1:
+            raise error_type("The provider did not complete the comparison")
+        return schema.validate_python({"duplicates": []})
+
+    draft = "Temperatures increased [1]."
+    assert await remove_repeated_brief_findings(draft, {}, review, earlier) == draft
+    assert calls == [[e[1] for e in earlier], [earlier[0][1]], [earlier[1][1]]]
+
+
 @pytest.mark.parametrize("count", [1, 7])
 @pytest.mark.parametrize(
     "error_type", [TruncatedAssistantResponse, MalformedAssistantToolResponse]
