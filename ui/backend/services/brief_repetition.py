@@ -84,7 +84,7 @@ class BriefRepetitionCheck(BaseModel):
 _BRIEF_REPETITION_CHECK = TypeAdapter(BriefRepetitionCheck)
 
 
-def _sibling_batches(findings: list[tuple[str, str]], budget: int = 12000):
+def _sibling_batches(findings: list[tuple[str, str]], budget: int = 3200):
     """Compare all written sections in bounded requests, including long manual edits."""
     batch: list[dict[str, str]] = []
     size = 0
