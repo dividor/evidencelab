@@ -43,7 +43,10 @@ def upgrade():
 
 
 def _repair_check(conn, check_id):
-    from ui.backend.services.brief_claim_records import claim_passages
+    from ui.backend.services.brief_claim_records import (
+        claim_passages,
+        ensure_quote_checks,
+    )
     from ui.backend.services.citation_check_runner import summarise
     from ui.backend.services.saved_brief_check_runner import section_summary
     from ui.backend.services.saved_brief_evaluation import section_status
@@ -67,6 +70,8 @@ def _repair_check(conn, check_id):
         section.update(assertion_results=checks, status=status)
     if not changed:
         return
+    # Reading claim rows needs each grade's stored quote results.
+    ensure_quote_checks(sections)
     rows = [row for _, _, row in claim_passages(sections)]
     counts = summarise(rows, 0, None)
     for key in ("verdicts", "not_judged", "by_section", "flagged", "flagged_share"):

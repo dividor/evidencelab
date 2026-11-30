@@ -353,3 +353,86 @@ async def test_missing_source_migration_updates_claims_sections_and_summary_toge
     assert summary["total_tokens"] == 10
     await conn.run_sync(upgrade)
     assert (await conn.execute(query)).one() == (sections, summary)
+
+
+async def test_quote_check_migration_stores_results_once_for_saved_checks(session):
+    from sqlalchemy import text
+
+    from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+    from ui.backend.services.brief_claim_records import claim_passages
+    from ui.backend.services.brief_experiment_claims import brief_claim_evidence
+
+    conn = await session.connection()
+    await conn.execute(
+        text(
+            "CREATE TEMP TABLE brief_citation_checks "
+            "(id int, created_at int, section_results jsonb, summary_stats jsonb) "
+            "ON COMMIT DROP"
+        )
+    )
+    output = dict(
+        capability="brief",
+        written=True,
+        summary="Output rose [1].",
+        sources=[dict(index=1, text="Output rose by a third.", docId="d1")],
+    )
+    evidence = brief_claim_evidence(output)
+    claim_id = str(uuid4())
+    evidence["paragraphs"][0][0]["claim_id"] = claim_id
+    grade = dict(
+        claim=1,
+        claim_id=claim_id,
+        passage_id=1,
+        score=1,
+        passed=True,
+        verdict="supported",
+        reason="In the log.",
+        supporting_quotes=[dict(citation=1, quote="Output rose by a third")],
+    )
+    section = dict(
+        section_id="s",
+        heading="Output",
+        status="pass",
+        actual_output=output,
+        brief_evidence=evidence,
+        assertion_results=[dict(type="brief_factual", claim_grades=[grade])],
+    )
+    insert = text(
+        "INSERT INTO brief_citation_checks VALUES "
+        "(:id, :id, CAST(:sections AS jsonb), CAST(:stats AS jsonb))"
+    )
+    # A check with claim records, and an older citation check without them.
+    await conn.execute(
+        insert,
+        {
+            "id": 1,
+            "sections": json.dumps([section]),
+            "stats": json.dumps(dict(claim_record_version=1)),
+        },
+    )
+    await conn.execute(
+        insert, {"id": 2, "sections": "null", "stats": json.dumps(dict(total=1))}
+    )
+
+    migration = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "0050_stored_quote_checks"
+    )
+
+    def upgrade(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.module.upgrade()
+
+    await conn.run_sync(upgrade)
+    query = text("SELECT section_results FROM brief_citation_checks ORDER BY id")
+    stored, untouched = (await conn.execute(query)).scalars().all()
+    [saved_grade] = stored[0]["assertion_results"][0]["claim_grades"]
+    assert [c["status"] for c in saved_grade["quote_checks"]] == ["verbatim"]
+    assert untouched is None
+    # Reading the migrated check needs no further work on its quotes.
+    [(_, _, row)] = list(claim_passages(stored))
+    assert row["quotes_verified"] == "1/1"
+    await conn.run_sync(upgrade)
+    assert (await conn.execute(query)).scalars().all() == [stored, untouched]

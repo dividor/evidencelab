@@ -9,7 +9,11 @@ from starlette.concurrency import run_in_threadpool
 from ui.backend.auth.models import Brief, BriefVersion
 from ui.backend.auth.testing_models import BriefCitationCheck
 from ui.backend.services import brief_versions
-from ui.backend.services.brief_claim_records import bind_claims, claim_passages
+from ui.backend.services.brief_claim_records import (
+    attach_quote_checks,
+    bind_claims,
+    claim_passages,
+)
 from ui.backend.services.brief_score_metrics import saved_brief_scores
 from ui.backend.services.brief_section_prompt import (
     brief_section_prompt_default,
@@ -87,6 +91,7 @@ async def run_full_check(session, check):
         section = sections[-1]
         section["latency_ms"] = int((time.monotonic() - section_started) * 1000)
         bind_claims(section, version.id, offset)
+        await run_in_threadpool(attach_quote_checks, section)
         if section["brief_evidence"]:
             offset += sum(len(p) for p in section["brief_evidence"]["paragraphs"])
         usage.extend(output.get("judge_usage", []))

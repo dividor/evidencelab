@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid5
 
 from ui.backend.services.brief_experiment_claims import with_claim_verdicts
-from ui.backend.services.citation_fidelity import CitedPassage
+from ui.backend.services.citation_fidelity import CitedPassage, verify_quotes
 
 SOURCE_FIELDS = (
     "index",
@@ -84,8 +84,55 @@ def _passage(section, claim):
     return passage
 
 
+def attach_quote_checks(section):
+    """Store each graded claim's quote results with its grade, once.
+
+    Locating the judge's quotes in the excerpts is a fuzzy match: about 17 s
+    of CPU for a 213-claim check. A grade's quotes never change, so they are
+    checked when the section is graded and stored as ``quote_checks``; reading
+    a check uses the stored results. Returns whether anything was added.
+    """
+    claims = {c["claim_id"]: c for c in _claims(section)}
+    factual = _factual(section)
+    # The quotes a reader is shown: an older grade is resolved before display.
+    shown = with_claim_verdicts(factual, section["brief_evidence"])
+    changed = False
+    for grade, resolved in zip(
+        factual.get("claim_grades", []), shown.get("claim_grades", [])
+    ):
+        if "quote_checks" in grade:
+            continue
+        passage = _passage(section, claims[grade["claim_id"]])
+        grade["quote_checks"] = verify_quotes(
+            passage, resolved.get("supporting_quotes", [])
+        )
+        changed = True
+    return changed
+
+
+def ensure_quote_checks(sections):
+    """Add any missing quote results (checks saved before they were stored)."""
+    return any([attach_quote_checks(section) for section in sections])
+
+
+def _stored_quote_checks(grade):
+    if "quote_checks" not in grade:
+        raise ValueError(
+            "A claim grade has no stored quote checks: call ensure_quote_checks "
+            "on the check's sections first."
+        )
+    checks = grade["quote_checks"]
+    if len(checks) != len(grade.get("supporting_quotes", [])):
+        raise ValueError("A claim grade's stored quote checks do not match its quotes.")
+    return checks
+
+
 def claim_passages(sections, passage_id=None):
-    """Resolve by saved claim ID. Never match a judgement by list order or prose."""
+    """Resolve by saved claim ID. Never match a judgement by list order or prose.
+
+    Uses each grade's stored quote results (see attach_quote_checks), so
+    reading a check never runs the fuzzy quote match.
+    """
     from ui.backend.services.citation_check_runner import passage_record
 
     for section in sections:
@@ -109,12 +156,15 @@ def claim_passages(sections, passage_id=None):
                 passage,
                 decision,
                 error=grade["reason"] if grade.get("error") else None,
+                quote_checks=_stored_quote_checks(grade),
             )
             row.update(
                 id=grade["claim_id"],
                 score=grade.get("score"),
                 passed=grade.get("passed"),
-                grade=grade,
+                # The grade as the judge gave it; the stored quote results are
+                # already in the row's supporting quotes.
+                grade={k: v for k, v in grade.items() if k != "quote_checks"},
                 section_id=section["section_id"],
                 claim_number=grade["claim"],
                 claim_text=passage.passage,

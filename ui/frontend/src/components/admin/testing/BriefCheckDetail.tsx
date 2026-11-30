@@ -4,7 +4,7 @@ import '../../brief/claimAssessment.css';
 import type { BriefSectionReview, RunProgress } from '../../../types/testing';
 import { RunStats, RunProgressBar } from './BriefScoreStats';
 import { RemainingSections, ResultRow, ResultTable } from './ResultTable';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
 import type { SearchResult } from '../../../types/api';
@@ -17,6 +17,7 @@ import type {
   CitationVerdict,
 } from '../../../types/testing';
 import { formatCostUsd, formatElapsed, formatPercent, formatTimestamp, formatTokens } from './testingFormat';
+import { pollOneAtATime } from '../../../utils/pollOneAtATime';
 import {
   EMPTY_FILTERS,
   filterPassages,
@@ -71,6 +72,12 @@ const COLUMNS: Array<{ key: string; label: string }> = [
 ];
 
 const isActive = (status?: string): boolean => status === 'pending' || status === 'running';
+
+const LOAD_FAILED = 'Failed to load the check';
+
+/** How many sections a running check has finished. */
+const sectionsChecked = (check: Pick<BriefCitationCheck, 'summary_stats'>) =>
+  check.summary_stats?.progress?.completed;
 
 /* ------------------------------------------------------------------ */
 /*  Summary header                                                    */
@@ -427,14 +434,13 @@ const BriefCheckDetail: React.FC<BriefCheckDetailProps> = ({
   const [filters, setFilters] = useState<PassageFilters>(EMPTY_FILTERS);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchDetail = useCallback(async () => {
     try {
       const resp = await axios.get<CheckDetailType>(`${API_BASE_URL}/testing/brief-checks/${checkId}`);
       setDetail(resp.data);
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to load the check');
+      setError(err.response?.data?.detail || LOAD_FAILED);
     }
   }, [checkId]);
 
@@ -442,21 +448,25 @@ const BriefCheckDetail: React.FC<BriefCheckDetailProps> = ({
     fetchDetail();
   }, [fetchDetail]);
 
+  // While the check runs, ask only how far it has got (a small answer), and
+  // only once the last answer has arrived. The results, which are megabytes
+  // for a long brief, are fetched again only when another section is done.
   useEffect(() => {
-    const active = isActive(detail?.status);
-    if (active && timerRef.current === null) {
-      timerRef.current = setInterval(fetchDetail, POLL_INTERVAL_MS);
-    } else if (!active && timerRef.current !== null) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    return () => {
-      if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
+    if (!detail || !isActive(detail.status)) return undefined;
+    return pollOneAtATime(async () => {
+      let progress: BriefCitationCheck;
+      try {
+        const resp = await axios.get<BriefCitationCheck>(`${API_BASE_URL}/testing/brief-checks/${checkId}/progress`);
+        progress = resp.data;
+      } catch (err: any) {
+        setError(err.response?.data?.detail || LOAD_FAILED);
+        return;
       }
-    };
-  }, [detail?.status, fetchDetail]);
+      if (progress.status !== detail.status || sectionsChecked(progress) !== sectionsChecked(detail)) {
+        await fetchDetail();
+      }
+    }, POLL_INTERVAL_MS);
+  }, [detail, checkId, fetchDetail]);
 
   const passages = useMemo(() => detail?.passages || [], [detail]);
   const sections = useMemo(

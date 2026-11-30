@@ -334,6 +334,9 @@ def _nothing(current: Optional[int]) -> Dict[str, Any]:
 
 async def _checked_passages(session, brief, check, include_uncited):
     if uses_claim_records(check):
+        from ui.backend.services.brief_check_reads import stored_quote_checks
+
+        await stored_quote_checks(session, check)
         return await run_in_threadpool(checked_pairs, check)
     judged = await judged_content(session, brief, check)
     if judged is None:
@@ -520,7 +523,10 @@ async def fact_check_evidence(
     if check is None or check.brief_id != brief.id or check.status != CHECK_COMPLETED:
         return None
     if uses_claim_records(check):
+        from ui.backend.services.brief_check_reads import stored_quote_checks
+
         await session.refresh(check, ["section_results"])
+        await stored_quote_checks(session, check)
         row = await run_in_threadpool(_claim_row, check, passage_id)
     else:
         row = await _legacy_evidence_row(session, brief, check_id, passage_id)
