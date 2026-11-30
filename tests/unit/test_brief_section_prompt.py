@@ -52,7 +52,7 @@ def test_brief_author_guidance_can_select_one_lettered_part_of_a_question():
     )
     system, request, common, choices = brief_section_scope_request(section)
     assert len(choices) == 4
-    assert "choose\nthe detail for the assigned heading" in system
+    assert "Select every instruction block relevant" in system
     assert "access for displaced pupils" in request
     scoped = apply_brief_section_scope(
         section, common, choices, BriefSectionScope(selected=[4])
@@ -162,8 +162,7 @@ def _prompt(current=0, outline=None, **parts) -> str:
 
 def _context(current: int, outline=None) -> str:
     return outline_context(
-        BriefSectionPrompt(outline=outline or OUTLINE, current=current).outline,
-        current,
+        BriefSectionPrompt(outline=outline or OUTLINE, current=current)
     )
 
 
@@ -202,7 +201,8 @@ class TestBuildSectionPrompt:
         )
         assert "The assigned section is “Background”." in prompt
         assert (
-            "Leave out standalone labels, repeated titles, and side topics." in prompt
+            "Apply the document instructions, then the more specific section instructions"
+            in prompt
         )
 
     def test_research_focus_keeps_scoped_guidance_and_leaves_out_the_draft(self):
@@ -249,13 +249,19 @@ class TestBuildSectionPrompt:
 
     def test_parent_section_assignment_introduces_its_child_headings(self):
         prompt = _prompt(2, topic="cash transfers")
+        assert "Related child sections: Cost efficiency, Outcomes" in prompt
+        assert "Use the outline to locate the assigned subject" in prompt
+
+    def test_assigned_parent_answers_its_own_question_with_children_in_outline(self):
+        prompt = _prompt(2, focus="Compare the share of each intervention category.")
+
         assert (
-            "short introduction to these child sections: Cost efficiency, Outcomes"
+            "Focus for this section: Compare the share of each intervention category."
             in prompt
         )
-        assert (
-            "leave their evidence, examples, and detailed questions to them" in prompt
-        )
+        assert "more specific section instructions" in prompt
+        assert "  - Cost efficiency" in prompt
+        assert "short introduction" not in prompt
 
     def test_prompt_when_voice_then_includes_voice_before_the_assignment(self):
         prompt = _prompt(0, voice_instructions="Plain, short sentences.")
@@ -295,8 +301,8 @@ class TestOutlineContext:
 
     def test_context_when_heading_has_sub_sections_then_asks_for_introduction(self):
         ctx = _context(2)
-        assert "sub-sections (Cost efficiency; Outcomes)" in ctx
-        assert "high-level introduction" in ctx
+        assert "  - Cost efficiency" in ctx and "  - Outcomes" in ctx
+        assert "high-level introduction" not in ctx
 
     def test_context_when_sub_section_or_leaf_then_no_introduction_rule(self):
         assert "high-level introduction" not in _context(3)

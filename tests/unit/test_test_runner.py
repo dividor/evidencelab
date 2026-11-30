@@ -58,6 +58,22 @@ def _matrix():
     }
 
 
+@pytest.mark.asyncio
+async def test_judge_call_removes_markdown_around_a_verdict(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from langchain_core.messages import AIMessage
+
+    from utils import llm_factory
+
+    verdict = '{"reason":"Separate country profiles","unmet":["synthesis"],"score":0.4}'
+    model = AsyncMock()
+    model.ainvoke.return_value = AIMessage(content=f"```json\n{verdict}\n```")
+    monkeypatch.setattr(llm_factory, "get_llm", lambda **kwargs: model)
+    raw, _ = await test_runner._judge_call("Assess the section", "nova-2-lite")
+    assert raw == verdict
+
+
 async def test_resolve_case_plan_returns_only_checked_columns():
     active, assertions = _resolve_case_plan(_matrix(), "c1")
     assert active is True
@@ -160,6 +176,7 @@ async def test_effective_config_explicit_value_overrides_combo(monkeypatch):
 
 async def test_group_settings_to_config_maps_keys_and_serializes():
     settings = {
+        "embeddingModel": "cohere1536",
         "rerank": True,
         "denseWeight": 0.7,
         "sectionTypes": ["findings", "recommendations"],
@@ -167,6 +184,7 @@ async def test_group_settings_to_config_maps_keys_and_serializes():
         "minChunkSize": 100,
     }
     out = _group_settings_to_config(settings)
+    assert out["embedding_model"] == "cohere1536"
     assert out["rerank"] is True
     assert out["dense_weight"] == 0.7
     assert out["min_chunk_size"] == 100

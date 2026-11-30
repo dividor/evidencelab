@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
@@ -21,7 +22,6 @@ import { FilterSections } from '../filters/FilterComponents';
 import { HeatmapInfoModal } from '../HeatmapInfoModal';
 import { MobileFiltersToggle } from '../MobileFiltersToggle';
 import { SearchResultsList } from '../SearchResultsList';
-import { RainbowText } from '../RainbowText';
 import { findSemanticMatches, TextMatch } from '../../utils/textHighlighting';
 import { useCarouselScroll } from '../../hooks/useCarouselScroll';
 import { useAuth } from '../../hooks/useAuth';
@@ -1069,9 +1069,7 @@ const HeatmapGridContent = ({
 }) => {
   if (!heatmapReady) {
     return (
-      <div className="heatmap-loading">
-        <RainbowText text="Loading Heatmapper..." />
-      </div>
+      <WanderingSpinner label="Loading Heatmapper" />
     );
   }
   if (filteredColumnValues.length === 0) {

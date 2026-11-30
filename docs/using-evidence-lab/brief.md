@@ -87,18 +87,15 @@ After any of these actions, the section shows its changes like tracked changes i
 
 The change waits for you to keep or reject it, even if you reload the page or come back later; doing anything else to the section accepts it. When you come back to it, the section shows just the new text; to keep or reject it then, click its row, marked *awaiting review*, in the Section History. A rejected change stays in the section's Section History, marked *rejected*, so it can still be viewed or restored.
 
-On wide screens the brief toolbar shows the whole-document AI actions as buttons. On small screens, open **Ask AI** to find them. **Regenerate All** runs the research for every section again, with the option to change the instructions, voice or length. **Get Updates for All Sections** updates every researched section. Review these changes in [Document History](#document-history).
+The brief toolbar keeps its actions on one row. When the toolbar is narrow, open **Ask AI** for whole-document AI actions and **More Actions** for sharing, saving a template, downloading the Word document, and viewing document history. **Regenerate All** runs the research for every section again, with the option to change the instructions, voice or length. **Get Updates for All Sections** updates every researched section. Review these changes in [Document History](#document-history).
 
 Each researched section shows its word count next to its heading, and the line under the brief title shows the total.
 
 #### Introductions to sub-headings
 
-A top-level heading that has sub-headings is written as a short **introduction**: it frames the theme and says what each sub-heading goes on to examine, and leaves the findings to the sub-sections. It never adds headings of its own, and it does not cover in detail what its sub-headings will.
+A top-level heading can introduce its sub-headings or answer a question of its own. The Brief writer follows the default writing prompt, the document instructions and the section instructions. More specific instructions take precedence. The writer also receives the selected voice and tone.
 
-- **Length** — an introduction inherits the smaller of the brief’s target and the introduction default (normally 120 words). A target you set directly on the introduction takes precedence. Administrators can change the default length (`target_words`) and the number of automatic re-runs (`heading_retries`) in `config.json` under `application.brief.introductions`; if the setting is left out, 120 words and one re-run are used.
-- **Order** — **Start deep research** and **Regenerate All** write each heading's sub-sections first and its introduction last, so the introduction can point to what the sub-sections actually say.
-- **Headings** — if an introduction still comes back with headings of its own, it is researched again automatically (once by default). If it still has them after that, it is kept as written, with a warning on the section and a note in its **Section History**, so you can edit them out or choose **Regenerate** under **Ask AI**.
-- **Edits** — **Edit** and **Get Updates** preserve the section's role as an introduction.
+**Start deep research** and **Regenerate All** write the sub-sections before the parent so it can draw on their findings. The section word target takes precedence over the document target. When neither has a target, introductions use the default length in `application.brief.introductions.target_words` (normally 120 words).
 
 #### How a section is drafted and revised
 
@@ -107,7 +104,7 @@ One click on **Research this section** can involve several model requests. Brief
 | What the writer needs to fix | What happens during generation |
 | --- | --- |
 | A sentence has a missing or incorrect citation | Brief looks for a retrieved passage that supports the whole sentence. The writer can revise the wording to match the evidence. Unsupported findings are left out. |
-| The draft is short | The writer can make another pass using its earlier sources and additional relevant passages. It keeps the requested voice and develops the same section. |
+| The draft is short | The writer measures the prose left after review and looks for supporting details. If the reviewed section is still short, it can add a paragraph. It looks first at retrieved passages the section has yet to cite and can revisit a cited passage for a new detail. Brief keeps the existing paragraphs and checks the addition for repetition and flow. A section can finish short when the evidence runs out. |
 | The draft is long | The writer receives the measured word count and target so it can condense the explanation. If further trimming is needed, Brief keeps sentences in their original order and stops at a sentence boundary. |
 | The prose is unclear or repeats another section | Brief checks the section in context. The writer can repair a dangling reference or unclear opening. To remove a repeated finding, the reviewer must identify earlier wording that already conveys it. |
 
@@ -131,7 +128,7 @@ A section can finish short when additional text would go beyond the evidence. In
 
 Citations work like the rest of Evidence Lab: inline number badges link to the source document and page, an expandable **Evidence** panel lists the supporting documents for that section, and a compiled **References** list appears at the end of the brief. Citation numbers run consecutively across the whole brief in reading order (the first citation in the brief is `[1]`). By default there is one number per cited passage — the same numbering the Research Assistant uses, so a document cited from three pages carries three numbers. Two **Group by document** checkboxes above the References list change how the list is laid out, and the single-per-document option also changes the numbering itself (see [Export to Word](#5-export-to-word) below). The grouping you choose is saved with the brief.
 
-The numbering is computed and stored by the server when a section is researched, edited, moved or removed, so the saved brief, the Word export, the Activity log and the [citation check](../admin/evaluation.md#brief-citation-check) all carry exactly the numbers you see on screen. Occasionally the research agent cites a number it never returned a source for; such a citation keeps the agent's own number and is shown in the section text as a red badge, in line with the text, instead of a normal citation; hover it to see that the agent cited a number it was never given. The section also shows a warning such as **2 citations have no source**, listing each number as a red chip: click a chip to jump to where that citation is used, and click it again to step through its other uses. Section History explains it too, listing such numbers as `[?n]`, which is also how they are kept in the saved text, so a claim without a source is never hidden.
+The numbering is computed and stored by the server when a section is researched, edited, moved or removed, so the saved brief, the Word export, the Activity log and the [citation check](../admin/evaluation.md#brief-citation-check) all carry exactly the numbers you see on screen. If a citation has no matching source, its original number appears in red in the text and in the section warning. Click either red number to see the claim and the original source results. Each result shows its original citation number and its final number in the brief, if assigned. Search by title, passage text or citation number. Matching results expand and highlight the search text. Clear the search to see the full list again.
 
 #### Section history
 

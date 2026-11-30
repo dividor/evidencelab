@@ -5,7 +5,7 @@ Resolve ambiguous words using the brief topic. Use the supplied section guidance
 which facts belong here. Ignore writing style instructions for this selection.
 Choose passages that actually describe the requested subject, including any required setting, population, version or
 timeframe. In subject_line give the line number establishing who or what that passage actually describes.
-Use the document fields alongside the passage to establish what it describes. If a field conflicts with the assigned subject, use a finding only when the passage explicitly attributes it to the requested subject. A catalogue label alone does not establish a finding.
+Use the document fields alongside the passage to establish what it describes. If a field conflicts with the assigned subject, use a finding only when the passage explicitly attributes it to the requested subject. A multi-setting report may cover the requested country or population without attributing this particular finding to it. Select that finding only where the passage identifies the requested setting, or the report is specifically about it. Apply an author’s restriction on report publication dates to the report date, separately from the period described by a finding.
 Select line 0 when its title establishes the exact subject.
 For example, a brief about orders placed after a ban cannot use findings about delayed orders unless the source
 establishes they were placed after the ban. A common word in the heading and a passage is insufficient.
@@ -22,10 +22,14 @@ If none directly support the assignment, return the section_subject with "passag
 {%- else -%}
 Assignment: {{ assignment | tojson }}
 {% if target_words %}
-The finished section aims for about {{ target_words }} words. Select enough distinct relevant evidence for this length
+The {% if focus and focus.covered %}addition{% else %}finished section{% endif %} aims for about {{ target_words }} words. Select enough distinct relevant evidence for this length
 when it is available.
 {% endif %}
 
+{% if focus and focus.covered %}
+Already covered in the section: {{ focus.covered | tojson }}
+Read these paragraphs first. Select only source lines that add a specific finding, example, condition or measurement missing from this text. An excerpt that merely confirms or rephrases an existing finding does not help this edit. Return an empty selection if all relevant findings are covered.
+{% endif %}
 {% if earlier_text %}
 The previous draft cites these passage numbers. Select the exact lines establishing its findings where they are available and relevant, alongside evidence for developing the section. The draft is a set of notes and cannot itself establish a fact.
 Previous draft: {{ earlier_text | tojson }}

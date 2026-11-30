@@ -85,7 +85,9 @@ The **tenant ID** controls who can sign in:
 
 Evidence Lab requests the `openid`, `email`, `profile`, and `User.Read` scopes.
 
-**How Google and Microsoft sign-in is protected.** Each sign-in is tied to the browser that started it, through a short-lived cookie that is only sent back to the sign-in callback, and uses PKCE, so a sign-in code is useless to anyone else. A sign-in has to be finished in the same browser within 10 minutes; otherwise it stops with `OAUTH_INVALID_STATE`, and the person simply signs in again. If the site sits behind a proxy or CDN, it must pass cookies through to the API and never cache `/api/` responses, as it already must for the session cookie.
+**How Google and Microsoft sign-in is protected.** Each sign-in is tied to the browser that started it, through a short-lived cookie that is only sent back to the sign-in callback, and uses PKCE, so a sign-in code is useless to anyone else. If the site sits behind a proxy or CDN, it must pass cookies through to the API and never cache `/api/` responses, as it already must for the session cookie.
+
+**When a sign-in comes back too late, or to the wrong tab.** A sign-in must be finished within 10 minutes of the browser going to the provider. The browser also keeps only the newest sign-in, so a tab whose sign-in another tab has replaced cannot finish its own. Evidence Lab avoids both: after a timeout, a tab goes to the provider only once the person is back (see the list below). When a sign-in is refused anyway, Evidence Lab starts a new one by itself, once, with the provider's account picker, instead of showing an error, and the person lands on the page they were on. If that second sign-in is refused too, the sign-in screen says the sign-in could not be finished and shows its button. The API logs each refusal with its reason, for example `state expired` or `no sign-in cookie`, but never the sign-in's details.
 
 #### 4. Disabling Email Login (OAuth-only mode)
 
@@ -102,6 +104,7 @@ When this is set:
 - Only the OAuth buttons for providers with credentials configured are shown.
 - If only one provider is configured, the sign-in screen goes straight to that provider's sign-in page instead of showing a single button.
   - After someone signs out, or their session times out, it goes to the provider's account picker ("Pick an account"). The provider usually still knows them and would otherwise sign them straight back in without asking.
+  - After a timeout, or a sign-out in another tab, the tab shows its sign-in screen and goes to the provider only once the person is back: they switch to the tab, click, press a key or move the mouse. They then pick their account and return to the page they were on. A tab left at the provider's page while they were away would have outlived its 10 minutes.
   - When a trip to the provider came back without signing in, it shows the button instead, so nobody is sent round in a loop.
   - None of this applies when email login is on or both providers are configured: the sign-in screen then shows its options.
 - The sign-in screen only ever sends the browser to the provider's own sign-in page over HTTPS (`login.microsoftonline.com` for Microsoft, `accounts.google.com` for Google). Any other address from the backend is refused with a message, so another site can never be opened in its place.
@@ -167,6 +170,7 @@ docker compose up -d api
 | **Audit logging** | Records all security events (login, logout, password changes) in an append-only log | Automatic |
 | **CSRF protection** | Double-submit cookie pattern prevents cross-site request forgery | Automatic |
 | **Cookie-based sessions** | httpOnly, secure, SameSite cookies — no tokens in localStorage | Automatic |
+| **Inactivity timeout** | Signs the person out after this long without activity in any of the browser's Evidence Lab tabs, so a tab left in the background never signs out a tab in use. A sign-out or timeout in one tab signs out every tab at once. To share activity, the tabs keep only times in the browser's localStorage, nothing about the person | `AUTH_IDLE_TIMEOUT=3600` (1 hour) |
 
 ---
 

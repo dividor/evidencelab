@@ -105,12 +105,17 @@ def passage_record(
     judgement: Dict[str, Any],
     usage: Optional[Dict[str, Any]] = None,
     error: Optional[str] = None,
+    quote_checks: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Column values for one ``brief_citation_check_passages`` row: the
-    notebook's flat ``judgement_row`` plus structured fields for the UI."""
-    flat = judgement_row(pid, passage, judgement)
+    notebook's flat ``judgement_row`` plus structured fields for the UI.
+
+    ``quote_checks`` are the stored results of ``verify_quotes`` for a claim
+    graded earlier; without them the quotes are checked here, once.
+    """
     quotes = judgement.get("supporting_quotes") or []
-    checks = verify_quotes(passage, quotes)
+    checks = verify_quotes(passage, quotes) if quote_checks is None else quote_checks
+    flat = judgement_row(pid, passage, judgement, checks)
     usage = usage or {}
     return {
         "passage_id": pid,

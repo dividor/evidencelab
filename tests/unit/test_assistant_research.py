@@ -15,6 +15,36 @@ pytestmark = pytest.mark.unit
 QUESTION = "What explains differences in malnutrition coverage and costs?"
 
 
+def _bind_test_response_tool(llm):
+    def bind_tools(tools, *, tool_choice):
+        parameters = tools[0]["parameters"]
+        wrapped = parameters.get("required") == ["result"]
+
+        async def call_tool(messages, **kwargs):
+            reply = await llm.ainvoke(messages, **kwargs)
+            try:
+                result = json.loads(reply.content)
+            except json.JSONDecodeError:
+                return reply
+            if not wrapped and not isinstance(result, dict):
+                return reply
+            return AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": tool_choice,
+                        "args": {"result": result} if wrapped else result,
+                        "id": "result-1",
+                    }
+                ],
+                response_metadata=reply.response_metadata,
+            )
+
+        return SimpleNamespace(ainvoke=call_tool)
+
+    llm.bind_tools.side_effect = bind_tools
+
+
 def point(number, text):
     return SimpleNamespace(
         id=f"chunk-{number}",
@@ -48,6 +78,7 @@ async def run_research(
     check_citations=True,
     system_prompt_override=None,
     target_words=None,
+    continuation="",
 ):
     llm = MagicMock()
     replies = None if callable(responses) else iter(responses)
@@ -129,13 +160,18 @@ async def run_research(
             issues = prose(messages[-1].content) if prose is not None else []
             return AIMessage(
                 content=json.dumps(
-                    issues if isinstance(issues, dict) else {"issues": issues}
+                    {
+                        **{"verdict": "revise" if issues else "accept"},
+                        **(issues if isinstance(issues, dict) else {"issues": issues}),
+                    }
                 )
             )
         if messages[0].content.startswith("Check whether the proposed answer"):
             prompt = messages[-1].content
             if check is not None:
-                return AIMessage(content=json.dumps(check(prompt)))
+                return AIMessage(
+                    content=json.dumps(_citation_tool_result(check(prompt)))
+                )
             rows = _review_rows(prompt)
             excerpts = dict(re.findall(r"(?m)^\[(\d+)\] [^\n]+\n([^\n]+)", prompt))
             checks = [
@@ -154,7 +190,13 @@ async def run_research(
                 for row in rows
             ]
             return AIMessage(
-                content=json.dumps({"scope_issues": [], "sentences": checks})
+                content=json.dumps(
+                    _citation_tool_result({"scope_issues": [], "sentences": checks})
+                )
+            )
+        if messages[0].content.startswith("Develop the remaining part"):
+            return AIMessage(
+                content=_fixture_excerpt_labels(continuation, messages[-1].content)
             )
         reply = responses(messages) if replies is None else next(replies)
         if messages[0].content.startswith("Write the prose of one section"):
@@ -162,6 +204,7 @@ async def run_research(
         return AIMessage(content=reply)
 
     llm.ainvoke = AsyncMock(side_effect=model)
+    _bind_test_response_tool(llm)
     with (
         patch("ui.backend.utils.app_state.validate_data_source", return_value="wfp"),
         patch("ui.backend.services.assistant_service._get_llm", return_value=llm),
@@ -229,6 +272,15 @@ async def test_outline_survey_when_research_finishes_then_only_sources_are_retur
 
 def _review_rows(prompt):
     return json.loads(prompt.split("Sentences to check: ", 1)[1].splitlines()[0])
+
+
+def _citation_tool_result(review):
+    fields = {key: value for key, value in review.items() if key != "sentences"}
+    for check in review["sentences"]:
+        verdict = check.copy()
+        sentence_id = verdict.pop("id")
+        fields[f"sentence_{sentence_id}"] = verdict
+    return fields
 
 
 def _fixture_source_lines(prompt, label):
@@ -496,7 +548,7 @@ async def test_brief_search_planning_is_scoped_and_only_the_writer_gets_the_full
         "Search AI Summary prompt"
         not in llm.ainvoke.await_args_list[4].args[0][0].content
     )
-    assert other_question not in writer and other_question not in verifier
+    assert other_question in writer and other_question in verifier
     assert (
         next(event["token"] for event in events if event["type"] == "token") == answer
     )
@@ -844,6 +896,40 @@ async def test_assistant_streams_only_what_the_checker_retained_even_without_iss
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_ids", [[], [9], [1, 9]])
+async def test_citation_check_retries_when_verdict_fields_do_not_match(invalid_ids):
+    excerpt = "The pilot reached 60 percent of schools."
+    answer = "The pilot reached 60 percent of schools [1]."
+    requests = []
+
+    def judge(prompt):
+        requests.append(prompt)
+        ids = invalid_ids if len(requests) == 1 else [1]
+        return {
+            "scope_issues": [],
+            "sentences": [
+                {
+                    "id": sentence_id,
+                    "status": "supported",
+                    "quotes": [{"citation": 1, "quote": excerpt}],
+                }
+                for sentence_id in ids
+            ],
+        }
+
+    events, _, _ = await run_research(
+        ['{"queries":[]}', answer], [[point(1, excerpt)]], check=judge
+    )
+
+    assert len(requests) == 2
+    assert 'Fill each required verdict field ["sentence_1"]' in requests[0]
+    assert "Correct these validation errors" in requests[1]
+    assert (
+        next(event["token"] for event in events if event["type"] == "token") == answer
+    )
+
+
+@pytest.mark.asyncio
 async def test_disabling_citation_check_only_skips_the_semantic_review():
     answer = "The programme reached 60 percent of schools [1]."
     events, _, llm = await run_research(
@@ -990,7 +1076,7 @@ async def test_brief_revises_a_short_draft_as_one_paragraph_and_rechecks_each_se
     ]
     assert len(drafts) == 2 and "complete revised section" in drafts[-1]
     assert (
-        'Writing guidance: "Report independent findings without extra headings."'
+        'a choice open): "Report independent findings without extra headings."'
         in drafts[0]
     )
     assert lead in drafts[-1]
@@ -1023,6 +1109,47 @@ async def test_brief_keeps_the_checked_draft_when_revision_yields_less_evidence(
     )
     answer = next(event["token"] for event in events if event["type"] == "token")
     assert answer == f"{first} [1]. {second} [1]."
+
+
+@pytest.mark.asyncio
+async def test_brief_develops_a_reviewed_paragraph_without_replacing_its_findings():
+    first = "The pressure dropped during the overnight test"
+    detail = "The log showed a steady decline over three hours"
+    final = "The morning readings confirmed the loss persisted"
+    events, _, model = await run_research(
+        [
+            '{"queries":[]}',
+            _brief_draft((first, 1, first)),
+            _brief_draft((first, 1, first)),
+        ],
+        [[point(1, f"{first}. {detail}. {final}.")]],
+        brief_section=BriefSectionPrompt(
+            outline=[{"title": "Test results"}], current=0
+        ),
+        target_words=25,
+        continuation=_brief_draft(
+            (first, 1, first), (detail, 1, detail), (final, 1, final)
+        ),
+    )
+    answer = next(e["token"] for e in events if e["type"] == "token")
+    assert answer == f"{first} [1].\n\n{detail} [1]. {final} [1]."
+    requests = [call.args[0] for call in model.ainvoke.await_args_list]
+    selections = [
+        r[-1].content for r in requests if r[0].content.startswith("Select passages")
+    ]
+    assert (
+        len(selections) == 2
+        and f'Already covered in the section: "{first}."' in selections[-1]
+    )
+    addition = [
+        r for r in requests if r[0].content.startswith("Develop the remaining part")
+    ]
+    assert len(addition) == 1 and first in addition[0][-1].content
+    assert "18 words of additional supported prose" in addition[0][-1].content
+    assert any(
+        r[0].content.startswith("Review whether") and final in r[-1].content
+        for r in requests
+    )
 
 
 @pytest.mark.asyncio
@@ -1139,7 +1266,8 @@ async def test_brief_researches_separate_outcomes_within_one_section():
     ]
     assert len(planning) == 3
     for request in planning:
-        assert 'Subheadings introduced here: ["Continuity", "Recovery"]' in request
+        assert 'Related child headings: ["Continuity", "Recovery"]' in request
+        assert "Research the question assigned to this heading" in request
         assert 'Brief topic: "Equipment after a firmware upgrade"' in request
         assert f'Assigned heading: "{heading}"' in request
     assert search.call_count == 3
@@ -1271,7 +1399,47 @@ async def test_brief_edits_an_overlong_draft_before_losing_its_last_finding():
     words = sum(len(f.split()) for f in (start, detail, end))
     assert len(prompts) == 2 and f"draft has {words} words" in prompts[1]
     assert "target is 19 words" in prompts[1]
-    assert "16 to 22 words" in prompts[0].split("Source 1:")[-1]
+    assert "Aim for 19 words of supported prose" in prompts[0].split("Source 1:")[-1]
+    assert next(e["token"] for e in events if e["type"] == "token") == (
+        f"{start} [1]. {end} [1]."
+    )
+
+
+@pytest.mark.asyncio
+async def test_brief_expands_checked_prose_when_raw_draft_exceeds_target():
+    start = "The motor stopped twice"
+    end = "Replacing the damaged switch restored continuous operation"
+    rejected = (
+        "The installation had previously set a record for uninterrupted operation "
+        "during periods of exceptionally high demand"
+    )
+    events, _, model = await run_research(
+        [
+            '{"queries":[]}',
+            _brief_draft((start, 1, start), (rejected, 1, start)),
+            _brief_draft((start, 1, start), (end, 1, end)),
+        ],
+        [[point(1, f"{start}. {end}.")]],
+        scope_check=lambda _, rows: [
+            {
+                "id": row["id"],
+                "subject": "Motor performance",
+                "reason": "Check the observation against the maintenance log.",
+                "keep": rejected not in row["text"],
+                "source_matches_assignment": rejected not in row["text"],
+            }
+            for row in rows
+        ],
+        brief_section=BriefSectionPrompt(outline=[{"title": "Recovery"}], current=0),
+        target_words=12,
+    )
+    revision = [
+        call.args[0][-1].content
+        for call in model.ainvoke.await_args_list
+        if call.args[0][0].content.startswith("Write the prose of one section")
+    ][1]
+    assert "about 8 more words of distinct evidence" in revision
+    assert "Edit this draft as a complete section" not in revision
     assert next(e["token"] for e in events if e["type"] == "token") == (
         f"{start} [1]. {end} [1]."
     )
@@ -1808,7 +1976,7 @@ async def test_invalid_planner_reply_is_corrected_before_synthesis():
     assert search.call_count == 1
     correction = llm.ainvoke.await_args_list[1].args[0][-1].content
     assert "previous reply did not match" in correction
-    assert "json_invalid" in correction
+    assert "expected_one_result_tool_call" in correction
     assert events[-1]["type"] == "done"
 
 
@@ -1909,6 +2077,9 @@ async def test_brief_selects_direct_evidence_even_when_citation_checking_is_off(
             and relevant in prompt
             and remedies in prompt
         )
+        if "Already covered in the section:" in prompt:
+            assert relevant in prompt and "addition aims for about" in prompt
+            return []
         assert "about 150 words" in prompt
         assert labels == [1, 2]
         if "previous selection" in prompt:
@@ -1952,7 +2123,11 @@ async def test_brief_selects_direct_evidence_even_when_citation_checking_is_off(
         check_citations=False,
         target_words=150,
     )
-    draft_prompt = llm.ainvoke.await_args_list[-1].args[0][-1].content
+    draft_prompt = next(
+        call.args[0][-1].content
+        for call in llm.ainvoke.await_args_list
+        if call.args[0][0].content.startswith("Write the prose of one section")
+    )
     assert relevant in draft_prompt and earlier not in draft_prompt
     assert remedies not in draft_prompt
     assert next(event["token"] for event in events if event["type"] == "token") == (
@@ -2108,7 +2283,7 @@ async def test_brief_scope_reviewer_knows_which_headings_belong_under_an_introdu
         for call in llm.ainvoke.await_args_list
         if call.args[0][0].content.startswith("Write the prose of one section")
     )
-    assert 'This section opens these subheadings: ["Packaging", "Temperature"]' in draft
+    assert "Related child sections: Packaging, Temperature" in draft
     assert next(e["token"] for e in events if e["type"] == "token") == f"{finding} [1]."
 
 
@@ -2158,6 +2333,50 @@ async def test_brief_checks_a_scope_revision_against_its_original_citation():
     assert next(event["token"] for event in events if event["type"] == "token") == (
         observation + " [1]."
     )
+
+
+@pytest.mark.asyncio
+async def test_narrowed_finding_is_checked_against_its_selected_original_source():
+    action = "The team replaced a seal"
+    observed = "The pressure dropped overnight"
+    mixed = f"{observed} and the team replaced a seal [1, 2]."
+
+    def scope(_prompt, rows):
+        assert {q["citation"] for q in rows[0]["supporting_quotes"]} == {1, 2}
+        return [
+            {
+                "id": rows[0]["id"],
+                "subject": "Pressure",
+                "reason": "The repair belongs under another heading.",
+                "keep": False,
+                "covers_other_heading": True,
+                "in_scope_revision": observed,
+                "revision_citations": [2],
+            }
+        ]
+
+    def verify(prompt):
+        row = _review_rows(prompt)[0]
+        assert row["text"] == observed + " [2]."
+        assert row["prepared_quotes"] == [{"citation": 2, "quote": observed + "."}]
+        return {
+            "scope_issues": [],
+            "sentences": [{"id": row["id"], "status": "supported", "quotes": []}],
+        }
+
+    events, _, _ = await run_research(
+        ['{"queries":[]}', mixed],
+        [[point(1, action + "."), point(2, observed + ".")]],
+        brief_section=BriefSectionPrompt(
+            outline=[{"title": "Pressure changes"}], current=0
+        ),
+        scope_check=scope,
+        check=verify,
+    )
+    assert next(e["token"] for e in events if e["type"] == "token").startswith(observed)
+    assert [
+        s["chunkId"] for e in events if e["type"] == "sources" for s in e["sources"]
+    ] == ["chunk-2"]
 
 
 @pytest.mark.asyncio
@@ -2519,9 +2738,17 @@ def test_word_budget_only_requests_condensation_above_target_tolerance():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stop_reason", ["length", "stop"])
-async def test_invalid_structured_reply_distinguishes_truncation_from_malformed_json(
-    stop_reason,
+@pytest.mark.parametrize(
+    ("metadata", "truncated"),
+    [
+        ({"finish_reason": "length"}, True),
+        ({"stopReason": "max_tokens"}, True),
+        ({"finish_reason": "STOP"}, False),
+    ],
+)
+async def test_invalid_structured_reply_distinguishes_truncation_from_missing_tool_call(
+    metadata,
+    truncated,
 ):
     from ui.backend.services.assistant_grounding import (
         InvalidAssistantResponse,
@@ -2532,29 +2759,27 @@ async def test_invalid_structured_reply_distinguishes_truncation_from_malformed_
 
     model = MagicMock()
     model.ainvoke = AsyncMock(
-        return_value=AIMessage(
-            content='{"queries": [', response_metadata={"finish_reason": stop_reason}
-        )
+        return_value=AIMessage(content='{"queries": [', response_metadata=metadata)
     )
+    _bind_test_response_tool(model)
     workflow = ResearchWorkflow(
         model, None, "", "", ResearchLimits(1), "", "", None, False, model
     )
     with pytest.raises(InvalidAssistantResponse) as raised:
         await workflow._request_json("plan", "requests", [], {}, FOLLOW_UP)
-    assert isinstance(raised.value, TruncatedAssistantResponse) == (
-        stop_reason == "length"
-    )
+    assert isinstance(raised.value, TruncatedAssistantResponse) is truncated
     assert model.ainvoke.await_count == 2
 
 
 @pytest.mark.asyncio
-async def test_structured_excerpt_list_accepts_a_fenced_json_array():
+async def test_structured_excerpt_list_wraps_an_array_for_the_response_tool():
     from pydantic import TypeAdapter
 
     from ui.backend.services.assistant_research import ResearchLimits, ResearchWorkflow
 
     model = MagicMock()
-    model.ainvoke = AsyncMock(return_value=AIMessage(content="```json\n[1, 3]\n```"))
+    model.ainvoke = AsyncMock(return_value=AIMessage(content="[1, 3]"))
+    _bind_test_response_tool(model)
     workflow = ResearchWorkflow(
         model, None, "", "", ResearchLimits(1), "", "", None, False, model
     )
@@ -2562,3 +2787,46 @@ async def test_structured_excerpt_list_accepts_a_fenced_json_array():
         "Select excerpts", "", [], {}, TypeAdapter(list[int])
     ) == [1, 3]
     assert model.ainvoke.await_count == 1
+    tools = model.bind_tools.call_args.args[0]
+    assert model.bind_tools.call_args.kwargs["tool_choice"] == "submit_result"
+    assert tools[0]["parameters"]["type"] == "object"
+    assert tools[0]["parameters"]["properties"]["result"]["type"] == "array"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalid_calls",
+    [
+        [{"name": "other_tool", "args": {"result": [1]}, "id": "bad-name"}],
+        [
+            {"name": "submit_result", "args": {"result": [1]}, "id": "first"},
+            {"name": "submit_result", "args": {"result": [2]}, "id": "second"},
+        ],
+        [{"name": "submit_result", "args": {"result": "1"}, "id": "bad-value"}],
+    ],
+)
+async def test_structured_response_retries_invalid_tool_calls(invalid_calls):
+    from pydantic import TypeAdapter
+
+    from ui.backend.services.assistant_research import ResearchLimits, ResearchWorkflow
+
+    model = MagicMock()
+    invoke = AsyncMock(
+        side_effect=[
+            AIMessage(content="", tool_calls=invalid_calls),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "submit_result", "args": {"result": [3]}, "id": "valid"}
+                ],
+            ),
+        ]
+    )
+    model.bind_tools.return_value = SimpleNamespace(ainvoke=invoke)
+    workflow = ResearchWorkflow(
+        model, None, "", "", ResearchLimits(1), "", "", None, False, model
+    )
+    assert await workflow._request_json(
+        "Select excerpts", "Select cited excerpts.", [], {}, TypeAdapter(list[int])
+    ) == [3]
+    assert "Correct these validation errors" in invoke.await_args.args[0][-1].content

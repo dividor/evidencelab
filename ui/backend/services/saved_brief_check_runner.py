@@ -9,9 +9,18 @@ from starlette.concurrency import run_in_threadpool
 from ui.backend.auth.models import Brief, BriefVersion
 from ui.backend.auth.testing_models import BriefCitationCheck
 from ui.backend.services import brief_versions
-from ui.backend.services.brief_claim_records import bind_claims, claim_passages
+from ui.backend.services.brief_claim_records import (
+    attach_quote_checks,
+    bind_claims,
+    claim_passages,
+)
 from ui.backend.services.brief_score_metrics import saved_brief_scores
+from ui.backend.services.brief_section_prompt import (
+    brief_section_prompt_default,
+    brief_section_prompt_for_groups,
+)
 from ui.backend.services.evaluation_metrics import progress_stats
+from ui.backend.services.group_settings import user_groups
 from ui.backend.services.saved_brief_evaluation import (
     grade_saved_section,
     section_inputs,
@@ -45,7 +54,13 @@ async def run_full_check(session, check):
         brief_versions.materialise, version.content, brief.content.get("sources", [])
     )
     voices = await version_profiles(session, content, version.updated_at)
-    inputs = await run_in_threadpool(lambda: list(section_inputs(content, voices)))
+    groups = await user_groups(session, brief.user_id)
+    writing_guidance = (
+        brief_section_prompt_for_groups(groups) or brief_section_prompt_default()
+    )
+    inputs = await run_in_threadpool(
+        lambda: list(section_inputs(content, voices, writing_guidance))
+    )
     if not inputs:
         raise ValueError("The Brief version has no sections.")
     if not await _has_status(session, check, "pending"):
@@ -75,13 +90,12 @@ async def run_full_check(session, check):
         if not await _has_status(session, check, "running"):
             return
         sections.append(
-            await run_in_threadpool(
-                section_result, output, checks, section_id, missing_voice
-            )
+            await run_in_threadpool(section_result, output, checks, section_id)
         )
         section = sections[-1]
         section["latency_ms"] = int((time.monotonic() - section_started) * 1000)
         bind_claims(section, version.id, offset)
+        await run_in_threadpool(attach_quote_checks, section)
         if section["brief_evidence"]:
             offset += sum(len(p) for p in section["brief_evidence"]["paragraphs"])
         usage.extend(output.get("judge_usage", []))
@@ -121,14 +135,20 @@ def full_summary(rows, sections, usage, started, model, reference_lines_skipped=
     completion = sum(e.get("completion_tokens") or 0 for e in usage)
     cost = compute_cost(model, prompt, completion)
     stats.update(
-        **saved_brief_scores(sections),
+        **section_summary(sections),
         prompt_tokens=prompt,
         completion_tokens=completion,
         total_tokens=prompt + completion,
         cost_usd=float(cost) if cost is not None else None,
+    )
+    return stats
+
+
+def section_summary(sections):
+    return dict(
+        **saved_brief_scores(sections),
         section_counts={
             s: sum(row["status"] == s for row in sections)
             for s in ("pass", "fail", "error")
         },
     )
-    return stats

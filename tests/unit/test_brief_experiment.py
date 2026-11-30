@@ -46,11 +46,11 @@ def draft(text="Processing time fell by half [7]."):
         ("", False),
         ("A claim [9].", False),
         ("A claim [?7].", False),
-        ("## Another heading\nA finding [7].", False),
-        ("**Another heading**\nA finding [7].", False),
+        ("## Another heading\nA finding [7].", True),
+        ("**Another heading**\nA finding [7].", True),
         ("An unsupported opening.\n\nA finding [7].", False),
-        ("- A finding [7].", False),
-        ("1. A finding [7].", False),
+        ("- A finding [7].", True),
+        ("1. A finding [7].", True),
         ("A finding [7].\n\nThe review did not measure duration.", True),
     ],
 )
@@ -446,7 +446,9 @@ async def test_each_part_of_a_repeated_sentence_can_match_a_different_earlier_fi
 async def test_manual_sibling_can_duplicate_first_claim_and_distinct_finding_survives():
     async def check(system, prompt, *args):
         assert "It took two days." in prompt
-        return _repeat(1, ("The work took 48 hours", "It took two days"))
+        verdict = _repeat(1, ("The work took 48 hours", "It took two days"))
+        verdict.duplicates[0].pairs[0].equivalent_amount = "two days"
+        return verdict
 
     result = await remove_repeated_brief_findings(
         "The work took 48 hours [7]. It cost five dollars [3].",
@@ -810,3 +812,21 @@ async def test_relevance_can_give_full_credit_to_an_on_topic_qualitative_answer(
     assert result["passed"] and result["relevance"]["negatives"] == []
     assert '"outline": ["Repair time", "Operating costs"]' in result["judge_prompt"]
     call.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_section_judge_retries_a_transport_error_once(monkeypatch):
+    call = AsyncMock(
+        side_effect=[TimeoutError(), ('{"reason":"Distinct.","repeats":[]}', {})]
+    )
+    monkeypatch.setattr(runner, "_judge_call", call)
+    out = draft()
+    check = {"type": "brief_overlap"}
+    judge = await brief.judge_brief(out, [check], "grader")
+    assert evaluate_assertion(check, out, judge)["passed"] and call.await_count == 2
+
+    call.reset_mock(side_effect=True)
+    call.side_effect = ConnectionError()
+    with pytest.raises(ConnectionError):
+        await brief.judge_brief(out, [check], "grader")
+    assert call.await_count == 2

@@ -38,6 +38,9 @@ CITATION_RE = re.compile(r"\[(\d+(?:,\s*\d+)*)\]")
 # `[?7]` — a marker the renumbering could not resolve to a source; it stays
 # visible in the text and is reported as dangling.
 UNRESOLVED_RE = re.compile(r"\[\?(\d+)\]")
+_ANY_MARKER = rf"(?:{CITATION_RE.pattern}|{UNRESOLVED_RE.pattern})"
+_MARKER_GROUP = re.compile(rf"{_ANY_MARKER}(?:[ \t]*[,;][ \t]*{_ANY_MARKER})*")
+
 
 # Sentences end at ./!/? followed by whitespace; newlines (headings, list
 # items) break sentences too — same as SENTENCE_SPLIT_RE in briefHighlights.ts.
@@ -89,7 +92,7 @@ def unresolved_numbers(text: str) -> List[int]:
 
 def strip_citation_markers(text: str) -> str:
     """Remove ``[n]`` / ``[n, m]`` / ``[?n]`` markers, collapsing the space they leave."""
-    stripped = UNRESOLVED_RE.sub("", CITATION_RE.sub("", text))
+    stripped = _MARKER_GROUP.sub("", text)
     stripped = re.sub(r"[ \t]+([.,;:!?])", r"\1", stripped)
     return re.sub(r"[ \t]{2,}", " ", stripped).strip()
 
@@ -521,11 +524,18 @@ def parse_judge_response(raw: str) -> Dict[str, Any]:
 
 
 def judgement_row(
-    pid: int, passage: CitedPassage, judgement: Dict[str, Any]
+    pid: int,
+    passage: CitedPassage,
+    judgement: Dict[str, Any],
+    quote_checks: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """One flat row per judged passage for the tables and the spreadsheet."""
+    """One flat row per judged passage for the tables and the spreadsheet.
+
+    ``quote_checks`` is ``verify_quotes`` for the judgement's quotes. The
+    caller computes it once: locating quotes is the slow part of a row.
+    """
     quotes = judgement.get("supporting_quotes") or []
-    statuses = [check["status"] for check in verify_quotes(passage, quotes)]
+    statuses = [check["status"] for check in quote_checks]
     found = sum(status != QUOTE_MISSING for status in statuses)
     near = sum(status == QUOTE_NEAR for status in statuses)
     verdict = judgement["verdict"]

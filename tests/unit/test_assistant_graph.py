@@ -882,3 +882,28 @@ class TestResearchDataSource:
                     query="q", data_source="uneg"
                 ):
                     pass
+
+
+@pytest.mark.unit
+def test_exclusive_search_keeps_tagged_and_text_matches(monkeypatch):
+    tracker = SearchTracker(
+        search_settings={
+            "field_boost_enabled": True,
+            "field_boost_fields": {"country": 1.0, "organization": 0.5},
+            "wide_search": True,
+        }
+    )
+    tracker._known_values = {"country": ["Peru", "Peru; Ecuador", "Ecuador"]}
+    tagged = _make_scored_point("tag", "report", map_country="Peru; Ecuador")
+    mention = _make_scored_point("mention", "regional", text="Peru did this.")
+    other = _make_scored_point("other", "elsewhere", map_country="Canada")
+    search = MagicMock(side_effect=[[mention, other], [tagged, mention]])
+    monkeypatch.setattr("ui.backend.services.assistant_graph.search_chunks", search)
+    monkeypatch.setattr(tracker, "_enrich_from_postgres", MagicMock())
+    monkeypatch.setattr(tracker, "_enrich_doc_links", MagicMock())
+    assert {r["chunk_id"] for r in tracker.search("Response in Peru")} == {
+        "tag",
+        "mention",
+    }
+    assert search.call_args.kwargs["filters"] == {"country": ["Peru", "Peru; Ecuador"]}
+    assert "filters" not in search.call_args_list[0].kwargs

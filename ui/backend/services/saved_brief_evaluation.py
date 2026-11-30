@@ -45,7 +45,7 @@ async def version_profiles(session, content, version_time):
     }
 
 
-def section_inputs(content, profiles):
+def section_inputs(content, profiles, writing_guidance=None):
     visible = {s["id"]: s for s in researched_sections(content)}
     sections = content.get("sections", [])
     outline = [
@@ -73,6 +73,7 @@ def section_inputs(content, profiles):
             heading_number=numbers[i],
             child_headings=[s["title"] for s in children],
             outline_headings=[s["title"] for s in outline],
+            writing_guidance=writing_guidance,
             instructions=content.get("instructions"),
             guidance=section.get("guidance") or "",
             target_words=section_word_target(
@@ -129,10 +130,7 @@ async def grade_saved_section(output, position, missing_voice, model):
 
     checks = DEFAULT_BRIEF_EXPECTATIONS
     if not output["written"]:
-        return [
-            dict(**a, not_run=True, message="No section text was saved.")
-            for a in checks
-        ]
+        return [unwritten_check(a) for a in checks]
     graded = iter(
         await grade_template_checks(
             output, [a for a in checks if a["type"] not in reasons], judge
@@ -154,12 +152,25 @@ async def grade_saved_section(output, position, missing_voice, model):
     return ordered
 
 
-def section_result(output, checks, section_id, missing_voice):
-    status = "pass"
-    if any(c.get("passed") is False for c in checks):
-        status = "fail"
-    if not output["written"] or missing_voice or any(c.get("error") for c in checks):
-        status = "error"
+def unwritten_check(assertion):
+    if assertion["type"] == "brief_structure":
+        return {
+            **assertion,
+            "not_run": False,
+            "passed": False,
+            "score": 0.0,
+            "message": "No section text was saved.",
+        }
+    return {**assertion, "not_run": True, "message": "No section text was saved."}
+
+
+def section_status(checks):
+    if any(c.get("error") for c in checks):
+        return "error"
+    return "fail" if any(c.get("passed") is False for c in checks) else "pass"
+
+
+def section_result(output, checks, section_id):
     evidence = brief_claim_evidence(output)
     snapshot = {k: v for k, v in output.items() if k != "judge_usage"}
     # The evaluation view reads the numbered excerpts. Viewer coordinates
@@ -172,7 +183,7 @@ def section_result(output, checks, section_id, missing_voice):
         section_id=section_id,
         heading=output["assignment"]["heading"],
         number=output["assignment"]["heading_number"],
-        status=status,
+        status=section_status(checks),
         brief_evidence=evidence,
         actual_output=snapshot,
         assertion_results=(

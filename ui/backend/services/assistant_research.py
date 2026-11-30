@@ -19,7 +19,10 @@ from starlette.concurrency import run_in_threadpool
 from typing_extensions import Annotated
 
 from ui.backend.auth.schemas import BriefSectionPrompt
-from ui.backend.services.assistant_brief_writer import write_grounded_brief
+from ui.backend.services.assistant_brief_writer import (
+    develop_short_brief,
+    write_grounded_brief,
+)
 from ui.backend.services.assistant_grounding import (
     Passage,
     ReviewRequest,
@@ -55,6 +58,7 @@ from ui.backend.services.brief_section_prompt import (
     BriefSectionScope,
     apply_brief_section_scope,
     brief_child_headings,
+    brief_introduction_headings,
     brief_section_research_focus,
     brief_section_scope_request,
     build_section_prompt,
@@ -125,7 +129,6 @@ class ResearchState(TypedDict, total=False):
     verified_draft: str
     answer_evidence: dict[int, Passage]
     brief_focus: str | None
-    brief_section_instructions: str | None
 
 
 _Plan = TypeVar("_Plan")
@@ -176,6 +179,9 @@ class ResearchWorkflow:
         self.brief_section = brief_section
         self.child_headings = (
             brief_child_headings(brief_section) if brief_section else []
+        )
+        self.introduction_headings = (
+            brief_introduction_headings(brief_section) if brief_section else []
         )
         self.check_citations = check_citations
         self.citation_request: ReviewRequest = partial(
@@ -251,9 +257,8 @@ class ResearchWorkflow:
         started: ResearchState = {"evidence": evidence, "searches": [query]}
         if self.brief_section is not None:
             section = await self._scope_brief(self.brief_section, config)
-            started["query"] = build_section_prompt(section)
+            started["query"] = build_section_prompt(self.brief_section)
             started["brief_focus"] = brief_section_research_focus(section)
-            started["brief_section_instructions"] = section.instructions
         return started
 
     async def _scope_brief(
@@ -289,6 +294,7 @@ class ResearchWorkflow:
             evidence=render_evidence(initial),
             brief_section=self.brief_section,
             child_headings=self.child_headings,
+            introduces=bool(self.introduction_headings),
             brief_focus=brief_focus,
             target_words=target_words,
             require_deep_plan=require_deep_plan,
@@ -415,6 +421,7 @@ class ResearchWorkflow:
             topic=task["topic"],
             brief_section=self.brief_section,
             child_headings=self.child_headings,
+            introduces=bool(self.introduction_headings),
             geographic_scope=task["geographic_scope"],
             remaining=remaining,
             searches=history,
@@ -488,9 +495,7 @@ class ResearchWorkflow:
                 state,
                 config,
                 {**leading, **evidence},
-                self.brief_section.model_copy(
-                    update={"instructions": state["brief_section_instructions"]}
-                ),
+                self.brief_section,
             )
             return {"draft": section or _NO_EVIDENCE, "structured_brief": True}
         draft = (
@@ -516,7 +521,7 @@ class ResearchWorkflow:
         write = partial(
             write_grounded_brief,
             state["query"],
-            state["searches"][0],
+            state.get("brief_focus") or state["searches"][0],
             self.writer,
             config=config,
             writer=self.llm,
@@ -525,21 +530,42 @@ class ResearchWorkflow:
             review_scope=self._request_json,
             target_words=target,
         )
-        draft = await write(evidence=evidence)
-
         prose_issues = partial(
             review_brief_prose,
             assignment={
                 "heading": section.outline[section.current].title,
                 "topic": section.topic,
-                "author_guidance": brief_section_research_focus(section),
+                "document_instructions": section.instructions,
+                "section_instructions": section.focus,
+                "target_words": target,
                 "writing_guidance": self.writer,
                 "voice": section.voice_instructions,
-                "introduces": brief_child_headings(section),
+                "introduces": brief_introduction_headings(section),
             },
             config=config,
             request=self._request_json,
         )
+        draft = await self._reviewed_brief_draft(write, prose_issues, evidence, target)
+        result = await develop_short_brief(
+            draft,
+            target,
+            evidence,
+            write,
+            prose_issues,
+            retrieved=self.tracker.all_results,
+        )
+        logger.info(
+            "Brief section words: target=%s reviewed=%d final=%d",
+            target,
+            len(strip_citation_markers(draft).split()),
+            len(strip_citation_markers(result).split()),
+        )
+        return result
+
+    async def _reviewed_brief_draft(
+        self, write, prose_issues, evidence, target: int | None
+    ) -> str:
+        draft = await write(evidence=evidence)
         editorial_issues = await prose_issues(draft)
         enough_words = (
             not target or len(strip_citation_markers(draft).split()) >= 0.85 * target
@@ -574,7 +600,7 @@ class ResearchWorkflow:
         if draft and not editorial_issues:
             return draft
         if not revision:
-            return ""
+            return draft
         edited = await review_remaining_prose(revision, removable, prose_issues)
         if edited:
             return edited

@@ -8,7 +8,14 @@ from typing import Annotated, Any, Literal, Protocol, TypeVar
 
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import RunnableConfig
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    create_model,
+)
 
 from ui.backend.services.agent_passages import (
     passage_for_agent,
@@ -18,6 +25,7 @@ from ui.backend.services.assistant_sentences import (
     HEADING,
     numbered_sentences,
     retain_supported_sentences,
+    section_label_depth,
 )
 from ui.backend.services.assistant_settings import assistant_prompt_templates
 from ui.backend.services.assistant_source_attribution import source_attribution_issues
@@ -40,27 +48,33 @@ class EvidenceQuote(BaseModel):
     quote: str
 
 
-class SentenceCheck(BaseModel):
+class CitationVerdict(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: int = Field(ge=1)
     status: Literal["supported", "non_factual", "evidence_gap", "unsupported"]
     quotes: list[EvidenceQuote] = Field(default_factory=list)
     issue: str = ""
 
 
-class CitationCheck(BaseModel):
+class SentenceCheck(CitationVerdict):
+    id: int = Field(ge=1)
+
+
+class CitationScope(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    sentences: list[SentenceCheck]
     scope_issues: list[str]
+
+
+class CitationCheck(CitationScope):
+    sentences: list[SentenceCheck]
 
 
 class BriefProseCheck(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    verdict: Literal["accept", "revise"]
     issues: list[str]
     removable_sentences: list[int] = Field(default_factory=list)
 
 
-CITATION_CHECK: TypeAdapter[CitationCheck] = TypeAdapter(CitationCheck)
 BRIEF_PROSE_CHECK: TypeAdapter[BriefProseCheck] = TypeAdapter(BriefProseCheck)
 Passage = dict[str, Any]
 _Check = TypeVar("_Check")
@@ -76,6 +90,10 @@ class InvalidAssistantResponse(ValueError):
 
 class TruncatedAssistantResponse(InvalidAssistantResponse):
     """The structured reply exhausted its output budget."""
+
+
+class MalformedAssistantToolResponse(InvalidAssistantResponse):
+    """The model provider could not return a valid tool invocation."""
 
 
 class ReviewRequest(Protocol):
@@ -175,17 +193,19 @@ async def review_brief_prose(
             final=final,
             indexed=bool(sentences),
         ),
-        template.render(assignment=assignment, draft=draft, sentences=sentences),
+        template.render(
+            assignment=assignment, draft=draft, sentences=sentences, final=final
+        ),
         [],
         config,
         BRIEF_PROSE_CHECK,
     )
-    if removable is not None and prose.issues:
+    if removable is not None and prose.verdict == "revise":
         proposed = set(prose.removable_sentences)
         if proposed.issubset({row["id"] for row in sentences}):
             removable.update(proposed)
-    issues = list(prose.issues)
-    opening = split_sentences(draft.strip())
+    issues = list(prose.issues) if prose.verdict == "revise" else []
+    opening = [s for s in split_sentences(draft.strip()) if not section_label_depth(s)]
     if not opening or not cited_numbers_in_order(opening[0]):
         issues.append(
             "The opening sentence needs a finding supported by a citation "
@@ -292,6 +312,7 @@ async def check_answer_citations(
     concurrency = asyncio.Semaphore(MAX_CONCURRENT_REVIEW_REQUESTS)
 
     async def check_group(group: list[dict]) -> tuple[list[str], set[int]]:
+        sentence_ids = [row["id"] for row in group]
         labels = dict.fromkeys(index for row in group for index in row["citations"])
         cited = {index: evidence[index] for index in labels}
         request = template.render(
@@ -299,17 +320,27 @@ async def check_answer_citations(
             question=question,
             search_focus=search_focus,
             sentences=group,
+            verdict_fields=[f"sentence_{number}" for number in sentence_ids],
             evidence=render_evidence(list(cited.values())),
         )
         async with concurrency:
             try:
-                verdict: CitationCheck = await request_json(
-                    system, request, [], config, CITATION_CHECK
+                batch: CitationScope = await request_json(
+                    system, request, [], config, _citation_check_schema(sentence_ids)
                 )
             except InvalidAssistantResponse:
                 if not prepared_quotes:
                     raise
                 return ["The checker could not verify this group of findings."], set()
+        verdict = CitationCheck(
+            scope_issues=batch.scope_issues,
+            sentences=[
+                SentenceCheck(
+                    id=number, **getattr(batch, f"sentence_{number}").model_dump()
+                )
+                for number in sentence_ids
+            ],
+        )
         return citation_issues(
             group,
             {
@@ -332,6 +363,15 @@ async def check_answer_citations(
     return CitationReview(
         issues, retain_supported_sentences(answer, sentences, supported)
     )
+
+
+def _citation_check_schema(sentence_ids: list[int]) -> TypeAdapter[CitationScope]:
+    batch_model = create_model(
+        "CitationBatch",
+        __base__=CitationScope,
+        **{f"sentence_{number}": (CitationVerdict, ...) for number in sentence_ids},
+    )
+    return TypeAdapter(batch_model)
 
 
 def citation_check_batches(sentences: list[dict]) -> Iterable[list[dict]]:

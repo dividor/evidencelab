@@ -1,5 +1,6 @@
 """Unit tests for the brief citation check routes (DB and runner faked)."""
 
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ pytestmark = pytest.mark.unit
 limiter.enabled = False
 
 NOW = datetime.now(timezone.utc)
+CHECK_ID = uuid.uuid4()
 BRIEF_CONTENT = convert_legacy(
     {
         "sections": [
@@ -98,6 +100,8 @@ class FakeSession:
             SimpleNamespace(id=uuid.uuid4(), brief_id=b, number=n) for b, n in versions
         ]
         self.added, self.deleted, self.commits = [], [], 0
+        # Statements run, and how many times the session was closed.
+        self.statements, self.closed = [], 0
 
     def _version_rows(self, text):
         """``latest_numbers`` reads (brief id, max number) tuples; the
@@ -109,9 +113,18 @@ class FakeSession:
             return list(numbers.items())
         return sorted(self.versions, key=lambda v: -v.number)
 
+    async def close(self):
+        self.closed += 1
+
     async def execute(self, statement):
         text = str(statement)
-        if "FROM briefs JOIN brief_shares" in text:
+        self.statements.append(text)
+        if text.startswith("SELECT briefs.id, briefs.content"):
+            # The count of sections and passages: (id, content) of the briefs asked for.
+            wanted = set(statement.compile().params["id_1"])
+            briefs = {b.id: b for b in [*self.own, *self.others]}
+            rows = [(i, briefs[i].content) for i in wanted]
+        elif "FROM briefs JOIN brief_shares" in text:
             rows = self.shared
         elif "FROM briefs" in text:
             rows = self.others if "!=" in text else self.own
@@ -287,13 +300,13 @@ class TestStaleSweep:
         assert out[0].last_check.id in (orphan.id, alive.id)
 
     @pytest.mark.asyncio
-    async def test_get_when_pending_check_is_old_then_failed(self):
+    async def test_progress_when_pending_check_is_old_then_failed(self):
         me = _user()
         mine = _brief(me.id)
         old = NOW - timedelta(hours=1)
         stuck = _check(mine, status="pending", created_at=old, summary_stats=None)
         session = FakeSession([mine], [], [stuck], [me])
-        out = await routes.get_brief_check(
+        out = await routes.get_brief_check_progress(
             _request(), check_id=stuck.id, admin=me, session=session
         )
         assert out.status == "failed" and "orphaned task" in out.summary_stats["error"]
@@ -476,6 +489,205 @@ class TestCheckAccess:
             == f'attachment; filename="citation_check_{brief.id}.xlsx"'
         )
         assert "spreadsheetml" in resp.media_type
+
+
+async def _settle():
+    """Let every request run as far as it can without the results."""
+    for _ in range(100):
+        await asyncio.sleep(0)
+
+
+class TestChecksStayCheap:
+    """One open page must never slow the API down for everyone else.
+
+    It once took a deployment down: every request for a check read every brief
+    in full, rebuilt the results and held a database connection meanwhile.
+    """
+
+    @pytest.mark.asyncio
+    async def test_get_when_twenty_ask_at_once_then_one_build_and_no_held_connection(
+        self, monkeypatch
+    ):
+        me = _user()
+        brief = _brief(me.id)
+        check = _check(brief)
+        sessions = [FakeSession([brief], [], [check]) for _ in range(20)]
+        builds = []
+        release = asyncio.Event()
+
+        async def check_detail(check_id, current):
+            builds.append((check_id, current))
+            await release.wait()
+            return b'{"results": true}'
+
+        monkeypatch.setattr(routes.brief_check_reads, "check_detail", check_detail)
+        requests = [
+            asyncio.ensure_future(
+                routes.get_brief_check(_request(), check.id, admin=me, session=s)
+            )
+            for s in sessions
+        ]
+        await _settle()
+
+        # All twenty wait on one build, and none of them holds a connection.
+        assert len(builds) == 1
+        assert [s.closed for s in sessions] == [1] * 20
+        release.set()
+        responses = await asyncio.gather(*requests)
+        assert {r.body for r in responses} == {b'{"results": true}'}
+        assert {r.media_type for r in responses} == {"application/json"}
+
+    @pytest.mark.asyncio
+    async def test_get_when_asked_again_later_then_builds_again(self, monkeypatch):
+        me = _user()
+        brief = _brief(me.id)
+        check = _check(brief)
+        builds = []
+
+        async def check_detail(check_id, current):
+            builds.append(check_id)
+            return b"{}"
+
+        monkeypatch.setattr(routes.brief_check_reads, "check_detail", check_detail)
+        for _ in range(2):
+            await routes.get_brief_check(
+                _request(),
+                check.id,
+                admin=me,
+                session=FakeSession([brief], [], [check]),
+            )
+
+        assert builds == [check.id, check.id]
+
+    @pytest.mark.asyncio
+    async def test_get_when_another_section_is_done_then_not_the_older_build(
+        self, monkeypatch
+    ):
+        me = _user()
+        brief = _brief(me.id)
+        release = asyncio.Event()
+        builds = []
+
+        async def check_detail(check_id, current):
+            builds.append(check_id)
+            await release.wait()
+            return str(len(builds)).encode()
+
+        monkeypatch.setattr(routes.brief_check_reads, "check_detail", check_detail)
+
+        def ask(completed):
+            check = _check(
+                brief,
+                status="running",
+                id=CHECK_ID,
+                summary_stats={"progress": {"completed": completed, "total": 3}},
+            )
+            session = FakeSession([brief], [], [check])
+            return asyncio.ensure_future(
+                routes.get_brief_check(_request(), CHECK_ID, admin=me, session=session)
+            )
+
+        first, second = ask(1), ask(2)
+        await _settle()
+        release.set()
+
+        assert len(builds) == 2
+        assert {(await first).body, (await second).body} == {b"2"}
+
+    @pytest.mark.asyncio
+    async def test_get_when_check_deleted_while_waiting_then_404(self, monkeypatch):
+        me = _user()
+        brief = _brief(me.id)
+        check = _check(brief)
+
+        async def gone(check_id, current):
+            return None
+
+        monkeypatch.setattr(routes.brief_check_reads, "check_detail", gone)
+        with pytest.raises(HTTPException) as exc:
+            await routes.get_brief_check(
+                _request(),
+                check.id,
+                admin=me,
+                session=FakeSession([brief], [], [check]),
+            )
+
+        assert exc.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_progress_when_running_then_how_far_without_the_results(self):
+        me = _user()
+        brief = _brief(me.id)
+        progress = {"progress": {"completed": 2, "total": 5}}
+        check = _check(brief, status="running", summary_stats=progress)
+        session = FakeSession([brief], [], [check], versions=[(brief.id, 3)])
+
+        out = await routes.get_brief_check_progress(
+            _request(), check.id, admin=me, session=session
+        )
+
+        assert out.status == "running" and out.summary_stats == progress
+        assert out.brief_changed is False
+        assert not hasattr(out, "section_results")
+
+    @pytest.mark.asyncio
+    async def test_progress_when_brief_belongs_to_someone_else_then_404(self):
+        me, other = _user(superuser=False), _user()
+        check = _check(_brief(other.id))
+        with pytest.raises(HTTPException) as exc:
+            await routes.get_brief_check_progress(
+                _request(), check.id, admin=me, session=FakeSession([], [], [check])
+            )
+
+        assert exc.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_access_when_checked_then_no_briefs_content_is_read(
+        self, monkeypatch
+    ):
+        me = _user()
+        brief = _brief(me.id)
+        check = _check(brief)
+
+        async def check_detail(check_id, current):
+            return b"{}"
+
+        monkeypatch.setattr(routes.brief_check_reads, "check_detail", check_detail)
+        session = FakeSession([brief], [_brief(uuid.uuid4())], [check])
+
+        await routes.get_brief_check(_request(), check.id, admin=me, session=session)
+        await routes.get_brief_check_progress(
+            _request(), check.id, admin=me, session=session
+        )
+        await routes.list_brief_checks(
+            _request(), brief_id=brief.id, admin=me, session=session
+        )
+
+        assert any("FROM briefs" in text for text in session.statements)
+        assert not any("briefs.content" in text for text in session.statements)
+
+    @pytest.mark.asyncio
+    async def test_list_when_listed_again_then_no_briefs_content_is_read(self):
+        me = _user()
+        briefs = [_brief(me.id, f"Brief {n}") for n in range(3)]
+        session = FakeSession(briefs, [])
+
+        first = await routes.list_checkable_briefs(
+            _request(), admin=me, session=session
+        )
+        counted = [t for t in session.statements if "briefs.content" in t]
+        session.statements.clear()
+        second = await routes.list_checkable_briefs(
+            _request(), admin=me, session=session
+        )
+
+        # Content is read once, in one query, to count sections and passages.
+        assert len(counted) == 1 and counted[0].startswith("SELECT briefs.id")
+        assert not any("briefs.content" in text for text in session.statements)
+        assert [(b.researched_sections, b.cited_passages) for b in first] == [
+            (1, 2)
+        ] * 3
+        assert second == first
 
 
 @pytest.mark.asyncio

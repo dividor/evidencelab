@@ -1,6 +1,7 @@
 """Extract the parts of retrieved passages that belong in one Brief section."""
 
 import logging
+from itertools import chain
 
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
@@ -11,11 +12,13 @@ from ui.backend.services.agent_passages import (
 )
 from ui.backend.services.assistant_grounding import (
     InvalidAssistantResponse,
+    MalformedAssistantToolResponse,
     Passage,
     ReviewRequest,
     TruncatedAssistantResponse,
 )
 from ui.backend.services.assistant_settings import assistant_prompt_templates
+from ui.backend.services.brief_citation_model import cited_numbers_in_order
 from ui.backend.services.citation_fidelity import split_sentences
 
 logger = logging.getLogger(__name__)
@@ -25,7 +28,7 @@ class BriefPassageExcerpts(BaseModel):
     model_config = ConfigDict(extra="forbid")
     citation: int
     subject_line: int
-    finding_lines: list[int] = Field(min_length=1)
+    finding_lines: list[int]
 
 
 class BriefEvidenceSelection(BaseModel):
@@ -35,6 +38,24 @@ class BriefEvidenceSelection(BaseModel):
 
 
 _EVIDENCE_SELECTION = TypeAdapter(BriefEvidenceSelection)
+
+
+def brief_development_passages(
+    draft: str, evidence: dict[int, Passage], retrieved: list[Passage]
+) -> dict[int, Passage]:
+    """Look for distinct detail without increasing the original passage budget."""
+    cited = set(cited_numbers_in_order(draft))
+    unused = (
+        passage
+        for passage in retrieved
+        if passage["global_index"] not in cited and (passage["text"] or "").strip()
+    )
+    selected: dict[int, Passage] = {}
+    for passage in chain(unused, evidence.values()):
+        if len(selected) >= len(evidence):
+            break
+        selected.setdefault(passage["global_index"], passage)
+    return selected
 
 
 def _check_selection(
@@ -106,16 +127,30 @@ async def select_brief_evidence(
                 template,
                 system,
             )
-        except TruncatedAssistantResponse:
+        except (TruncatedAssistantResponse, MalformedAssistantToolResponse) as error:
             if len(group) <= 1:
                 raise
+            logger.info(
+                "Retrying Brief evidence selection for %d passages in smaller batches (%s)",
+                len(group),
+                type(error).__name__,
+            )
             items = list(group.items())
             middle = len(items) // 2
             left, left_subject = await select_group(dict(items[:middle]))
             right, right_subject = await select_group(dict(items[middle:]))
             return {**left, **right}, left_subject if left else right_subject
 
-    accepted, subject = await select_group(entries)
+    # Several lines per passage can make a single tool response very large.
+    # Keep the labels stable across batches and check every returned line.
+    items = list(entries.items())
+    accepted = {}
+    subject = ""
+    for start in range(0, len(items), 12):
+        selected, group_subject = await select_group(dict(items[start : start + 12]))
+        accepted.update(selected)
+        if selected or not subject:
+            subject = group_subject
     return (
         {
             label: {**evidence[label], "brief_subject_evidence": quotes[0]}

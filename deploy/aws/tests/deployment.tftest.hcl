@@ -9,7 +9,19 @@ mock_provider "aws" {
   }
   mock_data "aws_rds_engine_version" {
     defaults = {
-      version_actual = "17.9"
+      version_actual         = "17.9"
+      parameter_group_family = "postgres17"
+    }
+  }
+  mock_resource "aws_db_parameter_group" {
+    # Known while planning, so tests can follow the group to the database.
+    # Every computed value is set, so planning and applying agree.
+    override_during = plan
+    defaults = {
+      id     = "evidencelab-20261129000000000000000001"
+      name   = "evidencelab-20261129000000000000000001"
+      arn    = "arn:aws:rds:us-east-2:123456789012:pg:evidencelab-20261129000000000000000001"
+      region = "us-east-2"
     }
   }
   mock_data "aws_ssm_parameter" {
@@ -120,6 +132,14 @@ variables {
   bedrock_call_log                = null
   bedrock_call_log_retention_days = null
   extra_environment               = {}
+
+  # null takes the defaults (the variables are not nullable), so the runs check
+  # the shipped database size, timeout and alarm levels, not a deployment's.
+  db_instance_class                      = null
+  db_idle_in_transaction_timeout_minutes = null
+  db_alarm_free_memory_mb                = null
+  db_alarm_swap_mb                       = null
+  db_alarm_connections                   = null
 }
 
 run "without_a_domain_serves_plain_http_on_the_load_balancer" {
@@ -422,6 +442,103 @@ run "without_alert_emails_there_is_no_topic_and_no_alarm" {
     condition     = length(aws_sns_topic.alerts) == 0 && length(aws_sns_topic_subscription.alerts) == 0 && length(aws_cloudwatch_metric_alarm.bedrock) == 0
     error_message = "By default no alert topic, subscription or alarm should be made."
   }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.database) == 0
+    error_message = "With no one to email, the database should get no alarms."
+  }
+}
+
+# A deployment's 1 GB database ran out of memory and stopped accepting
+# connections. The day before, CloudWatch showed 70 MB of free memory and 1 GB
+# of swap: the default levels must have fired on those numbers.
+run "database_alarms_watch_memory_swap_and_connections_when_alerts_are_on" {
+  command = plan
+
+  variables {
+    alert_emails = ["ops@example.org"]
+  }
+
+  assert {
+    condition     = sort(keys(aws_cloudwatch_metric_alarm.database)) == sort(["low on memory", "using swap", "connections near the limit"])
+    error_message = "With alert_emails, the database should get alarms on memory, swap and connections."
+  }
+  assert {
+    condition = alltrue([
+      for a in values(aws_cloudwatch_metric_alarm.database) : (
+        a.namespace == "AWS/RDS"
+        && a.dimensions == tomap({ DBInstanceIdentifier = "evidencelab" })
+        && a.statistic == "Average"
+        && a.period == 60
+        && a.evaluation_periods == a.datapoints_to_alarm
+        && startswith(a.alarm_name, "evidencelab database ")
+      )
+    ])
+    error_message = "Each database alarm should watch this deployment's RDS instance, minute by minute, and need every minute of its window."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.database["low on memory"].metric_name == "FreeableMemory"
+      && aws_cloudwatch_metric_alarm.database["low on memory"].comparison_operator == "LessThanThreshold"
+      && aws_cloudwatch_metric_alarm.database["low on memory"].threshold == 512 * 1048576
+      && aws_cloudwatch_metric_alarm.database["low on memory"].evaluation_periods == 15
+      && aws_cloudwatch_metric_alarm.database["low on memory"].threshold > 70 * 1048576
+    )
+    error_message = "The memory alarm should fire after 15 minutes below 512 MB free, so 70 MB free would have set it off."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.database["using swap"].metric_name == "SwapUsage"
+      && aws_cloudwatch_metric_alarm.database["using swap"].comparison_operator == "GreaterThanThreshold"
+      && aws_cloudwatch_metric_alarm.database["using swap"].threshold == 256 * 1048576
+      && aws_cloudwatch_metric_alarm.database["using swap"].evaluation_periods == 15
+      && aws_cloudwatch_metric_alarm.database["using swap"].threshold < 1024 * 1048576
+    )
+    error_message = "The swap alarm should fire after 15 minutes above 256 MB of swap, so 1 GB of swap would have set it off."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.database["connections near the limit"].metric_name == "DatabaseConnections"
+      && aws_cloudwatch_metric_alarm.database["connections near the limit"].comparison_operator == "GreaterThanThreshold"
+      && aws_cloudwatch_metric_alarm.database["connections near the limit"].threshold == 150
+      && aws_cloudwatch_metric_alarm.database["connections near the limit"].evaluation_periods == 5
+    )
+    error_message = "The connections alarm should fire after 5 minutes above 150 connections."
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_metric_alarm.database["low on memory"].alarm_description, "db_alarm_free_memory_mb")
+    error_message = "An alarm's email should name the setting that holds its level."
+  }
+}
+
+run "database_alarm_levels_are_settings" {
+  command = plan
+
+  variables {
+    alert_emails            = ["ops@example.org"]
+    db_alarm_free_memory_mb = 1024
+    db_alarm_swap_mb        = 128
+    db_alarm_connections    = 400
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.database["low on memory"].threshold == 1024 * 1048576
+      && aws_cloudwatch_metric_alarm.database["using swap"].threshold == 128 * 1048576
+      && aws_cloudwatch_metric_alarm.database["connections near the limit"].threshold == 400
+    )
+    error_message = "The database alarm levels should come from db_alarm_free_memory_mb (MB), db_alarm_swap_mb (MB) and db_alarm_connections."
+  }
+}
+
+run "a_database_alarm_level_of_zero_is_refused" {
+  command = plan
+
+  variables {
+    alert_emails         = ["ops@example.org"]
+    db_alarm_connections = 0
+  }
+
+  expect_failures = [var.db_alarm_connections]
 }
 
 run "alert_emails_are_subscribed_to_a_topic_in_the_deployment_region" {
@@ -1295,6 +1412,149 @@ run "a_db_engine_version_with_a_minor_version_is_refused" {
   expect_failures = [var.db_engine_version]
 }
 
+# --- Database size and settings ---------------------------------------------
+
+run "the_database_is_db_t4g_medium_by_default" {
+  command = plan
+
+  assert {
+    condition     = aws_db_instance.main.instance_class == "db.t4g.medium"
+    error_message = "The default database should be db.t4g.medium (4 GB)."
+  }
+}
+
+run "a_db_t4g_small_database_is_accepted" {
+  command = plan
+
+  variables {
+    db_instance_class = "db.t4g.small"
+  }
+
+  assert {
+    condition     = aws_db_instance.main.instance_class == "db.t4g.small"
+    error_message = "db.t4g.small (2 GB) is the smallest size the template should accept."
+  }
+}
+
+run "a_db_t4g_micro_database_is_refused" {
+  command = plan
+
+  variables {
+    db_instance_class = "db.t4g.micro"
+  }
+
+  expect_failures = [var.db_instance_class]
+}
+
+run "a_db_t3_micro_database_is_refused" {
+  command = plan
+
+  variables {
+    db_instance_class = "db.t3.micro"
+  }
+
+  expect_failures = [var.db_instance_class]
+}
+
+run "a_db_t2_micro_database_is_refused" {
+  command = plan
+
+  variables {
+    db_instance_class = "db.t2.micro"
+  }
+
+  expect_failures = [var.db_instance_class]
+}
+
+run "a_nano_database_is_refused" {
+  command = plan
+
+  variables {
+    db_instance_class = "db.t4g.nano"
+  }
+
+  expect_failures = [var.db_instance_class]
+}
+
+run "the_database_closes_connections_whose_client_has_gone" {
+  command = plan
+
+  assert {
+    condition     = aws_db_parameter_group.main.family == "postgres17"
+    error_message = "The parameter group should be for the database's engine version (postgres17 for PostgreSQL 17)."
+  }
+  assert {
+    condition = tomap({ for p in aws_db_parameter_group.main.parameter : p.name => p.value }) == tomap({
+      tcp_keepalives_idle                 = "60"
+      tcp_keepalives_interval             = "10"
+      tcp_keepalives_count                = "6"
+      idle_in_transaction_session_timeout = "600000"
+    })
+    error_message = "The group should set TCP keepalives (a dead client found within about 2 minutes) and a 10-minute idle-in-transaction limit, and nothing else: no max_connections and no statement_timeout."
+  }
+  assert {
+    condition     = aws_db_instance.main.parameter_group_name == aws_db_parameter_group.main.name
+    error_message = "The database should use the deployment's parameter group, not the default one."
+  }
+}
+
+run "the_idle_transaction_limit_is_a_setting" {
+  command = plan
+
+  variables {
+    db_idle_in_transaction_timeout_minutes = 15
+  }
+
+  assert {
+    condition     = one([for p in aws_db_parameter_group.main.parameter : p.value if p.name == "idle_in_transaction_session_timeout"]) == "900000"
+    error_message = "db_idle_in_transaction_timeout_minutes should set idle_in_transaction_session_timeout, in milliseconds."
+  }
+}
+
+run "the_idle_transaction_limit_can_be_turned_off" {
+  command = plan
+
+  variables {
+    db_idle_in_transaction_timeout_minutes = 0
+  }
+
+  assert {
+    condition     = one([for p in aws_db_parameter_group.main.parameter : p.value if p.name == "idle_in_transaction_session_timeout"]) == "0"
+    error_message = "0 should turn the idle-in-transaction limit off (Postgres reads 0 as no limit)."
+  }
+}
+
+run "an_idle_transaction_limit_in_part_minutes_is_refused" {
+  command = plan
+
+  variables {
+    db_idle_in_transaction_timeout_minutes = 2.5
+  }
+
+  expect_failures = [var.db_idle_in_transaction_timeout_minutes]
+}
+
+run "the_parameter_group_follows_the_engine_major_version" {
+  command = plan
+
+  variables {
+    db_engine_version = "16"
+  }
+
+  override_data {
+    target = data.aws_rds_engine_version.postgres
+    values = {
+      version_actual         = "16.13"
+      parameter_group_family = "postgres16"
+    }
+  }
+
+  assert {
+    condition     = aws_db_parameter_group.main.family == "postgres16"
+    error_message = "A PostgreSQL 16 database should get a postgres16 parameter group."
+  }
+}
+
 # S3 traffic from the private subnets skips the NAT gateway, which charges per
 # GB: a gateway endpoint in the deployment's region, on the private route table.
 run "s3_traffic_goes_through_a_gateway_endpoint" {
@@ -1373,7 +1633,8 @@ run "a_newer_default_postgres_version_keeps_the_database_as_it_is" {
   override_data {
     target = data.aws_rds_engine_version.postgres
     values = {
-      version_actual = "17.10"
+      version_actual         = "17.10"
+      parameter_group_family = "postgres17"
     }
   }
 

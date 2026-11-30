@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
 import BriefCheckDetail from '../components/admin/testing/BriefCheckDetail';
 import BriefCheckList from '../components/admin/testing/BriefCheckList';
@@ -99,6 +99,7 @@ describe('BriefTestingManager', () => {
     expect(screen.getByRole('region', { name: 'Saved briefs table' })).toContainElement(screen.getByRole('table'));
     expect(screen.queryByLabelText('Judge model combo')).toBeNull();
     expect(screen.queryByText(/summarisation model/)).toBeNull();
+    expect(screen.queryByRole('link', { name: BRIEF_TITLE })).toBeNull();
     fireEvent.click(screen.getByText(BRIEF_TITLE));
     await waitFor(() => expect(screen.getByRole('button', { name: /Briefs/ })).toBeInTheDocument());
   });
@@ -145,6 +146,7 @@ describe('BriefCheckDetail', () => {
   test('shows the summary, filters the table and expands a passage', async () => {
     const onResultClick = jest.fn();
     render(<BriefCheckDetail checkId={check.id} dataSource="wfp" onBack={jest.fn()} onResultClick={onResultClick} />);
+    expect(screen.getByRole('status', { name: 'Loading citation check' })).toHaveClass('search-loading-wandering');
     await waitFor(() => expect(screen.getByText(TEST_TEXT_1, { exact: false })).toBeInTheDocument());
     expect(screen.getByText(/brief version 4/)).toBeInTheDocument();
     expect(screen.getByText(/· ran 1\.5 s/)).toBeInTheDocument();
@@ -154,7 +156,9 @@ describe('BriefCheckDetail', () => {
     expect(onResultClick).toHaveBeenCalledWith(
       expect.objectContaining({ doc_id: '', title: KENYA, page_num: 4, text: 'Dropout fell from 12 to 7 percent.', data_source: 'wfp' }),
     );
-    expect(screen.queryByRole('link')).toBeNull();
+    const briefLink = screen.getByRole('link', { name: BRIEF_TITLE });
+    expect(briefLink).toHaveAttribute('href', '/brief/b1');
+    expect(briefLink).toHaveAttribute('target', '_blank');
     expect(screen.getByText(GIRLS)).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Flagged only'));
@@ -314,4 +318,87 @@ test('verbatim claims in result rows use the shared quotation style', async () =
   render(<BriefCheckDetail dataSource="wfp" checkId="chk1" onBack={jest.fn()} />);
   const claim = await screen.findByText(GIRLS, { selector: 'q' });
   expect(claim.closest('blockquote')).toHaveClass('claim-verbatim');
+});
+
+describe('a running check asks one small question at a time', () => {
+  const running = (completed: number) => ({...check, check_kind: 'full', status: 'running', passages: [],
+    summary_stats: {progress: {completed, total: 3, remaining_sections: []}},
+    section_results: Array.from({length: completed}, (_, i) => ({section_id: `s${i}`, number: `${i + 1}`,
+      heading: `Section ${i + 1}`, status: 'pass', score: 1, assertion_results: []}))});
+  const calls = (suffix: string) => mockedAxios.get.mock.calls.filter(([url]) => String(url).endsWith(suffix)).length;
+  const tick = async () => { await act(async () => { jest.advanceTimersByTime(2000); }); };
+  let progress = running(1);
+  let results = running(1);
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    progress = running(1);
+    results = running(1);
+    mockedAxios.get.mockImplementation((url: string) =>
+      Promise.resolve({data: url.endsWith('/progress') ? progress : results}));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  test('asks for progress, and for the results again only when another section is done', async () => {
+    render(<BriefCheckDetail checkId="chk1" dataSource="uneg" onBack={jest.fn()} />);
+    await act(async () => {});
+    expect(calls('/brief-checks/chk1')).toBe(1);
+
+    await tick();
+    await tick();
+    expect(calls('/progress')).toBe(2);
+    expect(calls('/brief-checks/chk1')).toBe(1);
+
+    progress = running(2);
+    results = running(2);
+    await tick();
+    expect(calls('/brief-checks/chk1')).toBe(2);
+    expect(screen.getByRole('button', {name: 'Expand Section 2'})).toBeInTheDocument();
+  });
+
+  test('fetches the results once more when the check finishes, then stops asking', async () => {
+    render(<BriefCheckDetail checkId="chk1" dataSource="uneg" onBack={jest.fn()} />);
+    await act(async () => {});
+    progress = {...check, check_kind: 'full', status: 'completed', passages: [], summary_stats: {}, section_results: []};
+    results = progress;
+
+    await tick();
+    expect(calls('/brief-checks/chk1')).toBe(2);
+    const asked = mockedAxios.get.mock.calls.length;
+    await tick();
+    await tick();
+    expect(mockedAxios.get.mock.calls.length).toBe(asked);
+  });
+
+  test('does not ask again while an answer is still on its way', async () => {
+    render(<BriefCheckDetail checkId="chk1" dataSource="uneg" onBack={jest.fn()} />);
+    await act(async () => {});
+    mockedAxios.get.mockImplementation(() => new Promise(() => {}));
+
+    for (let i = 0; i < 10; i += 1) await tick();
+
+    expect(calls('/progress')).toBe(1);
+    expect(calls('/brief-checks/chk1')).toBe(1);
+  });
+});
+
+describe('the list of briefs while a check runs', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  test('lists the briefs again only after the last answer arrived', async () => {
+    const active = briefs.map((b) => (b.id === 'b1' ? {...b, last_check: {...check, status: 'running'}} : b));
+    mockedAxios.get.mockResolvedValue({data: active});
+    render(<BriefCheckList modelCombo="Azure Foundry" onOpenCheck={jest.fn()} />);
+    await act(async () => {});
+    const listed = () => mockedAxios.get.mock.calls.filter(([url]) => String(url).endsWith('/testing/briefs')).length;
+    expect(listed()).toBe(1);
+
+    await act(async () => { jest.advanceTimersByTime(2000); });
+    expect(listed()).toBe(2);
+
+    mockedAxios.get.mockImplementation(() => new Promise(() => {}));
+    for (let i = 0; i < 10; i += 1) await act(async () => { jest.advanceTimersByTime(2000); });
+    expect(listed()).toBe(3);
+  });
 });

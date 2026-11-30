@@ -92,6 +92,23 @@ class TestMarkdownParsing:
             "Rose by 10 points. Also here."
         )
 
+    @pytest.mark.parametrize(
+        ("given", "expected"),
+        [
+            (
+                "The system detected the charge [1], [2], [3], [4].",
+                "The system detected the charge.",
+            ),
+            ("Two sources [1, 2]; [?4] agree.", "Two sources agree."),
+            ("The gauge rose [1], then fell [2].", "The gauge rose, then fell."),
+            ("See [appendix], [3] for context.", "See [appendix], for context."),
+        ],
+    )
+    def test_stripping_marker_lists_preserves_the_sentences_punctuation(
+        self, given, expected
+    ):
+        assert strip_citation_markers(given) == expected
+
     def test_strip_inline_markdown_when_bold_spans_sentences_then_plain_prose(self):
         # The splitter does not cut at "foods.**", so the passage holds both
         # sentences and the bold markers; the reader sees neither marker.
@@ -322,16 +339,18 @@ class TestJudgeResponse:
 
     def test_judgement_row_when_unsupported_then_flagged_and_quote_check(self):
         passage = extract_cited_passages(SECTION)[0]
+        judgement = {
+            "verdict": "unsupported",
+            "confidence": 0.9,
+            "supporting_quotes": [{"citation": 1, "quote": "not there"}],
+            "problems": ["a", "b"],
+            "explanation": "why",
+        }
         row = judgement_row(
             7,
             passage,
-            {
-                "verdict": "unsupported",
-                "confidence": 0.9,
-                "supporting_quotes": [{"citation": 1, "quote": "not there"}],
-                "problems": ["a", "b"],
-                "explanation": "why",
-            },
+            judgement,
+            verify_quotes(passage, judgement["supporting_quotes"]),
         )
         assert row["passage_id"] == 7
         assert row["flagged"] is True
@@ -343,15 +362,12 @@ class TestJudgeResponse:
 
     def test_judgement_row_when_near_quote_then_counted_as_found(self):
         passage = extract_cited_passages(SECTION)[0]
+        quotes = [{"citation": 1, "quote": "rose by 10 percen tage points"}]
         row = judgement_row(
             1,
             passage,
-            {
-                "verdict": "supported",
-                "supporting_quotes": [
-                    {"citation": 1, "quote": "rose by 10 percen tage points"}
-                ],
-            },
+            {"verdict": "supported", "supporting_quotes": quotes},
+            verify_quotes(passage, quotes),
         )
         assert row["quotes_verified"] == "1/1 (1 near)"
         assert row["quote_not_in_source"] is False
@@ -359,7 +375,7 @@ class TestJudgeResponse:
     def test_judgement_row_when_supported_then_not_flagged(self):
         passage = extract_cited_passages(SECTION)[0]
         row = judgement_row(
-            1, passage, {"verdict": "supported", "supporting_quotes": []}
+            1, passage, {"verdict": "supported", "supporting_quotes": []}, []
         )
         assert row["flagged"] is False
         assert row["quotes_verified"] == "0/0"

@@ -51,7 +51,7 @@ import { applyDeploymentFacts, contactEmail } from './utils/deploymentText';
 import FeedbackButton from './components/feedback/FeedbackButton';
 import SavedResearchModal from './components/SavedResearchModal';
 import { AuthContext, useAuthState } from './hooks/useAuth';
-import { useGroupDefaults } from './hooks/useGroupDefaults';
+import { groupSearchModel, useGroupDefaults } from './hooks/useGroupDefaults';
 import { selectSummaryResults } from './utils/summarySelection';
 import { areSearchModelsReady } from './utils/searchModelsReady';
 import { getSessionId, useActivityLogging } from './hooks/useActivityLogging';
@@ -485,7 +485,7 @@ function App() {
   const [selectedModelCombo, setSelectedModelCombo] = useState<string | null>(
     initialSearchState.modelCombo
   );
-  const [searchModel, setSearchModel] = useState<string | null>(initialSearchState.model);
+  const [requestedSearchModel, setSearchModel] = useState<string | null>(initialSearchState.model);
   const [summaryModelConfig, setSummaryModelConfig] = useState<SummaryModelConfig | null>(null);
   const [assistantModelConfig, setAssistantModelConfig] = useState<SummaryModelConfig | null>(null);
   const [semanticHighlightModelConfig, setSemanticHighlightModelConfig] =
@@ -865,6 +865,7 @@ function App() {
     briefTargetWords: setBriefTargetWords,
     greetingMessage: setGreetingMessage,
   });
+  const searchModel = groupSearchModel(groupDefaults, requestedSearchModel);
 
   // Resolve which main tabs to show and their labels. The chat tab additionally
   // requires the global ASSISTANT_ENABLED config flag.
@@ -2729,7 +2730,7 @@ function App() {
 
   const pipelineLoadingContent = (
     <div className="main-content">
-      <div style={{ padding: '2rem', textAlign: 'center' }}>Loading processing stats ...</div>
+      <WanderingSpinner label="Loading processing stats" />
     </div>
   );
 

@@ -246,7 +246,7 @@ export const highlightTextWithAPI = async (
 };
 
 // Helper to escape regex special characters
-const escapeRegExp = (string: string) => {
+export const escapeRegExp = (string: string) => {
   return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 };
 
