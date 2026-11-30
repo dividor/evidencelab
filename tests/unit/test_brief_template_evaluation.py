@@ -156,6 +156,7 @@ async def test_grading_error_keeps_the_other_checks():
         judge,
     )
     assert results[0]["error"] and results[0]["label"] == "Flow"
+    assert results[0]["error_detail"] == "ValueError: Malformed reply"
     assert results[1]["passed"]
 
 

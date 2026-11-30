@@ -72,6 +72,8 @@ export interface AssertionResult {
   claim_grades?: { claim: number; outcome?: string; verdict?: CitationVerdict; unmet?: string[];
     supporting_quotes?: { citation: number; quote: string }[]; reason: string; score?: number; passed?: boolean; error?: boolean }[];
   error?: boolean;
+  /** The error behind a check that could not be graded (types and messages, no traceback). */
+  error_detail?: string;
   not_run?: boolean;
   applicable?: boolean;
   passed?: boolean;

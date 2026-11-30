@@ -50,7 +50,10 @@ def brief_expectation_matrix(matrix):
 
 async def grade_template_checks(output, assertions, judge_factory):
     """Keep independent grades when one check cannot return a valid judgement."""
-    from ui.backend.services.brief_grading_errors import grading_error_reason
+    from ui.backend.services.brief_grading_errors import (
+        grading_error_detail,
+        grading_error_reason,
+    )
     from ui.backend.services.test_evaluators import evaluate_assertion
 
     results = []
@@ -67,6 +70,7 @@ async def grade_template_checks(output, assertions, judge_factory):
                     **assertion,
                     "error": True,
                     "message": grading_error_reason(exc),
+                    "error_detail": grading_error_detail(exc),
                 }
             )
     return results
