@@ -241,6 +241,35 @@
       "provider": "google_vertex",
       "max_tokens": 65536
     },
+    "gemini-3.1-flash-lite": {
+      "model": "gemini-3.1-flash-lite",
+      "provider": "google_vertex",
+      "max_tokens": 65536,
+      "price_per_million": {"input": 0.25, "output": 1.5}
+    },
+    "gemini-4-argon": {
+      "model": "gemini-4-argon",
+      "provider": "google_vertex",
+      "max_tokens": 65536,
+      "price_per_million": {"input": 4.0, "output": 20.0}
+    },
+    "azure-claude-haiku-4.5": {
+      "model": "claude-haiku-4-5",
+      "provider": "anthropic",
+      "price_per_million": {"input": 1.0, "output": 5.0}
+    },
+    "azure-claude-haiku-5.5": {
+      "model": "claude-haiku-5-5",
+      "provider": "anthropic",
+      "supports_temperature": false,
+      "price_per_million": {"input": 0.1, "output": 0.5}
+    },
+    "azure-claude-opus-5.5-fast": {
+      "model": "claude-opus-5-5-fast",
+      "provider": "anthropic",
+      "supports_temperature": false,
+      "price_per_million": {"input": 8.0, "output": 40.0}
+    },
     "nova-2-lite": {
       "model": "us.amazon.nova-2-lite-v1:0",
       "provider": "aws_bedrock"
