@@ -20,7 +20,16 @@ interface LoginModalProps {
    * instead of showing its button.
    */
   autoSignIn?: boolean;
+  /**
+   * When true, say that the last sign-in could not be finished: the server
+   * already started it again once by itself, and that failed too.
+   */
+  signInFailed?: boolean;
 }
+
+/** Shown when the server gave up on a sign-in (see signInFailed). */
+export const SIGN_IN_FAILED_MESSAGE =
+  "Your sign-in could not be finished. Please try again. If it keeps happening, contact the site's administrator.";
 
 type TabMode = 'login' | 'register' | 'forgot' | 'reset';
 
@@ -380,7 +389,7 @@ function useAuthStatus(onError: (message: string) => void): AuthStatus | null {
 /* ------------------------------------------------------------------ */
 
 const LoginModal: React.FC<LoginModalProps> = ({
-  onClose, resetToken, required, sessionExpired, autoSignIn,
+  onClose, resetToken, required, sessionExpired, autoSignIn, signInFailed,
 }) => {
   const { login, register, verificationMessage, clearVerificationMessage } = useAuth();
   const [mode, setMode] = useState<TabMode>(resetToken ? 'reset' : 'login');
@@ -389,7 +398,7 @@ const LoginModal: React.FC<LoginModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(signInFailed ? SIGN_IN_FAILED_MESSAGE : '');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
   const authStatus = useAuthStatus(setError);
@@ -403,7 +412,9 @@ const LoginModal: React.FC<LoginModalProps> = ({
   }, [authStatus?.email_login_disabled, mode]);
 
   const autoEnabled = !!autoSignIn && mode === 'login';
-  const autoProvider = useAutoSignIn(authStatus, autoEnabled, setError);
+  // The required screen appears by itself when a session ends, perhaps while
+  // nobody is there; one opened from the header has someone there already.
+  const autoProvider = useAutoSignIn(authStatus, autoEnabled, setError, !!required);
 
   const handleClose = () => {
     clearVerificationMessage();
