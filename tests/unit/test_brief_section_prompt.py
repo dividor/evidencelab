@@ -16,6 +16,7 @@ from ui.backend.auth.schemas import (
     BriefSurveyPrompt,
 )
 from ui.backend.services.assistant_settings import AssistantSettings
+from ui.backend.services.brief_rules import ALL_ON, BriefRules
 from ui.backend.services.brief_section_prompt import (
     BriefSectionScope,
     apply_brief_section_scope,
@@ -108,6 +109,7 @@ async def test_brief_overrides_are_resolved_only_for_brief_research():
         search_settings={
             "briefSectionPrompt": "Explain the method.",
             "briefCitationCheck": False,
+            "briefRules": {"cutToTarget": False},
         }
     )
     user = SimpleNamespace(id="test-user")
@@ -127,13 +129,14 @@ async def test_brief_overrides_are_resolved_only_for_brief_research():
         ) == (
             "Explain the method.",
             False,
+            BriefRules(frozenset({"cutToTarget"})),
         )
         assert await assistant._research_preferences(
             AssistantChatRequest(query="What works?"),
             user,
             session,
             AssistantSettings(citationCheck=False),
-        ) == (None, False)
+        ) == (None, False, ALL_ON)
     get_groups.assert_awaited_once_with(session, user.id)
 
 

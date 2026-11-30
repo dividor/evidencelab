@@ -195,7 +195,12 @@ export interface BriefSectionHandlers {
   // own `[n]` markers, its sources as streamed, and the agent run id. The
   // browser records it with the API as the section's original; the API
   // numbers it across the brief.
-  onDone: (result: { content: string; sources: SourceReference[]; runId?: string }) => void;
+  onDone: (result: {
+    content: string;
+    sources: SourceReference[];
+    runId?: string;
+    rulesOff?: string[];
+  }) => void;
   onError: (message: string) => void;
 }
 
@@ -319,7 +324,12 @@ export const runDeepResearch = async ({
         }
         handlers.onProgress(100);
         handlers.onActivity({ tag: 'DONE', text: doneLabel });
-        handlers.onDone({ content: latestContent, sources: latestSources, runId: data.runId });
+        handlers.onDone({
+          content: latestContent,
+          sources: latestSources,
+          runId: data.runId,
+          rulesOff: data.briefRulesOff,
+        });
       },
       onError: (message) => handlers.onError(message),
     },

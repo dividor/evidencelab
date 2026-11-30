@@ -54,9 +54,16 @@ describe('GroupSettingsManager', () => {
     const defaultPrompt = 'Write the finished section in clear prose.';
     const customized = 'Explain why each finding matters.';
     let briefSettings = { briefTargetWords: 300 };
-    mockedAxios.get.mockImplementation(async url => ({ data: url.endsWith('/brief-defaults')
-      ? { sectionPrompt: defaultPrompt, citationCheck: true }
-      : [mockGroups[0], { ...mockGroups[1], search_settings: briefSettings }] }));
+    const citationRule = {
+      key: 'citationCheck', group: 'Checks by a second model call',
+      name: 'Check each sentence against its passage', whenOn: 'Checked.', whenOff: 'Not checked.',
+      needs: null, setting: 'briefCitationCheck',
+    };
+    mockedAxios.get.mockImplementation(async url => {
+      if (url.endsWith('/brief-defaults')) return { data: { sectionPrompt: defaultPrompt, citationCheck: true } };
+      if (url.endsWith('/brief-rules')) return { data: [citationRule] };
+      return { data: [mockGroups[0], { ...mockGroups[1], search_settings: briefSettings }] };
+    });
     mockedAxios.patch.mockImplementation(async (_url, body) => {
       briefSettings = body.search_settings;
       return { data: { ...mockGroups[1], search_settings: briefSettings } };
@@ -68,10 +75,9 @@ describe('GroupSettingsManager', () => {
     await waitFor(() => expect(prompt).toHaveValue(defaultPrompt));
     const briefPanel = within(screen.getByRole('tabpanel', { name: 'Brief' }));
     expect(briefPanel.getByLabelText(/Default section length/)).toHaveClass('filter-select');
-    expect(briefPanel.getByRole('option', { name: 'On (default)' })).toHaveValue('');
-    const citationControl = briefPanel.getByLabelText('Automatic citation check');
-    expect(citationControl).toHaveClass('filter-select');
-    fireEvent.change(citationControl, { target: { value: 'false' } });
+    const citationControl = await briefPanel.findByLabelText('Check each sentence against its passage');
+    expect(citationControl).toBeChecked();
+    fireEvent.click(citationControl);
     fireEvent.change(prompt, { target: { value: customized } });
     fireEvent.click(screen.getByRole('button', { name: SAVE_SETTINGS }));
     await waitFor(() => expect(mockedAxios.patch).toHaveBeenLastCalledWith(URL_API_GROUPS_G2, {
@@ -82,10 +88,10 @@ describe('GroupSettingsManager', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: SAVE_SETTINGS })).toBeEnabled());
     fireEvent.click(reset);
     expect(prompt).toHaveValue(defaultPrompt);
-    fireEvent.change(citationControl, { target: { value: '' } });
+    fireEvent.click(citationControl);
     fireEvent.click(screen.getByRole('button', { name: SAVE_SETTINGS }));
     await waitFor(() => expect(mockedAxios.patch).toHaveBeenLastCalledWith(URL_API_GROUPS_G2, {
-      search_settings: { briefTargetWords: 300 }, summary_prompt: '',
+      search_settings: { briefTargetWords: 300, briefCitationCheck: true }, summary_prompt: '',
     }));
   });
 

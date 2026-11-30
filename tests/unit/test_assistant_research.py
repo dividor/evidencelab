@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage
 
 from ui.backend.auth.schemas import BriefSectionPrompt
 from ui.backend.services.assistant_service import stream_research_response
+from ui.backend.services.brief_rules import ALL_ON, BriefRules
 
 pytestmark = pytest.mark.unit
 QUESTION = "What explains differences in malnutrition coverage and costs?"
@@ -79,6 +80,7 @@ async def run_research(
     system_prompt_override=None,
     target_words=None,
     continuation="",
+    brief_rules=ALL_ON,
 ):
     llm = MagicMock()
     replies = None if callable(responses) else iter(responses)
@@ -236,6 +238,7 @@ async def run_research(
                 check_citations=check_citations,
                 system_prompt_override=system_prompt_override,
                 target_words=target_words,
+                brief_rules=brief_rules,
             )
         ]
     return events, search, llm
@@ -609,6 +612,33 @@ async def test_generated_section_rewrites_a_dangling_opening_with_its_original_s
     ]
     assert len(writers) == 2
     assert problem in writers[-1] and detail in writers[-1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("rules", "written", "reported"),
+    [
+        (ALL_ON, False, []),
+        (BriefRules(frozenset({"withholdFailed"})), True, ["withholdFailed"]),
+    ],
+)
+async def test_section_failing_final_review_when_withhold_rule_off_then_it_is_written(
+    rules, written, reported
+):
+    finding = "Technicians inspected the sensors by hand"
+    draft = _brief_draft((finding, 1, finding))
+    events, _, _ = await run_research(
+        ['{"queries":[]}', draft, draft],
+        [[point(1, finding + ".")]],
+        initial_query="Sensor inspection",
+        brief_section=BriefSectionPrompt(outline=[{"title": "Inspection"}], current=0),
+        prose=lambda prompt: ["The section does not answer its heading."],
+        brief_rules=rules,
+    )
+    tokens = [event["token"] for event in events if event["type"] == "token"]
+    assert bool(tokens and tokens[-1].strip()) is written
+    assert events[-1]["section_written"] is written
+    assert events[-1]["briefRulesOff"] == reported
 
 
 @pytest.mark.asyncio
