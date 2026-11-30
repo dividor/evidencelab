@@ -370,43 +370,30 @@ class TestRecordLlmUsage:
 # ---------------------------------------------------------------------------
 
 
+def _row_lookup(session):
+    """The statement that looked for the row to add the usage to."""
+    (lookup,) = [str(s) for s in session.executed if "FROM user_activity" in str(s)]
+    return lookup
+
+
 class TestOwnerScoping:
     @pytest.mark.asyncio
     async def test_lookup_is_owner_scoped(self):
         """The SELECT must constrain on user_id (or session_id) when given."""
-        captured = {}
-
-        class _CapturingSession(_FakeSession):
-            async def execute(self, stmt):
-                # The owner lookup is the first statement; the day's AI
-                # total is written after it.
-                captured.setdefault("stmt", str(stmt))
-                return await super().execute(stmt)
-
-        session = _CapturingSession(existing=None)
-        user_id = uuid.uuid4()
+        session = _FakeSession(existing=None)
         await record_llm_usage(
             usage=_USAGE,
             activity_type=None,
             query="q",
-            user_id=user_id,
+            user_id=uuid.uuid4(),
             search_id=uuid.uuid4(),
             session_factory=_factory(session),
         )
-        assert "user_id" in captured["stmt"]
+        assert "user_activity.user_id = " in _row_lookup(session)
 
     @pytest.mark.asyncio
     async def test_lookup_scopes_by_session_when_anonymous(self):
-        captured = {}
-
-        class _CapturingSession(_FakeSession):
-            async def execute(self, stmt):
-                # The owner lookup is the first statement; the day's AI
-                # total is written after it.
-                captured.setdefault("stmt", str(stmt))
-                return await super().execute(stmt)
-
-        session = _CapturingSession(existing=None)
+        session = _FakeSession(existing=None)
         await record_llm_usage(
             usage=_USAGE,
             activity_type=None,
@@ -415,7 +402,7 @@ class TestOwnerScoping:
             search_id=uuid.uuid4(),
             session_factory=_factory(session),
         )
-        assert "session_id" in captured["stmt"]
+        assert "user_activity.session_id = " in _row_lookup(session)
 
 
 # ---------------------------------------------------------------------------
@@ -485,6 +472,48 @@ class TestBackgroundScheduling:
 
         # No running event loop here — scheduling must swallow, not raise.
         schedule_llm_usage_recording(usage=_USAGE, activity_type="brief", query="q")
+
+
+# ---------------------------------------------------------------------------
+# One row for one id
+# ---------------------------------------------------------------------------
+
+
+class TestOneRowForOneId:
+    """Calls that arrive together for an id with no row yet once each added a
+    row. They now take a lock on the id first, so they are recorded one at a
+    time: the first adds the row and the others find it."""
+
+    @pytest.mark.asyncio
+    async def test_record_when_id_given_then_locks_it_before_looking_for_the_row(
+        self,
+    ):
+        session = _FakeSession(existing=None)
+        search_id = uuid.uuid4()
+        await record_llm_usage(
+            usage=_USAGE,
+            activity_type="highlight",
+            query="q",
+            user_id=uuid.uuid4(),
+            search_id=search_id,
+            session_factory=_factory(session),
+        )
+        lock, lookup = session.executed[0], session.executed[1]
+        assert "pg_advisory_xact_lock" in str(lock)
+        assert lock.compile().params == {"row_id": str(search_id)}
+        assert "FROM user_activity" in str(lookup)
+
+    @pytest.mark.asyncio
+    async def test_record_when_no_id_given_then_no_lock_is_taken(self):
+        session = _FakeSession(existing=None)
+        await record_llm_usage(
+            usage=_USAGE,
+            activity_type="evaluation",
+            query="q",
+            session_factory=_factory(session),
+        )
+        assert not [s for s in session.executed if "advisory" in str(s)]
+        assert len(session.added) == 1
 
 
 # ---------------------------------------------------------------------------

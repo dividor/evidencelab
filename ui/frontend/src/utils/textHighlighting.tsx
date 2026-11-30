@@ -9,19 +9,6 @@ const getCsrfToken = (): string | null => {
   return match ? decodeURIComponent(match[1]) : null;
 };
 
-// The current search's activity id, set by App after each search so semantic
-// highlight LLM calls can be usage-tracked server-side against that search
-// (module-level because the highlight call sits several layers below the
-// component that knows the search id). Callers highlighting OUTSIDE the
-// search results context (heatmap, brief citations) must pass
-// `searchIdOverride: null` to detach from it — their usage then records on
-// its own rows instead of the last search's.
-let highlightSearchId: string | null = null;
-
-export const setHighlightSearchContext = (searchId: string | null): void => {
-  highlightSearchId = searchId;
-};
-
 export interface TextMatch {
   start: number;
   end: number;
@@ -199,9 +186,6 @@ export const highlightTextWithAPI = async (
   highlightType: 'keyword' | 'semantic' | 'both' = 'both',
   threshold: number = 0.4,
   semanticModelConfig?: SummaryModelConfig | null,
-  // undefined → attribute usage to the current search context; null → this
-  // call is not search-related (heatmap, brief) and records standalone.
-  searchIdOverride?: string | null,
   signal?: AbortSignal,
 ): Promise<any> => {
   if (!query.trim() || !text.trim()) return { highlighted_text: text, matches: [] };
@@ -223,10 +207,8 @@ export const highlightTextWithAPI = async (
         highlight_type: highlightType,
         semantic_threshold: threshold,
         semantic_model_config: semanticModelConfig || undefined,
-        // Usage-recording context (see setHighlightSearchContext).
-        search_id:
-          (searchIdOverride === undefined ? highlightSearchId : searchIdOverride) ||
-          undefined,
+        // The API adds this call's token usage to the person's total for the
+        // day; a visitor who is not signed in is known by this session id.
         session_id: getSessionId()
       })
     });
@@ -445,9 +427,6 @@ export const findSemanticMatches = async (
   query: string,
   threshold: number = 0.4,
   semanticModelConfig?: SummaryModelConfig | null,
-  // Forwarded to highlightTextWithAPI: pass null from non-search surfaces
-  // (heatmap, brief) so usage is not attributed to the last search.
-  searchIdOverride?: string | null,
   signal?: AbortSignal,
 ): Promise<TextMatch[]> => {
   if (!query.trim() || !text.trim()) return [];
@@ -459,7 +438,6 @@ export const findSemanticMatches = async (
     'semantic',
     threshold,
     semanticModelConfig,
-    searchIdOverride,
     signal,
   );
 
