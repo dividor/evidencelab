@@ -17,6 +17,7 @@ from ui.backend.services.brief_citation_model import cited_numbers_in_order
 from ui.backend.services.brief_experiment_claims import is_factual_criterion
 from ui.backend.services.brief_experiment_overlap import OverlapVerdict
 from ui.backend.services.brief_factual_grading import grade_factual_claims
+from ui.backend.services.brief_rules import BRIEF_RULES_KEY, BriefRules
 from ui.backend.services.brief_section_prompt import (
     BriefSectionScope,
     apply_brief_section_scope,
@@ -108,6 +109,9 @@ async def run_brief_case(raw, config, source):
         check_citations=config["brief_citation_check"],
         citation_model_key=(
             config["citation_model"] if config["brief_citation_check"] else None
+        ),
+        brief_rules=BriefRules.from_settings(
+            {BRIEF_RULES_KEY: config.get("brief_rules") or {}}
         ),
     )
     out = {

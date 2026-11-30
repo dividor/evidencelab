@@ -16,6 +16,9 @@ export interface AssistantDoneData {
   // The agent run behind this turn (the Brief stores it with a section's
   // original output, for tracing).
   runId?: string;
+  // The Brief writing rules that were off for this section (Group Settings >
+  // Brief), stored with the section's run.
+  briefRulesOff?: string[];
   // Link to the LLM trace behind this turn, when the deployment traces calls.
   trace_url?: string;
   // Informational only: the backend records usage server-side against the
@@ -207,6 +210,7 @@ const handleStreamedData = (
         threadId: streamedData.threadId,
         messageId: streamedData.messageId,
         runId: streamedData.runId,
+        briefRulesOff: streamedData.briefRulesOff,
         sectionWritten: streamedData.section_written,
         trace_url: streamedData.trace_url,
         usage: streamedData.usage,

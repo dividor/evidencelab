@@ -489,6 +489,7 @@ async def _apply_group(session, config: Dict[str, Any]) -> Dict[str, Any]:
             "briefCitationCheck": "brief_citation_check",
             "briefSectionPrompt": "brief_prompt",
             "citationCheckModel": "citation_model",
+            "briefRules": "brief_rules",
         }.items():
             if settings.get(field) is not None:
                 config[key] = settings[field]

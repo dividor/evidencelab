@@ -23,6 +23,7 @@ from ui.backend.services.agent_passages import (
 )
 from ui.backend.services.assistant_sentences import (
     HEADING,
+    draft_sentences,
     numbered_sentences,
     retain_supported_sentences,
     section_label_depth,
@@ -30,7 +31,14 @@ from ui.backend.services.assistant_sentences import (
 from ui.backend.services.assistant_settings import assistant_prompt_templates
 from ui.backend.services.assistant_source_attribution import source_attribution_issues
 from ui.backend.services.brief_citation_model import cited_numbers_in_order
-from ui.backend.services.citation_fidelity import match_key, split_sentences
+from ui.backend.services.brief_rules import (
+    CITED_OPENING,
+    DROP_UNCITED,
+    QUOTES_IN_PASSAGE,
+    SOURCE_NAMES,
+    brief_rule_on,
+)
+from ui.backend.services.citation_fidelity import match_key
 from utils.llm_factory import message_text
 
 
@@ -205,8 +213,10 @@ async def review_brief_prose(
         if proposed.issubset({row["id"] for row in sentences}):
             removable.update(proposed)
     issues = list(prose.issues) if prose.verdict == "revise" else []
-    opening = [s for s in split_sentences(draft.strip()) if not section_label_depth(s)]
-    if not opening or not cited_numbers_in_order(opening[0]):
+    opening = [s for s in draft_sentences(draft.strip()) if not section_label_depth(s)]
+    if brief_rule_on(CITED_OPENING) and (
+        not opening or not cited_numbers_in_order(opening[0])
+    ):
         issues.append(
             "The opening sentence needs a finding supported by a citation "
             "from the retrieved evidence."
@@ -304,7 +314,11 @@ async def check_answer_citations(
             row["prepared_quotes"] = [q.model_dump() for q in quote]
         if similar_findings and (matches := similar_findings.get(row["text"])):
             row["similar_findings"] = matches
-    mismatches = source_attribution_issues(sentences, evidence)
+    mismatches = (
+        source_attribution_issues(sentences, evidence)
+        if brief_rule_on(SOURCE_NAMES)
+        else {}
+    )
     system = assistant_prompt_templates.get_template(
         "assistant_grounding_check.j2"
     ).render(brief_section=brief_section, prepared_quotes=bool(prepared_quotes))
@@ -358,7 +372,9 @@ async def check_answer_citations(
     supported = set().union(*(accepted for _, accepted in results))
     issues += [message for index, message in mismatches.items() if index in supported]
     supported.difference_update(mismatches)
-    if not any(row["citations"] and row["id"] in supported for row in sentences):
+    if brief_rule_on(DROP_UNCITED) and not any(
+        row["citations"] and row["id"] in supported for row in sentences
+    ):
         supported.clear()
     return CitationReview(
         issues, retain_supported_sentences(answer, sentences, supported)
@@ -410,6 +426,30 @@ def _missing_quotes(
     return cited - substantiated
 
 
+def _sentence_outcome(
+    row: dict, check: SentenceCheck, excerpts: dict[int, str], brief_section: bool
+) -> tuple[str, str]:
+    """What the check means for one sentence: ("supported", ""), ("note", "")
+    for an Assistant heading or evidence gap, ("skip", "") or ("issue", why)."""
+    cited = set(row["citations"])
+    if not cited and not brief_section:
+        if check.status == "evidence_gap":
+            return "note", ""
+        if check.status == "non_factual":
+            return ("note" if HEADING.match(row["text"]) else "skip"), ""
+    if brief_section and not cited and not brief_rule_on(DROP_UNCITED):
+        return "supported", ""
+    if check.status != "supported" or not cited:
+        reason = check.issue or "Factual content lacks citation support."
+        return "issue", f"Sentence {check.id}: {reason}"
+    if brief_rule_on(QUOTES_IN_PASSAGE) and (
+        missing := _missing_quotes(check, cited, excerpts, row.get("prepared_quotes"))
+    ):
+        labels = ", ".join(f"[{index}]" for index in sorted(missing))
+        return "issue", f"Sentence {check.id} lacks verified quotes from {labels}."
+    return "supported", ""
+
+
 def citation_issues(
     sentences: list[dict],
     evidence: dict[int, str],
@@ -430,26 +470,13 @@ def citation_issues(
     notes = set()
     for row in sentences:
         check = checks[row["id"]]
-        cited = set(row["citations"])
-        if check.status == "evidence_gap" and not cited and not brief_section:
+        outcome, issue = _sentence_outcome(row, check, excerpts, brief_section)
+        if outcome == "note":
             notes.add(check.id)
-            continue
-        if check.status == "non_factual" and not cited and not brief_section:
-            if HEADING.match(row["text"]):
-                notes.add(check.id)
-            continue
-        if check.status != "supported" or not cited:
-            issues.append(
-                f"Sentence {check.id}: {check.issue or 'Factual content lacks citation support.'}"
-            )
-            continue
-        if missing := _missing_quotes(
-            check, cited, excerpts, row.get("prepared_quotes")
-        ):
-            labels = ", ".join(f"[{index}]" for index in sorted(missing))
-            issues.append(f"Sentence {check.id} lacks verified quotes from {labels}.")
-        else:
+        elif outcome == "supported":
             supported.add(check.id)
+        elif outcome == "issue":
+            issues.append(issue)
     if verdict.scope_issues:
         return issues, set()
     return issues, supported | notes
