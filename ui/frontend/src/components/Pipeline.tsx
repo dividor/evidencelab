@@ -667,7 +667,8 @@ export const Pipeline: React.FC<PipelineProps> = ({ dataSource = '' }) => {
 
     let currentStep = 0;
 
-    const timer = setInterval(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const step = () => {
       currentStep++;
       const progress = currentStep / steps;
       const easeOutQuad = 1 - Math.pow(1 - progress, 3); // Ease out cubic
@@ -678,15 +679,17 @@ export const Pipeline: React.FC<PipelineProps> = ({ dataSource = '' }) => {
       setAnimatedSuccessRate(successRateTarget * easeOutQuad);
 
       if (currentStep >= steps) {
-        clearInterval(timer);
         setAnimatedTotalDocs(totalDocsTarget);
         setAnimatedIndexedDocs(indexedDocsTarget);
         setAnimatedAgencies(agenciesTarget);
         setAnimatedSuccessRate(successRateTarget);
+        return;
       }
-    }, interval);
+      timer = setTimeout(step, interval);
+    };
+    timer = setTimeout(step, interval);
 
-    return () => clearInterval(timer);
+    return () => clearTimeout(timer);
   }, [stats]);
 
   if (loading) {

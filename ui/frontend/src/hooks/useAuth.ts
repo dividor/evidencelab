@@ -15,6 +15,7 @@ import {
   listenToOtherTabs,
   recordActivity,
 } from '../utils/sessionAcrossTabs';
+import { pollOneAtATime } from '../utils/pollOneAtATime';
 
 /**
  * Auth uses httpOnly cookies (set by the backend) — the browser sends the
@@ -291,8 +292,8 @@ export function useAuthState(): AuthContextValue {
     };
 
     tick(); // re-slide immediately; don't wait a full interval to start
-    const intervalId = setInterval(tick, intervalMs);
-    return () => clearInterval(intervalId);
+    // In a hidden tab too: the session must outlast a look at another window.
+    return pollOneAtATime(tick, intervalMs, { whileHidden: true });
   }, [
     state.isAuthenticated,
     sessionConfig.tokenLifetimeMs,
