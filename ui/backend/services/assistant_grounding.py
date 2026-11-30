@@ -8,13 +8,37 @@ from typing import Annotated, Any, Literal, Protocol, TypeVar
 
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import RunnableConfig
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    create_model,
+)
 
-from ui.backend.services.agent_passages import passage_for_agent
+from ui.backend.services.agent_passages import (
+    passage_for_agent,
+    passage_title_with_fields,
+)
+from ui.backend.services.assistant_sentences import (
+    HEADING,
+    draft_sentences,
+    numbered_sentences,
+    retain_supported_sentences,
+    section_label_depth,
+)
 from ui.backend.services.assistant_settings import assistant_prompt_templates
 from ui.backend.services.assistant_source_attribution import source_attribution_issues
 from ui.backend.services.brief_citation_model import cited_numbers_in_order
-from ui.backend.services.citation_fidelity import match_key, split_sentences
+from ui.backend.services.brief_rules import (
+    CITED_OPENING,
+    DROP_UNCITED,
+    QUOTES_IN_PASSAGE,
+    SOURCE_NAMES,
+    brief_rule_on,
+)
+from ui.backend.services.citation_fidelity import match_key
 from utils.llm_factory import message_text
 
 
@@ -32,37 +56,52 @@ class EvidenceQuote(BaseModel):
     quote: str
 
 
-class SentenceCheck(BaseModel):
+class CitationVerdict(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: int = Field(ge=1)
     status: Literal["supported", "non_factual", "evidence_gap", "unsupported"]
     quotes: list[EvidenceQuote] = Field(default_factory=list)
     issue: str = ""
 
 
-class CitationCheck(BaseModel):
+class SentenceCheck(CitationVerdict):
+    id: int = Field(ge=1)
+
+
+class CitationScope(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    sentences: list[SentenceCheck]
     scope_issues: list[str]
+
+
+class CitationCheck(CitationScope):
+    sentences: list[SentenceCheck]
 
 
 class BriefProseCheck(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    verdict: Literal["accept", "revise"]
     issues: list[str]
+    removable_sentences: list[int] = Field(default_factory=list)
 
 
-CITATION_CHECK: TypeAdapter[CitationCheck] = TypeAdapter(CitationCheck)
 BRIEF_PROSE_CHECK: TypeAdapter[BriefProseCheck] = TypeAdapter(BriefProseCheck)
 Passage = dict[str, Any]
 _Check = TypeVar("_Check")
-_HEADING = re.compile(r"^(#{1,6})[ \t]+\S")
 _CITATION = re.compile(r"\[(\d+(?:\s*[,–-]\s*\d+)*)\]")
-_SENTENCES_PER_CHECK = 6
-_CONCURRENT_CHECKS = 3
+_SENTENCES_PER_CHECK = 4
+_CITATIONS_PER_CHECK = 6
+MAX_CONCURRENT_REVIEW_REQUESTS = 3
 
 
 class InvalidAssistantResponse(ValueError):
     """The model returned an invalid response after a format correction."""
+
+
+class TruncatedAssistantResponse(InvalidAssistantResponse):
+    """The structured reply exhausted its output budget."""
+
+
+class MalformedAssistantToolResponse(InvalidAssistantResponse):
+    """The model provider could not return a valid tool invocation."""
 
 
 class ReviewRequest(Protocol):
@@ -131,25 +170,70 @@ async def check_research_draft(
     )
     readable_draft = review.supported_text if review.issues else answer
     if brief_section and readable_draft:
-        template = assistant_prompt_templates.get_template("brief_prose_check.j2")
-        review_prose = citation_request if check_citations else request_json
-        prose: BriefProseCheck = await review_prose(
-            template.render(system=True),
-            template.render(assignment=question, draft=readable_draft),
-            [],
+        issues = await review_brief_prose(
+            readable_draft,
+            question,
             config,
-            BRIEF_PROSE_CHECK,
+            citation_request if check_citations else request_json,
         )
-        opening = split_sentences(readable_draft.strip())
-        issues = prose.issues.copy()
-        if not opening or not cited_numbers_in_order(opening[0]):
-            issues.append(
-                "The opening sentence needs a finding supported by a citation "
-                "from the retrieved evidence."
-            )
         if issues:
             return CitationReview(issues + review.issues, revision_base=readable_draft)
     return review
+
+
+async def review_brief_prose(
+    draft: str,
+    assignment: str | dict,
+    config: RunnableConfig,
+    request: ReviewRequest,
+    *,
+    final: bool = False,
+    removable: set[int] | None = None,
+) -> list[str]:
+    if not draft:
+        return []
+    template = assistant_prompt_templates.get_template("brief_prose_check.j2")
+    sentences = numbered_sentences(draft) if removable is not None else []
+    prose: BriefProseCheck = await request(
+        template.render(
+            system=True,
+            editorial=isinstance(assignment, dict),
+            final=final,
+            indexed=bool(sentences),
+        ),
+        template.render(
+            assignment=assignment, draft=draft, sentences=sentences, final=final
+        ),
+        [],
+        config,
+        BRIEF_PROSE_CHECK,
+    )
+    if removable is not None and prose.verdict == "revise":
+        proposed = set(prose.removable_sentences)
+        if proposed.issubset({row["id"] for row in sentences}):
+            removable.update(proposed)
+    issues = list(prose.issues) if prose.verdict == "revise" else []
+    opening = [s for s in draft_sentences(draft.strip()) if not section_label_depth(s)]
+    if brief_rule_on(CITED_OPENING) and (
+        not opening or not cited_numbers_in_order(opening[0])
+    ):
+        issues.append(
+            "The opening sentence needs a finding supported by a citation "
+            "from the retrieved evidence."
+        )
+    return issues
+
+
+async def review_remaining_prose(draft, removable, review):
+    """Publish an edit only when the remaining verified sentences pass a fresh review."""
+    if not removable:
+        return ""
+    rows = numbered_sentences(draft)
+    kept = {row["id"] for row in rows} - removable
+    candidate = retain_supported_sentences(draft, rows, kept)
+    if candidate and not await review(candidate, final=True):
+        return candidate
+    return ""
 
 
 def render_evidence(passages: list[Passage]) -> str:
@@ -158,7 +242,9 @@ def render_evidence(passages: list[Passage]) -> str:
         content = passage_for_agent(passage["text"])
         if len(content) > 2400:
             content = content[:1800] + "\n[excerpt continues]\n" + content[-600:]
-        rows.append(f'[{passage["global_index"]}] {passage["title"]}\n{content}')
+        rows.append(
+            f'[{passage["global_index"]}] {passage_title_with_fields(passage)}\n{content}'
+        )
     return "\n\n".join(rows)
 
 
@@ -218,23 +304,29 @@ async def check_answer_citations(
     request_json: ReviewRequest,
     *,
     brief_section: bool,
-    prepared_quotes: dict[str, str] | None = None,
+    prepared_quotes: dict[str, list[EvidenceQuote]] | None = None,
     similar_findings: dict[str, list[dict[str, str]]] | None = None,
+    preceding_sentence: str = "",
 ) -> CitationReview:
-    sentences = numbered_sentences(answer)
+    sentences = numbered_sentences(answer, preceding_sentence)
     for row in sentences:
         if prepared_quotes and (quote := prepared_quotes.get(row["text"])):
-            row["prepared_quote"] = quote
+            row["prepared_quotes"] = [q.model_dump() for q in quote]
         if similar_findings and (matches := similar_findings.get(row["text"])):
             row["similar_findings"] = matches
-    mismatches = source_attribution_issues(sentences, evidence)
+    mismatches = (
+        source_attribution_issues(sentences, evidence)
+        if brief_rule_on(SOURCE_NAMES)
+        else {}
+    )
     system = assistant_prompt_templates.get_template(
         "assistant_grounding_check.j2"
     ).render(brief_section=brief_section, prepared_quotes=bool(prepared_quotes))
     template = assistant_prompt_templates.get_template("assistant_research_request.j2")
-    concurrency = asyncio.Semaphore(_CONCURRENT_CHECKS)
+    concurrency = asyncio.Semaphore(MAX_CONCURRENT_REVIEW_REQUESTS)
 
     async def check_group(group: list[dict]) -> tuple[list[str], set[int]]:
+        sentence_ids = [row["id"] for row in group]
         labels = dict.fromkeys(index for row in group for index in row["citations"])
         cited = {index: evidence[index] for index in labels}
         request = template.render(
@@ -242,17 +334,27 @@ async def check_answer_citations(
             question=question,
             search_focus=search_focus,
             sentences=group,
+            verdict_fields=[f"sentence_{number}" for number in sentence_ids],
             evidence=render_evidence(list(cited.values())),
         )
         async with concurrency:
             try:
-                verdict: CitationCheck = await request_json(
-                    system, request, [], config, CITATION_CHECK
+                batch: CitationScope = await request_json(
+                    system, request, [], config, _citation_check_schema(sentence_ids)
                 )
             except InvalidAssistantResponse:
                 if not prepared_quotes:
                     raise
                 return ["The checker could not verify this group of findings."], set()
+        verdict = CitationCheck(
+            scope_issues=batch.scope_issues,
+            sentences=[
+                SentenceCheck(
+                    id=number, **getattr(batch, f"sentence_{number}").model_dump()
+                )
+                for number in sentence_ids
+            ],
+        )
         return citation_issues(
             group,
             {
@@ -260,82 +362,62 @@ async def check_answer_citations(
                 for index, passage in cited.items()
             },
             verdict,
-            keep_evidence_notes=brief_section,
+            brief_section=brief_section,
         )
 
     results = await asyncio.gather(
-        *[
-            check_group(sentences[start : start + _SENTENCES_PER_CHECK])
-            for start in range(0, len(sentences), _SENTENCES_PER_CHECK)
-        ]
+        *(check_group(group) for group in citation_check_batches(sentences))
     )
     issues = [issue for group_issues, _ in results for issue in group_issues]
     supported = set().union(*(accepted for _, accepted in results))
     issues += [message for index, message in mismatches.items() if index in supported]
     supported.difference_update(mismatches)
-    if not any(row["citations"] and row["id"] in supported for row in sentences):
+    if brief_rule_on(DROP_UNCITED) and not any(
+        row["citations"] and row["id"] in supported for row in sentences
+    ):
         supported.clear()
     return CitationReview(
-        issues, _retain_supported_sentences(answer, sentences, supported)
+        issues, retain_supported_sentences(answer, sentences, supported)
     )
 
 
-def numbered_sentences(answer: str) -> list[dict]:
-    return [
-        {"id": index, "text": sentence, "citations": cited_numbers_in_order(sentence)}
-        for index, sentence in enumerate(split_sentences(answer), start=1)
-    ]
+def _citation_check_schema(sentence_ids: list[int]) -> TypeAdapter[CitationScope]:
+    batch_model = create_model(
+        "CitationBatch",
+        __base__=CitationScope,
+        **{f"sentence_{number}": (CitationVerdict, ...) for number in sentence_ids},
+    )
+    return TypeAdapter(batch_model)
 
 
-def _heading_stack(
-    headings: list[tuple[int, str]], depth: int, approved: bool, sentence: str
-) -> list[tuple[int, str]]:
-    retained = [item for item in headings if item[0] < depth]
-    if approved:
-        retained.append((depth, sentence))
-    return retained
-
-
-def _retain_supported_sentences(
-    answer: str, sentences: list[dict], supported: set[int]
-) -> str:
-    parts: list[str] = []
-    headings: list[tuple[int, str]] = []
-    offset = 0
-    newline = ""
-    for row in sentences:
-        sentence = row["text"]
-        start = answer.index(sentence, offset)
-        between = answer[offset:start]
-        if "\n" in between:
-            newline = "\n\n" if "\n\n" in between else newline or "\n"
-        offset = start + len(sentence)
-        approved = row["id"] in supported
-        if match := _HEADING.match(sentence):
-            headings = _heading_stack(headings, len(match[1]), approved, sentence)
-            continue
-        if not approved:
-            continue
-        if parts:
-            parts.append("\n\n" if headings else newline or " ")
-        if headings:
-            parts.append("\n\n".join(heading for _, heading in headings) + "\n\n")
-            headings.clear()
-        parts.append(sentence)
-        newline = ""
-    return "".join(parts)
+def citation_check_batches(sentences: list[dict]) -> Iterable[list[dict]]:
+    """Bound the number of verdicts and source quotes requested in each reply."""
+    batch: list[dict] = []
+    citation_count = 0
+    for sentence in sentences:
+        size = len(sentence["citations"])
+        if batch and (
+            len(batch) >= _SENTENCES_PER_CHECK
+            or citation_count + size > _CITATIONS_PER_CHECK
+        ):
+            yield batch
+            batch = []
+            citation_count = 0
+        batch.append(sentence)
+        citation_count += size
+    if batch:
+        yield batch
 
 
 def _missing_quotes(
     check: SentenceCheck,
     cited: set[int],
     excerpts: dict[int, str],
-    prepared_quote: str = "",
+    prepared_quotes: list[dict] | None = None,
 ) -> set[int]:
     substantiated = set()
     quotes = check.quotes.copy()
-    if prepared_quote and len(cited) == 1:
-        quotes.append(EvidenceQuote(citation=next(iter(cited)), quote=prepared_quote))
+    quotes.extend(EvidenceQuote.model_validate(q) for q in prepared_quotes or [])
     for source in quotes:
         needle = match_key(source.quote)
         if source.citation in cited and len(needle.split()) >= 2:
@@ -344,12 +426,36 @@ def _missing_quotes(
     return cited - substantiated
 
 
+def _sentence_outcome(
+    row: dict, check: SentenceCheck, excerpts: dict[int, str], brief_section: bool
+) -> tuple[str, str]:
+    """What the check means for one sentence: ("supported", ""), ("note", "")
+    for an Assistant heading or evidence gap, ("skip", "") or ("issue", why)."""
+    cited = set(row["citations"])
+    if not cited and not brief_section:
+        if check.status == "evidence_gap":
+            return "note", ""
+        if check.status == "non_factual":
+            return ("note" if HEADING.match(row["text"]) else "skip"), ""
+    if brief_section and not cited and not brief_rule_on(DROP_UNCITED):
+        return "supported", ""
+    if check.status != "supported" or not cited:
+        reason = check.issue or "Factual content lacks citation support."
+        return "issue", f"Sentence {check.id}: {reason}"
+    if brief_rule_on(QUOTES_IN_PASSAGE) and (
+        missing := _missing_quotes(check, cited, excerpts, row.get("prepared_quotes"))
+    ):
+        labels = ", ".join(f"[{index}]" for index in sorted(missing))
+        return "issue", f"Sentence {check.id} lacks verified quotes from {labels}."
+    return "supported", ""
+
+
 def citation_issues(
     sentences: list[dict],
     evidence: dict[int, str],
     verdict: CitationCheck,
     *,
-    keep_evidence_notes: bool = False,
+    brief_section: bool = False,
 ) -> tuple[list[str], set[int]]:
     checks = {row.id: row for row in verdict.sentences}
     expected = {row["id"] for row in sentences}
@@ -364,26 +470,13 @@ def citation_issues(
     notes = set()
     for row in sentences:
         check = checks[row["id"]]
-        cited = set(row["citations"])
-        if check.status == "evidence_gap" and not cited:
+        outcome, issue = _sentence_outcome(row, check, excerpts, brief_section)
+        if outcome == "note":
             notes.add(check.id)
-            continue
-        if check.status == "non_factual" and not cited and not keep_evidence_notes:
-            if _HEADING.match(row["text"]):
-                notes.add(check.id)
-            continue
-        if check.status != "supported" or not cited:
-            issues.append(
-                f"Sentence {check.id}: {check.issue or 'Factual content lacks citation support.'}"
-            )
-            continue
-        if missing := _missing_quotes(
-            check, cited, excerpts, row.get("prepared_quote", "")
-        ):
-            labels = ", ".join(f"[{index}]" for index in sorted(missing))
-            issues.append(f"Sentence {check.id} lacks verified quotes from {labels}.")
-        else:
+        elif outcome == "supported":
             supported.add(check.id)
+        elif outcome == "issue":
+            issues.append(issue)
     if verdict.scope_issues:
         return issues, set()
     return issues, supported | notes

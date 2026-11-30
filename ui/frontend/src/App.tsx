@@ -51,7 +51,7 @@ import { applyDeploymentFacts, contactEmail } from './utils/deploymentText';
 import FeedbackButton from './components/feedback/FeedbackButton';
 import SavedResearchModal from './components/SavedResearchModal';
 import { AuthContext, useAuthState } from './hooks/useAuth';
-import { useGroupDefaults } from './hooks/useGroupDefaults';
+import { groupSearchModel, useGroupDefaults } from './hooks/useGroupDefaults';
 import { selectSummaryResults } from './utils/summarySelection';
 import { areSearchModelsReady } from './utils/searchModelsReady';
 import { getSessionId, useActivityLogging } from './hooks/useActivityLogging';
@@ -60,6 +60,7 @@ import { generateUUID } from './utils/uuid';
 import { mergeFacetField } from './utils/facetMerge';
 import AdminPanel from './components/admin/AdminPanel';
 import { AssistantTab } from './components/assistant/AssistantTab';
+import { WanderingSpinner } from './components/WanderingSpinner';
 import { BriefTab } from './components/brief/BriefTab';
 import { AuthGate } from './components/auth/AuthGate';
 import { DEFAULT_SECTION_TYPES, DEFAULT_FIELD_BOOST_FIELDS, buildSearchURL, getSearchStateFromURL } from './utils/searchUrl';
@@ -67,7 +68,6 @@ import { streamAiSummary } from './utils/aiSummaryStream';
 import {
   highlightTextWithAPI,
   findSemanticMatches,
-  setHighlightSearchContext,
   TextMatch
 } from './utils/textHighlighting';
 // datasource config is now fetched dynamically
@@ -484,7 +484,7 @@ function App() {
   const [selectedModelCombo, setSelectedModelCombo] = useState<string | null>(
     initialSearchState.modelCombo
   );
-  const [searchModel, setSearchModel] = useState<string | null>(initialSearchState.model);
+  const [requestedSearchModel, setSearchModel] = useState<string | null>(initialSearchState.model);
   const [summaryModelConfig, setSummaryModelConfig] = useState<SummaryModelConfig | null>(null);
   const [assistantModelConfig, setAssistantModelConfig] = useState<SummaryModelConfig | null>(null);
   const [semanticHighlightModelConfig, setSemanticHighlightModelConfig] =
@@ -864,6 +864,7 @@ function App() {
     briefTargetWords: setBriefTargetWords,
     greetingMessage: setGreetingMessage,
   });
+  const searchModel = groupSearchModel(groupDefaults, requestedSearchModel);
 
   // Resolve which main tabs to show and their labels. The chat tab additionally
   // requires the global ASSISTANT_ENABLED config flag.
@@ -2286,9 +2287,6 @@ function App() {
         });
         activitySearchIdRef.current = searchId;
       }
-      // Semantic-highlight LLM calls made while viewing these results record
-      // their token usage against this search (server-side).
-      setHighlightSearchContext(searchId);
 
       // Reload facets to reflect search result distribution (with query)
       loadFacets({ includeQuery: true, queryValue: query });
@@ -2728,7 +2726,7 @@ function App() {
 
   const pipelineLoadingContent = (
     <div className="main-content">
-      <div style={{ padding: '2rem', textAlign: 'center' }}>Loading processing stats ...</div>
+      <WanderingSpinner label="Loading processing stats" />
     </div>
   );
 
@@ -3082,8 +3080,10 @@ function App() {
         searchTab={searchTab}
         assistantTab={
           <AssistantTab
+            modelsReady={searchModelsReady}
             defaultDeepResearch={groupDefaults?.assistantDeepResearchByDefault}
             dataSource={dataSource}
+            modelCombo={selectedModelCombo}
             assistantModelConfig={assistantModelConfig}
             rerankerModel={rerankModel}
             searchSettings={{
@@ -3106,9 +3106,11 @@ function App() {
             onResultClick={handleResultClick}
           />
         }
-        briefTab={
+        briefTab={searchModelsReady ? (
           <BriefTab
+            isActive={activeTab === 'brief'}
             dataSource={dataSource}
+            modelCombo={selectedModelCombo}
             assistantModelConfig={assistantModelConfig}
             semanticModelConfig={semanticHighlightModelConfig}
             rerankerModel={rerankModel}
@@ -3131,7 +3133,7 @@ function App() {
             }}
             onResultClick={handleResultClick}
           />
-        }
+        ) : activeTab === 'brief' && <WanderingSpinner />}
         heatmapTab={heatmapTab}
         documentsTab={documentsTab}
         statsTab={statsTab}

@@ -1,6 +1,7 @@
+import { briefPath } from './briefPath';
 import { saveAs } from 'file-saver';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import API_BASE_URL, { APP_BASE_PATH, USER_MODULE } from '../../config';
+import API_BASE_URL, { USER_MODULE } from '../../config';
 import { useAuth } from '../../hooks/useAuth';
 import { SearchResult, SourceReference, SummaryModelConfig } from '../../types/api';
 import type { AssistantSearchSettings } from '../../utils/assistantStream';
@@ -12,6 +13,7 @@ import {
 } from '../../utils/exportResultsToDocx';
 import { withDocumentYears } from '../../utils/briefExportYears';
 import { BriefReference, ReferenceGrouping } from './briefTypes';
+import { WanderingSpinner } from '../WanderingSpinner';
 import { BriefCentral } from './BriefCentral';
 import { BriefRegenAllModal, NewBriefSubmit } from './BriefCentralModals';
 import { BriefShareModal } from './BriefShareDialog';
@@ -35,18 +37,11 @@ import { useBriefComments, UseBriefCommentsReturn } from './useBriefComments';
 import { BriefHistoryModal } from './BriefHistoryModal';
 import { BriefHistoryRail } from './BriefHistoryRail';
 import { BriefToc } from './BriefToc';
-import { IconArrowLeft } from './BriefIcons';
 import { BriefGeneratingPanel, BriefSeed } from './BriefSeed';
 import { DEFAULT_BRIEF_TITLE } from './briefTypes';
 import { useBrief, UseBriefReturn } from './useBrief';
 import { useBriefCentral } from './useBriefCentral';
 import './brief.css';
-
-// /brief/<server-uuid> deep links (share URLs). Base-path aware.
-const briefPath = (id: string | null): string => {
-  const suffix = id ? `/brief/${id}` : '/brief';
-  return `${APP_BASE_PATH || ''}${suffix}`;
-};
 
 const briefIdFromLocation = (): string | null => {
   const path = window.location.pathname;
@@ -161,7 +156,7 @@ const BriefWorkspace: React.FC<{
   // panel — history lives on the landing page. Anonymous layout keeps the
   // saved-briefs history rail and the inline Contents panel.
   const canEditStructure =
-    brief.canEdit && !brief.sections.some((s) => s.status === 'researching');
+    brief.canEdit && !factCheck?.run && !factCheck?.busy && !brief.sections.some((s) => s.status === 'researching');
   // Offset the sticky rail below the app's sticky top bar so the first
   // headings never slide underneath it.
   const [railTop, setRailTop] = useState(88);
@@ -177,20 +172,13 @@ const BriefWorkspace: React.FC<{
   return (
     <>
       {brief.error && <div className="brief-error brief-error-banner">{brief.error}</div>}
-      {loggedIn && (
-        <div className="brief-back-row">
-          <button className="brief-back-btn" onClick={onBack}>
-            <IconArrowLeft /> Brief Central
-          </button>
-        </div>
-      )}
       <div className="brief-builder">
         {loggedIn ? (
           <aside
             className="brief-toc-rail"
             style={{ top: railTop, maxHeight: `calc(100vh - ${railTop + 16}px)` }}
           >
-            <BriefToc brief={brief} canEdit={canEditStructure} />
+            <BriefToc brief={brief} canEdit={canEditStructure} onBack={onBack} />
           </aside>
         ) : (
           <BriefHistoryRail brief={brief} />
@@ -229,8 +217,10 @@ const BriefWorkspace: React.FC<{
 };
 
 interface BriefTabProps {
+  isActive?: boolean;
   dataSource: string;
   // The configured chat / deep-research model, used for outline + section research.
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   // The app's active reranker + search settings (group-seeded for logged-in
   // users). Applied to brief searches only when logged in.
@@ -333,8 +323,54 @@ export const briefWordExportOptions = (
 const checkableBriefId = (loggedIn: boolean, id: string | null): string | null =>
   loggedIn && id ? id : null;
 
+// The template draft when saving the open brief as a template: its headings
+// with each section's text, prompt, voice and length, and the brief's own
+// prompt, voice and length. The editor's switches decide what is kept.
+const templateFromBrief = (brief: UseBriefReturn): TemplateDraft => ({
+  id: null,
+  fromBrief: true,
+  name: `${brief.briefTitle.slice(0, 40)} template`,
+  description: 'Saved from a brief',
+  headings: brief.sections.map((s) =>
+    draftHeading({
+      title: s.title,
+      sub: s.level === 2,
+      text: s.content || null,
+      prompt: s.guidance || null,
+      voice_profile_id: s.voiceId ?? null,
+      target_words: s.targetWords ?? null,
+    }),
+  ),
+  withText: false,
+  withSettings: true,
+  prompt: brief.instructions,
+  voiceId: brief.briefVoiceId,
+  targetWords: brief.targetWords,
+});
+
+function BriefLanding({ brief, loggedIn, central, onOpenBrief, onCreateBrief }: {
+  brief: UseBriefReturn;
+  loggedIn: boolean;
+  central: ReturnType<typeof useBriefCentral>;
+  onOpenBrief: (id: string) => void;
+  onCreateBrief: (args: NewBriefSubmit) => void;
+}) {
+  if (!loggedIn) return <BriefSeed brief={brief} />;
+  return (
+    <>
+      {brief.error && <div className="brief-error brief-error-banner">{brief.error}</div>}
+      {brief.outlineLoading ? <BriefGeneratingPanel brief={brief} /> : (
+        <BriefCentral central={central} onOpenBrief={onOpenBrief} onCreateBrief={onCreateBrief}
+          defaultTargetWords={brief.targetWords} />
+      )}
+    </>
+  );
+}
+
 export const BriefTab: React.FC<BriefTabProps> = ({
+  isActive = true,
   dataSource,
+  modelCombo,
   assistantModelConfig,
   rerankerModel,
   searchSettings,
@@ -353,6 +389,7 @@ export const BriefTab: React.FC<BriefTabProps> = ({
   const brief = useBrief({
     apiBaseUrl: API_BASE_URL,
     dataSource,
+    modelCombo,
     assistantModelConfig,
     // Use the group's search settings only when logged in; anonymous briefs run
     // without reranking (the default cross-encoder is too slow for many queries).
@@ -371,6 +408,7 @@ export const BriefTab: React.FC<BriefTabProps> = ({
   const factCheck = useBriefFactCheck(
     checkableBriefId(loggedIn, brief.currentBriefId),
     brief.contentRevision,
+    modelCombo,
   );
   const {
     showComments,
@@ -409,17 +447,15 @@ export const BriefTab: React.FC<BriefTabProps> = ({
     [brief],
   );
 
-  // Keep the URL canonical: App's tab navigation pushes a bare /brief, which
-  // would strip the open brief's id (and break copy-from-address-bar links).
-  // Restore it whenever the workspace has a brief open. Runs on every render —
-  // pathname isn't reactive state — and is an idempotent replaceState.
+  // Returning to the Brief tab reopens the workspace kept in memory.
   useEffect(() => {
-    if (!loggedIn || !brief.currentBriefId || brief.stage === 'seed') return;
-    const want = briefPath(brief.currentBriefId);
-    if (window.location.pathname !== want && briefIdFromLocation() === null) {
-      window.history.replaceState(null, '', want);
+    if (!isActive || !loggedIn || !brief.currentBriefId || brief.stage === 'seed') return;
+    const url = new URL(window.location.href);
+    if (url.pathname.replace(/\/$/, '') === briefPath(null)) {
+      url.pathname = briefPath(brief.currentBriefId);
+      window.history.replaceState(window.history.state, '', url);
     }
-  });
+  }, [isActive, loggedIn, brief.currentBriefId, brief.stage]);
 
   const backToCentral = useCallback(() => {
     brief.reset();
@@ -473,58 +509,13 @@ export const BriefTab: React.FC<BriefTabProps> = ({
     [exportBusy, brief, dataSource],
   );
 
-  // The template draft when saving the open brief as a template: its headings
-  // with each section's text, prompt, voice and length, and the brief's own
-  // prompt, voice and length. The editor's switches decide what is kept.
-  const templateFromBrief: TemplateDraft = {
-    id: null,
-    fromBrief: true,
-    name: `${brief.briefTitle.slice(0, 40)} template`,
-    description: 'Saved from a brief',
-    headings: brief.sections.map((s) =>
-      draftHeading({
-        title: s.title,
-        sub: s.level === 2,
-        text: s.content || null,
-        prompt: s.guidance || null,
-        voice_profile_id: s.voiceId ?? null,
-        target_words: s.targetWords ?? null,
-      }),
-    ),
-    withText: false,
-    withSettings: true,
-    prompt: brief.instructions,
-    voiceId: brief.briefVoiceId,
-    targetWords: brief.targetWords,
-  };
-
-  // Logged-in outline generation runs from the New-brief modal — surface the
-  // live research activity instead of silently sitting on the landing page.
-  const landing = loggedIn ? (
-    brief.outlineLoading ? (
-      <>
-        {brief.error && <div className="brief-error brief-error-banner">{brief.error}</div>}
-        <BriefGeneratingPanel brief={brief} />
-      </>
-    ) : (
-      <>
-        {brief.error && <div className="brief-error brief-error-banner">{brief.error}</div>}
-        <BriefCentral
-          central={central}
-          onOpenBrief={openBrief}
-          onCreateBrief={createBrief}
-          defaultTargetWords={brief.targetWords}
-        />
-      </>
-    )
-  ) : (
-    <BriefSeed brief={brief} />
-  );
+  if (brief.openingSavedBrief) return isActive ? <WanderingSpinner /> : null;
 
   return (
     <div className={`brief-tab${brief.stage === 'seed' ? '' : ' brief-tab-full'}`}>
       {brief.stage === 'seed' ? (
-        landing
+        <BriefLanding brief={brief} loggedIn={loggedIn} central={central}
+          onOpenBrief={openBrief} onCreateBrief={createBrief} />
       ) : (
         <BriefWorkspace
           brief={brief}
@@ -562,7 +553,7 @@ export const BriefTab: React.FC<BriefTabProps> = ({
       )}
       {workspaceModal === 'template' && (
         <BriefTemplateModal
-          draft={templateFromBrief}
+          draft={templateFromBrief(brief)}
           voices={brief.voices}
           onSave={async (d) => {
             await central.saveTemplate(null, draftToPayload(d));

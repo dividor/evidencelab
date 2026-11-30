@@ -124,6 +124,9 @@ export const requestBriefRevise = async ({
   instruction,
   model,
   voiceInstructions,
+  documentInstructions,
+  sectionInstructions,
+  targetWords,
   introducesSubSections = null,
   activityId,
   signal,
@@ -133,6 +136,9 @@ export const requestBriefRevise = async ({
   content: string;
   instruction: string;
   model?: string | null;
+  documentInstructions?: string | null;
+  sectionInstructions?: string | null;
+  targetWords?: number | null;
   voiceInstructions?: string | null;
   // Sub-headings the section introduces; keeps a revision an introduction.
   introducesSubSections?: string[] | null;
@@ -149,6 +155,9 @@ export const requestBriefRevise = async ({
       instruction,
       data_source: dataSource,
       model: model ?? null,
+      document_instructions: documentInstructions || undefined,
+      section_instructions: sectionInstructions || undefined,
+      target_words: targetWords ?? undefined,
       voice_instructions: voiceInstructions ?? null,
       introduces_sub_sections: introducesSubSections?.length ? introducesSubSections : null,
       activity_id: activityId ?? null,
@@ -186,7 +195,12 @@ export interface BriefSectionHandlers {
   // own `[n]` markers, its sources as streamed, and the agent run id. The
   // browser records it with the API as the section's original; the API
   // numbers it across the brief.
-  onDone: (result: { content: string; sources: SourceReference[]; runId?: string }) => void;
+  onDone: (result: {
+    content: string;
+    sources: SourceReference[];
+    runId?: string;
+    rulesOff?: string[];
+  }) => void;
   onError: (message: string) => void;
 }
 
@@ -206,6 +220,7 @@ export interface RunDeepResearchOptions {
   dataSource: string;
   query: string;
   doneLabel?: string;
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   // Reranker + search settings. Logged-in briefs pass the group's settings so
   // they search like the rest of the app; otherwise these are null (no rerank —
@@ -238,6 +253,7 @@ export const runDeepResearch = async ({
   dataSource,
   query,
   doneLabel = 'Section complete',
+  modelCombo,
   assistantModelConfig,
   rerankerModel = null,
   searchSettings = null,
@@ -258,6 +274,7 @@ export const runDeepResearch = async ({
     query,
     dataSource,
     deepResearch: true,
+    modelCombo,
     assistantModelConfig: assistantModelConfig ?? null,
     rerankerModel: rerankerModel ?? null,
     searchSettings: searchSettings ?? null,
@@ -307,7 +324,12 @@ export const runDeepResearch = async ({
         }
         handlers.onProgress(100);
         handlers.onActivity({ tag: 'DONE', text: doneLabel });
-        handlers.onDone({ content: latestContent, sources: latestSources, runId: data.runId });
+        handlers.onDone({
+          content: latestContent,
+          sources: latestSources,
+          runId: data.runId,
+          rulesOff: data.briefRulesOff,
+        });
       },
       onError: (message) => handlers.onError(message),
     },
@@ -329,6 +351,7 @@ export interface ResearchSectionOptions {
   briefTopic?: string | null;
   // Author guidance that shaped the outline; also steers section research.
   briefInstructions?: string | null;
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   rerankerModel?: string | null;
   searchSettings?: AssistantSearchSettings | null;
@@ -429,6 +452,7 @@ export const researchBriefSection = ({
   context,
   briefTopic,
   briefInstructions,
+  modelCombo,
   assistantModelConfig,
   rerankerModel,
   searchSettings,
@@ -459,6 +483,7 @@ export const researchBriefSection = ({
       publishedAfterIso,
       voiceInstructions,
     }),
+    modelCombo,
     assistantModelConfig,
     rerankerModel,
     searchSettings,

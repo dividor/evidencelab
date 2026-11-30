@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../config';
@@ -170,7 +171,7 @@ const UserManager: React.FC = () => {
       })
     : users;
 
-  if (loading) return <div className="admin-loading">Loading users...</div>;
+  if (loading) return <WanderingSpinner label="Loading users" />;
 
   return (
     <div className="admin-section">

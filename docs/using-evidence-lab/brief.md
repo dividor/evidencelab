@@ -62,7 +62,7 @@ Each heading starts un-researched. To fill one in, open it and click **Research 
 
 ![Researching a heading with optional guidance](../images/brief/brief-research-section.png)
 
-Evidence Lab runs deep research scoped to that heading — its searches take into account the brief topic, the heading's parent section (for sub-headings), the brief prompt and the section's own guidance — then writes cited prose for the section. The brief prompt and each section's guidance are saved with the brief, so they still apply when you reopen it later. The research uses your Search settings, including **Wide Search**: with it on, each search spreads across documents (best excerpt of each first) instead of drawing many excerpts from one report. You can research sections one at a time, or click **Start deep research** to research the whole outline in sequence. **■ Stop** halts a run in progress.
+Evidence Lab runs deep research scoped to that heading — its searches take into account the brief topic, the heading's parent section (for sub-headings), the brief prompt and the section's own guidance — then writes cited prose for the section. When a heading introduces subheadings, the research planner sees their titles in its initial search plan and its follow-up decisions. It looks for evidence that explains their shared subject. The brief prompt and each section's guidance are saved with the brief, so they still apply when you reopen it later. The research uses your Search settings, including **Wide Search**: with it on, each search spreads across documents (best excerpt of each first) instead of drawing many excerpts from one report. You can research sections one at a time, or click **Start deep research** to research the whole outline in sequence. **■ Stop** halts a run in progress.
 
 When a section finishes, it shows the written text with inline citations.
 
@@ -87,34 +87,48 @@ After any of these actions, the section shows its changes like tracked changes i
 
 The change waits for you to keep or reject it, even if you reload the page or come back later; doing anything else to the section accepts it. When you come back to it, the section shows just the new text; to keep or reject it then, click its row, marked *awaiting review*, in the Section History. A rejected change stays in the section's Section History, marked *rejected*, so it can still be viewed or restored.
 
-Open **Ask AI** in the brief header for actions that apply to the whole brief. **Regenerate All** runs the research for every section again, with the option to change the instructions, voice or length. **Get Updates for All Sections** updates every researched section. Review these changes in [Document History](#document-history).
+The brief toolbar keeps its actions on one row. When the toolbar is narrow, open **Ask AI** for whole-document AI actions and **More Actions** for sharing, saving a template, downloading the Word document, and viewing document history. **Regenerate All** runs the research for every section again, with the option to change the instructions, voice or length. **Get Updates for All Sections** updates every researched section. Review these changes in [Document History](#document-history).
 
 Each researched section shows its word count next to its heading, and the line under the brief title shows the total.
 
 #### Introductions to sub-headings
 
-A top-level heading that has sub-headings is written as a short **introduction**: it frames the theme and says what each sub-heading goes on to examine, and leaves the findings to the sub-sections. It never adds headings of its own, and it does not cover in detail what its sub-headings will.
+A top-level heading can introduce its sub-headings or answer a question of its own. The Brief writer follows the default writing prompt, the document instructions and the section instructions. More specific instructions take precedence. The writer also receives the selected voice and tone.
 
-- **Length** — an introduction is kept short: about 120 words unless you set a length on that section itself in its research panel. It is never longer than the brief's own section length. Administrators can change the default length (`target_words`) and the number of automatic re-runs (`heading_retries`) in `config.json` under `application.brief.introductions`; if the setting is left out, 120 words and one re-run are used.
-- **Order** — **Start deep research** and **Regenerate All** write each heading's sub-sections first and its introduction last, so the introduction can point to what the sub-sections actually say.
-- **Headings** — if an introduction still comes back with headings of its own, it is researched again automatically (once by default). If it still has them after that, it is kept as written, with a warning on the section and a note in its **Section History**, so you can edit them out or choose **Regenerate** under **Ask AI**.
-- **Edits** — **Edit** and **Get Updates** preserve the section's role as an introduction.
+**Start deep research** and **Regenerate All** write the sub-sections before the parent so it can draw on their findings. The section word target takes precedence over the document target. When neither has a target, introductions use the default length in `application.brief.introductions.target_words` (normally 120 words).
+
+#### How a section is drafted and revised
+
+One click on **Research this section** can involve several model requests. Brief searches the library, selects passages that match the assigned heading, and asks the writer for cited paragraphs. It uses document titles and catalogue fields to distinguish sources about different subjects. A first draft that meets the length and editorial checks can be used immediately.
+
+| What the writer needs to fix | What happens during generation |
+| --- | --- |
+| A sentence has a missing or incorrect citation | Brief looks for a retrieved passage that supports the whole sentence. The writer can revise the wording to match the evidence. Unsupported findings are left out. A line that introduces a list, such as “The programme should:”, needs no citation of its own. Each item in the list carries one. If none of the items is supported, the line goes with them. |
+| The draft is short | The writer measures the prose left after review and looks for supporting details. If the reviewed section is still short, it can add a paragraph. It looks first at retrieved passages the section has yet to cite and can revisit a cited passage for a new detail. Brief keeps the existing paragraphs and checks the addition for repetition and flow. An added paragraph goes under the heading it continues, so that heading appears once. A section can finish short when the evidence runs out. |
+| The draft is long | The writer receives the measured word count and target so it can condense the explanation. If further trimming is needed, Brief keeps sentences in their original order and stops at a sentence boundary. |
+| The prose is unclear or repeats another section | Brief checks the section in context. The writer can repair a dangling reference or unclear opening. To remove a repeated finding, the reviewer must identify earlier wording that already conveys it. |
+
+These revisions are automatic and limited. An administrator can switch off each of these steps for a group, under **Writing rules** in Group Settings › Brief (see [User Administration](../admin/user-administration.md#writing-rules)). The description above is what happens with every rule on. The writing review also runs when the group’s optional citation checker is off. By default, sections describe findings directly. To discuss what a study did not measure, ask for evidence limitations in the heading or writing instructions. The writer must cite the source documenting the limitation.
 
 #### Section length
 
-A brief can ask for sections of about a given number of words. Choose a **Section length** when you start a brief (Short, Standard, Long, a custom number, or *No target*, which lets the model decide, as before), change it for the whole brief in **Regenerate All**, or override it for one section in that section's research panel, where *Use brief target* inherits the brief's setting. The target is remembered with the brief. Your team may set a default in the group settings.
+Use **Section length** to set the word target. Use the prompt to explain what deserves the space. For example, a 350-word section might ask the writer to explain an observed change, compare two settings, and describe the conditions under which the change occurred.
 
-The target is enforced three ways, because a model on its own only approximates a word count:
+| Where you set the length | Which sections use it |
+| --- | --- |
+| **Group Settings → Brief** | Supplies a starting length for new briefs. Administrators can also edit the group’s section writing prompt here. **Reset to Default** restores the shipped wording in the editor. |
+| **Template or brief** | The template can supply the starting target. Change it when you create the brief or in **Ask AI → Regenerate All**. Sections set to **Use brief target** inherit it. Introductions have the shorter default described above. |
+| **One section’s research panel** | A target set here takes precedence for that heading, including an introduction. |
 
-1. The research prompt asks for about that many words, in place of its usual "at least three or four paragraphs".
-2. The model's output limit is raised so a long target is never cut off mid-sentence.
-3. When a section comes back more than a quarter longer than its target, Evidence Lab condenses it with an AI edit that keeps every citation. You will see *Condensing to about N words* in the section's activity while that runs, and the edit is recorded in the section's **Section History**.
+The shipped choices are **Short** (150 words), **Standard** (350), **Long** (700), **Custom** (50–3,000), and **No target**. The model’s output allowance grows for longer targets so it has room to finish. The writer still measures the finished prose in words. In the Brief workspace, a section that exceeds its target by more than 25% by default triggers a separate **Condensing** edit, recorded in **Section History**. Administrators can configure the presets, range and workspace condensing tolerance under `application.brief.target_words` in `config.json`.
 
-Sections that come back short are left as they are: the target is a ceiling on length as much as a goal, and padding a section would only dilute its evidence. The presets, the allowed range and the tolerance are set in `config.json` under `application.brief.target_words`.
+A section can finish short when additional text would go beyond the evidence. In a [Brief experiment](../admin/evaluation.md#compare-generated-brief-sections), the word-count check grades the finished section. A failing grade does not send it back to the writer.
+
+#### Reading citations
 
 Citations work like the rest of Evidence Lab: inline number badges link to the source document and page, an expandable **Evidence** panel lists the supporting documents for that section, and a compiled **References** list appears at the end of the brief. Citation numbers run consecutively across the whole brief in reading order (the first citation in the brief is `[1]`). By default there is one number per cited passage — the same numbering the Research Assistant uses, so a document cited from three pages carries three numbers. Two **Group by document** checkboxes above the References list change how the list is laid out, and the single-per-document option also changes the numbering itself (see [Export to Word](#5-export-to-word) below). The grouping you choose is saved with the brief.
 
-The numbering is computed and stored by the server when a section is researched, edited, moved or removed, so the saved brief, the Word export, the Activity log and the [citation check](../admin/evaluation.md#brief-citation-check) all carry exactly the numbers you see on screen. Occasionally the research agent cites a number it never returned a source for; such a citation keeps the agent's own number and is shown in the section text as a red badge, in line with the text, instead of a normal citation; hover it to see that the agent cited a number it was never given. The section also shows a warning such as **2 citations have no source**, listing each number as a red chip: click a chip to jump to where that citation is used, and click it again to step through its other uses. Section History explains it too, listing such numbers as `[?n]`, which is also how they are kept in the saved text, so a claim without a source is never hidden.
+The numbering is computed and stored by the server when a section is researched, edited, moved or removed, so the saved brief, the Word export, the Activity log and the [citation check](../admin/evaluation.md#brief-citation-check) all carry exactly the numbers you see on screen. If a citation has no matching source, its original number appears in red in the text and in the section warning. Click either red number to see the claim and the original source results. Each result shows its original citation number and its final number in the brief, if assigned. Search by title, passage text or citation number. Matching results expand and highlight the search text. Clear the search to see the full list again.
 
 #### Section history
 
@@ -136,7 +150,7 @@ Versions are written by the server with every change, so they never depend on th
 
 ### 4. Saved briefs (Brief Central)
 
-Briefs save automatically as you research. Signed in, they are stored against your account (so they follow you between browsers) and listed under **Saved Briefs** in Brief Central. Each card shows the topic, section and source counts, the voice profile in use, and who it is shared with.
+Choose **Brief Central** above the contents to return to your briefs. Briefs save automatically as you research. Signed in, they are stored against your account (so they follow you between browsers) and listed under **Saved Briefs** in Brief Central. Each card shows the topic, section and source counts, the voice profile in use, and who it is shared with.
 
 Each card has **Open Brief** and, for your own briefs, **Share** and **Delete**. Cards for briefs shared with you have **Copy** instead, which puts a private copy, titled "… (copy)", in your own **Saved Briefs** for you to edit. **New brief** opens the New brief dialog (see [Start a brief](#1-start-a-brief)). The other tabs list briefs **Shared with me**, your **Templates** and your **Voice & tone** profiles, including those others have shared with you.
 
@@ -201,21 +215,18 @@ Briefs shared with you appear under **Shared with me** in Brief Central, labelle
 
 ### 7. Templates
 
-A template stores a heading structure, and the instructions for researching each heading, so the next brief starts with the shape and focus you want rather than a blank outline or an AI-generated one.
+A Brief template is a reusable outline. It can carry the research prompt, voice & tone profile, and word target for the whole brief. Each heading or subheading can add research instructions and override the inherited voice or length.
 
-What a template keeps:
+| To do this | Steps |
+| --- | --- |
+| Create a template from scratch | Open **Brief Central → Templates → New template**. Name it, add headings and subheadings, and use **Prompt** beside a heading to set its instructions, voice or length. Select **Save template**. |
+| Reuse an existing brief | Open it and select **Save as Template**. **Include prompts and settings** is on by default. Turn on **Include section text** if new briefs should start with the existing prose too. Review the headings and save. |
+| Start a brief | Select **Use Template** on its card, or select the template under **New brief → Manual**. Give the brief a title and adjust its settings. You can change an individual heading’s prompt, voice and length later in its research panel. |
+| Change a template | Select **Edit** on a template you own. Subsequent briefs inherit the changes. Briefs you already created retain their own settings. To adapt someone else’s shared template, use **Copy** to make your own version. |
 
-- **Headings and sub-headings**, and optionally the text written under each.
-- **A prompt for each heading** — the research instructions for that section, the same thing you type in a section's Research panel (for example, *emphasise sub-Saharan Africa and evidence since 2020*).
-- **A voice & tone profile and a length for each heading**, when a section should differ from the rest of the brief.
-- **Settings for the whole brief** — a brief prompt applied to every section, a default voice & tone profile and a default section length.
+For example, a template might set a 350-word target and a plain-language voice for the whole brief. Its **Findings** heading can ask for a comparison of measured outcomes, while **Recommendations** can use a 150-word target and a voice profile written for decision-makers.
 
-Working with templates:
-
-- **Save a brief as a template** — open a brief and click **Save as Template**. Each section's prompt, voice and length, and the brief's own prompt, voice and length, are carried into the template. Two switches decide what is kept: **Include section text** (off by default) and **Include prompts and settings** (on by default). You can edit everything before saving.
-- **Create one from scratch** — on the **Templates** tab in Brief Central, click **New template** and add headings (and sub-headings) by hand. Click **Prompt** beside a heading to give it a prompt, a voice and a length.
-- **Edit a template** — click **Edit** on a template you own. Changes apply to briefs started from it afterwards; briefs already started keep what they began with.
-- **Use a template** — click **Use Template** on a template card, or pick it in the **Manual** tab of the New brief dialog. The dialog fills in the template's brief prompt, voice and length, which you can change before creating the brief. Each section starts with its heading's prompt, voice and length, so **Research this section** and **Start deep research** use them without retyping, and you can still change them in the section's research panel.
+Administrators can also select templates in a [Brief experiment](../admin/evaluation.md#compare-generated-brief-sections). The experiment uses the **template name as the research topic**, so give it a name that identifies the subject you want to test. Each selected heading and subheading produces its own result. Editing the original template changes future runs.
 
 ---
 
@@ -236,7 +247,7 @@ The model reads these instructions when it writes the outline, researches a sect
 Templates and voice & tone profiles can be shared, so a team writes to the same structure and in the same register. A typical use: a team lead builds a template with a prompt for each heading and the team's voice & tone profile, and shares it with the team's group, so every brief the team starts from it is researched and written the same way.
 
 - **Share** — click **Share** on a template or profile you own, then add people by name or email address, or a whole group by name, exactly as for a brief: pick a suggestion to share with it straight away.
-- **What recipients can do** — shared templates and profiles appear in their Brief Central, labelled with the owner's name, and in every template and voice picker. They can use them, but only the owner can edit, delete or share them. When the owner edits one, recipients get the change.
+- **What recipients can do** — shared templates and profiles appear in their Brief Central, labelled with the owner's name, and in every template and voice picker. In Brief Central, recipients can use them and the owner can edit, delete or share them. Evaluation administrators can also edit an original template from a Brief evaluation dataset. People using the template see those edits. See [Brief evaluation templates](../admin/evaluation.md#compare-generated-brief-sections).
 - **Make a copy** — click **Copy** on any template or profile to make your own private copy, which you can edit and share. Copying is how you adapt a shared template without changing the original.
 - **Stop sharing** — open **Share** and remove the person or group. It disappears from their lists.
 
@@ -269,10 +280,10 @@ Because a comment is anchored to the **text** you highlighted rather than to a p
 
 ### 11. Fact Checker
 
-When an administrator has run a [citation check](../admin/evaluation.md#brief-citation-check) on a saved brief, a **Fact Checker** button appears beside **Export to Word**. A check judges one version of the brief (the version its **Document History** shows; that version's row in the history names the check). The brief can go on changing afterwards: the Fact Checker compares each section with the version the check judged, keeps the highlights in every section whose cited passages still read exactly as the judge saw them, and marks a section that was edited, re-researched or updated since as *Changed since the citation check; not covered by the Fact Checker* instead of highlighting anything in it. Hover the button to see which version was checked, which version the brief is at now and which sections are no longer covered. The button disappears only when no section the check judged is left unchanged; checking the brief again covers it fully.
+Open **Fact Checker** in the brief toolbar. Choose **Run Fact Checker** to check the saved version using the selected model combination and your group’s judge settings. You can start a check once the brief has a written section and you have edit access. During the check, writing and editing controls are disabled for this brief. You can open another page and return to see progress. If this version already has results, **Run Fact Checker** is greyed out until the brief changes.
 
-![Fact Checker highlights in a brief, each cited passage in the colour of its verdict, with the legend under the title](../images/brief/brief-fact-checker.png)
+The floating bar shows which section is being checked and how many have finished. **Stop** ends the run. A section already being graded may finish its model calls. You can start it again from the menu. Refreshing the page reconnects to a running check.
 
-Click **Fact Checker** to highlight, in place, every cited passage the check judged, each in the colour of its verdict: green for **Supported**, amber for **Partially supported**, red for **Unsupported** and grey for **Cannot assess**. A legend under the brief's title explains the colours and counts the passages carrying each verdict; click the button again to hide the highlights. The highlights are a reading aid: nothing in the brief changes.
+When the check finishes, its results appear in the text. Choose **Hide results** beside the colour legend to return to reading. Use **Fact Checker → Show Fact Checks** to show them again. Readers with shared access can display completed results. When a section changes, its old highlights disappear. **Show Fact Checks** is greyed out if there are no results that still apply.
 
-Hover a highlighted passage for its card: the verdict as a badge with the judge's confidence and the citation numbers it judged the passage against, the judge's reason, and then the evidence: each cited excerpt as the judge read it, with the parts the judge quoted highlighted. The card stays while the pointer is on it, so a long excerpt can be scrolled and **Open source** opens the excerpt in the document preview. The judge reads only the stored excerpts, not the whole document, so treat a highlight as a prompt to re-read the source, not as a final verdict.
+Click a claim badge or its highlighted sentence to open the assessment. The dialog shows the sentence, verdict, score and judge’s explanation. Under **Sources**, expand a reference to read the cited excerpt with the supporting words highlighted. Choose **See more** for a long excerpt or **Open source** to view it in the document. Click outside the dialog or press Escape to return to the brief. Older checks show the details recorded at the time.

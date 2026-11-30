@@ -378,6 +378,16 @@ def test_ui_layout_when_screen_opened_then_fits_and_is_readable(
             page.get_by_text("Load a saved brief").click()
             page.get_by_text(BRIEF_TITLE).first.click()
             page.get_by_text(SAVED_BRIEF_LOADED).first.wait_for(timeout=30000)
+            toolbar = page.get_by_role("group", name="Whole document actions")
+            buttons = toolbar.get_by_role("button")
+            assert buttons.count() > 0
+            offsets = [
+                (box["y"] + box["height"] / 2)
+                for button in buttons.all()
+                if (box := button.bounding_box()) is not None
+            ]
+            assert offsets and max(offsets) - min(offsets) <= 1, "Brief toolbar wraps"
+
         problems = layout_problems(page)
     finally:
         page.context.close()
@@ -404,5 +414,30 @@ def test_feedback_tab_when_search_is_compact_then_leaves_the_search_button_clear
         assert feedback["y"] + feedback["height"] / 2 == pytest.approx(
             height * 0.75, abs=1
         )
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("width", [320, 847])
+def test_search_examples_fit_and_are_readable_on_small_screens(
+    browser: Browser, width: int
+):
+    page = browser.new_page(viewport={"width": width, "height": 850})
+    try:
+        query = urllib.parse.urlencode({"dataset": RESULTS_QUERY["dataset"]})
+        page.goto(f"{UI_BASE_URL}/search?{query}", wait_until="networkidle")
+        examples = page.locator(".search-example-chip")
+        examples.first.wait_for()
+        settle(page)
+        for example in examples.all():
+            size = example.evaluate(
+                """button => ({
+                    font: parseFloat(getComputedStyle(button).fontSize),
+                    height: button.offsetHeight,
+                    fits: button.scrollWidth <= button.clientWidth + 1 &&
+                        button.offsetWidth <= button.parentElement.clientWidth
+                })"""
+            )
+            assert size["font"] >= 16 and size["height"] >= 44 and size["fits"], size
     finally:
         page.context.close()

@@ -34,26 +34,27 @@ _BRIEF_PROMPT_MAX_LENGTH = 12000
 _NUMBERED_GUIDANCE = re.compile(r"(?m)^[ \t]*(?=\d{1,3}[.)][ \t]+)")
 _LETTERED_GUIDANCE = re.compile(r"(?m)^[ \t]*(?=[a-z][.)][ \t]+)")
 
-_FINAL_ANSWER_RULE = (
-    "Your final answer must be the finished section text itself — never a "
-    "description of what you are about to do, a promise to research, or "
-    "narration of your process."
-)
-
 
 class BriefSectionScope(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    selected: list[int] = Field(max_length=1)
+    selected: list[int] = Field(default_factory=list)
 
 
 BRIEF_SECTION_SCOPE: TypeAdapter[BriefSectionScope] = TypeAdapter(BriefSectionScope)
 
 
-def _child_headings(section: BriefSectionPrompt) -> list[str]:
+def brief_child_headings(section: BriefSectionPrompt) -> list[str]:
     if section.outline[section.current].level != 1:
         return []
     following = section.outline[section.current + 1 :]
     return [item.title for item in takewhile(lambda item: item.level == 2, following)]
+
+
+def brief_introduction_headings(section: BriefSectionPrompt) -> list[str]:
+    """Find child headings that need an introduction from this section."""
+    return (
+        [] if brief_section_research_focus(section) else brief_child_headings(section)
+    )
 
 
 def _instruction_choices(blocks: list[str]) -> list[str]:
@@ -84,8 +85,9 @@ def brief_section_scope_request(
     template = assistant_prompt_templates.get_template("brief_section_scope.j2")
     request = template.render(
         heading=section.outline[section.current].title,
+        focus=section.focus,
         headings=[item.title for item in section.outline],
-        introduces=_child_headings(section),
+        introduces=brief_introduction_headings(section),
         choices=[
             {"number": index, "text": text} for index, text in enumerate(choices, 1)
         ],
@@ -103,8 +105,6 @@ def apply_brief_section_scope(
     if any(index < 1 or index > len(choices) for index in indices):
         raise ValueError("The Brief planner selected instructions outside the list")
     selected = [text for index, text in enumerate(choices, 1) if index in indices]
-    if _child_headings(section):
-        selected = [text.splitlines()[0] for text in selected]
     guidance = "\n\n".join(filter(None, (common, *selected)))
     return section.model_copy(update={"instructions": guidance})
 
@@ -218,45 +218,26 @@ def brief_search_query(brief: BriefSectionPrompt | BriefSurveyPrompt) -> str:
     )
 
 
-def _sub_section_titles(outline: List[BriefOutlineSection], current: int) -> List[str]:
-    """The sub-headings directly under a top-level heading."""
-    titles: List[str] = []
-    for section in outline[current + 1 :]:
-        if section.level != 2:
-            break
-        titles.append(section.title)
-    return titles
-
-
-def outline_context(outline: List[BriefOutlineSection], current: int) -> str:
+def outline_context(section: BriefSectionPrompt) -> str:
     """The brief's outline, with the section being written marked and a gist
     of each written section, plus scope rules so the section does not repeat
     material that belongs elsewhere. '' for a brief with one section."""
+    outline, current = section.outline, section.current
     if len(outline) <= 1:
         return ""
     lines = []
-    for i, section in enumerate(outline):
-        indent = "  - " if section.level == 2 else "- "
+    for i, entry in enumerate(outline):
+        indent = "  - " if entry.level == 2 else "- "
         marker = " ← the section you are writing" if i == current else ""
         gist = ""
-        if i != current and section.content:
-            gist = f" (already written; covers: {_gist(section.content)})"
-        lines.append(f"{indent}{section.title}{marker}{gist}")
+        if i != current and entry.content:
+            gist = f" (already written; covers: {_gist(entry.content)})"
+        lines.append(f"{indent}{entry.title}{marker}{gist}")
     parts = [
         "For context, the full outline of the brief is:\n" + "\n".join(lines),
         "Keep this section strictly to its own scope: do NOT repeat or pre-empt "
         "material that belongs in the other sections listed above.",
     ]
-    # A top-level heading with sub-headings introduces them; the detail
-    # belongs to the sub-sections that follow it.
-    if outline[current].level != 2:
-        subs = _sub_section_titles(outline, current)
-        if subs:
-            parts.append(
-                f"This section has sub-sections ({'; '.join(subs)}) — write it as "
-                "a short high-level introduction to the theme and leave the "
-                "detail to those sub-sections."
-            )
     return " ".join(parts)
 
 
@@ -313,7 +294,6 @@ def _generate_prompt(scope: str, parent: str, guidance: str, focus: str) -> str:
         "Search the document library for evidence relevant to this specific "
         "section and cite a source for every claim."
     )
-    parts.append(_FINAL_ANSWER_RULE)
     if guidance:
         parts.append(f"Overall brief guidance: {guidance}")
     if focus:
@@ -341,6 +321,8 @@ def build_section_prompt(section: BriefSectionPrompt) -> str:
             guidance,
             section.published_after,
         )
+        if section.focus and section.focus.strip():
+            prompt += f" Focus for this section: {section.focus.strip()}"
     else:
         prompt = _generate_prompt(
             scope,
@@ -348,7 +330,7 @@ def build_section_prompt(section: BriefSectionPrompt) -> str:
             guidance,
             (section.focus or "").strip(),
         )
-    outline = outline_context(section.outline, section.current)
+    outline = outline_context(section)
     if outline:
         prompt = f"{prompt} {outline}"
     if voice:
@@ -357,7 +339,7 @@ def build_section_prompt(section: BriefSectionPrompt) -> str:
         )
     assignment = assistant_prompt_templates.get_template("brief_section_assignment.j2")
     scope_rules = assignment.render(
-        heading=heading, introduces=_child_headings(section)
+        heading=heading, introduces=brief_introduction_headings(section)
     )
     return f"{prompt}\n\n{scope_rules.strip()}"
 

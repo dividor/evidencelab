@@ -38,12 +38,14 @@ const SEL_INPUT_TYPE_CHECKBOX = 'input[type="checkbox"]';
 const SEARCH_SETTINGS = 'Search Settings';
 const SAVE_SETTINGS = 'Save Settings';
 const SEARCH_AI_SUMMARY = 'Search AI Summary';
+const SEARCH_SUMMARY_PROMPT = 'Search AI Summary prompt';
 const DOC_SUMMARIES = 'Document Summaries';
 
 const URL_API_GROUPS_G2 = '/api/groups/g2';
 
 describe('GroupSettingsManager', () => {
   beforeEach(() => {
+    window.history.replaceState(null, '', '/admin');
     jest.clearAllMocks();
     mockedAxios.get.mockResolvedValue({ data: mockGroups });
   });
@@ -52,9 +54,16 @@ describe('GroupSettingsManager', () => {
     const defaultPrompt = 'Write the finished section in clear prose.';
     const customized = 'Explain why each finding matters.';
     let briefSettings = { briefTargetWords: 300 };
-    mockedAxios.get.mockImplementation(async url => ({ data: url.endsWith('/brief-defaults')
-      ? { sectionPrompt: defaultPrompt, citationCheck: true }
-      : [mockGroups[0], { ...mockGroups[1], search_settings: briefSettings }] }));
+    const citationRule = {
+      key: 'citationCheck', group: 'Checks by a second model call',
+      name: 'Check each sentence against its passage', whenOn: 'Checked.', whenOff: 'Not checked.',
+      needs: null, setting: 'briefCitationCheck',
+    };
+    mockedAxios.get.mockImplementation(async url => {
+      if (url.endsWith('/brief-defaults')) return { data: { sectionPrompt: defaultPrompt, citationCheck: true } };
+      if (url.endsWith('/brief-rules')) return { data: [citationRule] };
+      return { data: [mockGroups[0], { ...mockGroups[1], search_settings: briefSettings }] };
+    });
     mockedAxios.patch.mockImplementation(async (_url, body) => {
       briefSettings = body.search_settings;
       return { data: { ...mockGroups[1], search_settings: briefSettings } };
@@ -65,9 +74,10 @@ describe('GroupSettingsManager', () => {
     const prompt = await screen.findByLabelText('Section prompt');
     await waitFor(() => expect(prompt).toHaveValue(defaultPrompt));
     const briefPanel = within(screen.getByRole('tabpanel', { name: 'Brief' }));
-    expect(briefPanel.getByRole('option', { name: 'On (default)' })).toHaveValue('');
-    const citationControl = briefPanel.getByLabelText('Automatic citation check');
-    fireEvent.change(citationControl, { target: { value: 'false' } });
+    expect(briefPanel.getByLabelText(/Default section length/)).toHaveClass('filter-select');
+    const citationControl = await briefPanel.findByLabelText('Check each sentence against its passage');
+    expect(citationControl).toBeChecked();
+    fireEvent.click(citationControl);
     fireEvent.change(prompt, { target: { value: customized } });
     fireEvent.click(screen.getByRole('button', { name: SAVE_SETTINGS }));
     await waitFor(() => expect(mockedAxios.patch).toHaveBeenLastCalledWith(URL_API_GROUPS_G2, {
@@ -78,10 +88,56 @@ describe('GroupSettingsManager', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: SAVE_SETTINGS })).toBeEnabled());
     fireEvent.click(reset);
     expect(prompt).toHaveValue(defaultPrompt);
-    fireEvent.change(citationControl, { target: { value: '' } });
+    fireEvent.click(citationControl);
     fireEvent.click(screen.getByRole('button', { name: SAVE_SETTINGS }));
     await waitFor(() => expect(mockedAxios.patch).toHaveBeenLastCalledWith(URL_API_GROUPS_G2, {
-      search_settings: { briefTargetWords: 300 }, summary_prompt: '',
+      search_settings: { briefTargetWords: 300, briefCitationCheck: true }, summary_prompt: '',
+    }));
+  });
+
+  test('shows the site summary prompt inline and saves a group override', async () => {
+    const sitePrompt = 'Use the available results.';
+    const customized = 'Synthesize the results in thematic paragraphs.';
+    mockedAxios.get.mockImplementation(async url => ({ data: url.endsWith('/summary-defaults')
+      ? { systemPrompt: sitePrompt }
+      : mockGroups }));
+    mockedAxios.patch.mockResolvedValue({ data: mockGroups[1] });
+
+    render(<GroupSettingsManager />);
+    fireEvent.click(await screen.findByRole('tab', { name: SEARCH_AI_SUMMARY }));
+    const prompt = await screen.findByLabelText(SEARCH_SUMMARY_PROMPT);
+    await waitFor(() => expect(prompt).toHaveValue(sitePrompt));
+    expect(screen.queryByRole('button', { name: 'Edit Prompt' })).not.toBeInTheDocument();
+    fireEvent.change(prompt, { target: { value: customized } });
+    fireEvent.click(screen.getByRole('button', { name: SAVE_SETTINGS }));
+
+    await waitFor(() => expect(mockedAxios.patch).toHaveBeenCalledWith(URL_API_GROUPS_G2, {
+      search_settings: {}, summary_prompt: customized,
+    }));
+  });
+
+  test('reset clears only the named group summary override and displays the inherited prompt', async () => {
+    const current = 'Custom group prompt.';
+    const inherited = 'Default group prompt.';
+    const groups = [
+      { ...mockGroups[0], summary_prompt: current },
+      { ...mockGroups[1], summary_prompt: inherited },
+    ];
+    mockedAxios.get.mockResolvedValue({ data: groups });
+    mockedAxios.patch.mockResolvedValue({ data: groups[0] });
+
+    render(<GroupSettingsManager />);
+    fireEvent.click(await screen.findByText('Analysts'));
+    fireEvent.click(screen.getByRole('tab', { name: SEARCH_AI_SUMMARY }));
+    const prompt = screen.getByLabelText(SEARCH_SUMMARY_PROMPT);
+    expect(prompt).toHaveValue(current);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset search ai summary prompt to default' }));
+    expect(prompt).toHaveValue(inherited);
+    expect(mockedAxios.patch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: SAVE_SETTINGS }));
+
+    await waitFor(() => expect(mockedAxios.patch).toHaveBeenCalledWith('/api/groups/g1', {
+      search_settings: mockGroups[0].search_settings, summary_prompt: '',
     }));
   });
 
@@ -231,7 +287,7 @@ describe('GroupSettingsManager', () => {
   test('shows loading state initially', () => {
     mockedAxios.get.mockReturnValue(new Promise(() => {})); // Never resolves
     render(<GroupSettingsManager />);
-    expect(screen.getByText('Loading groups...')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading groups' })).toBeInTheDocument();
   });
 
   test('changing a setting marks it as overridden in save payload', async () => {
@@ -426,4 +482,14 @@ describe('GroupSettingsManager', () => {
       expect(section.getByRole('button', { name: 'Reset to default' })).toBeDisabled();
     });
   });
+});
+
+test('reopens the selected group and settings tab, including after the group list loads', async () => {
+  window.history.replaceState(null, '', '/admin?admin_page=group-settings&admin_group=g1&admin_settings=features');
+  mockedAxios.get.mockResolvedValue({ data: mockGroups });
+  render(<GroupSettingsManager />);
+  expect(await screen.findByRole('tab', { name: 'Features & Tabs' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByText('Analysts', { selector: 'label', exact: true }).querySelector('input')).toBeChecked();
+  fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
+  expect(new URLSearchParams(window.location.search).get('admin_settings')).toBe('appearance');
 });

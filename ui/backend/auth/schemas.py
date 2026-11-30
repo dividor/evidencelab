@@ -201,6 +201,7 @@ class SearchSettings(BaseModel):
     # Group Settings > LLMs: supported_llms keys that override config.json's
     # model for the search AI summary, Briefs and evaluation judging
     # (ui.backend.services.llm_choice).
+    embeddingModel: Optional[str] = None
     summaryModel: Optional[str] = None
     briefModel: Optional[str] = None
     judgeModel: Optional[str] = None
@@ -673,6 +674,17 @@ class BriefTemplateRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class EvaluationTemplateRead(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    owner_name: str | None
+    section_count: int
+    sections: list[str]
+    heading_numbers: list[str]
+    can_delete: bool
+
+
 class BriefCreate(BaseModel):
     """Payload for saving a brief.
 
@@ -732,6 +744,9 @@ class BriefRunCreate(BaseModel):
     # its text was written against.
     based_on: Optional[Dict[str, str]] = None
     run_id: Optional[str] = Field(None, max_length=100)
+    # The Brief writing rules that were off for this run, from the stream's
+    # ``done`` event (Group Settings > Brief).
+    rules_off: Optional[list[str]] = None
     question: Optional[str] = Field(None, max_length=5000)
     instruction: Optional[str] = Field(None, max_length=BRIEF_PROMPT_MAX_CHARS)
     note: Optional[str] = Field(None, max_length=2000)
@@ -744,6 +759,15 @@ class BriefRunCreate(BaseModel):
     def validate_sources(cls, v: Optional[list]) -> Optional[list]:
         return _validate_research_jsonb(v)
 
+    @field_validator("rules_off")
+    @classmethod
+    def validate_rules_off(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        from ui.backend.services.brief_rules import SWITCHABLE_KEYS
+
+        if v is not None and not set(v) <= SWITCHABLE_KEYS:
+            raise ValueError("rules_off names an unknown Brief writing rule")
+        return v
+
     def to_run(self) -> dict:
         """The run as ``brief_citations.record_run`` takes it."""
         run: dict = {
@@ -754,6 +778,7 @@ class BriefRunCreate(BaseModel):
         for key, value in (
             ("basedOn", self.based_on),
             ("runId", self.run_id),
+            ("rulesOff", self.rules_off),
             ("question", self.question),
             ("instruction", self.instruction),
             ("note", self.note),
@@ -1071,6 +1096,7 @@ class AssistantChatRequest(BaseModel):
     query: str = Field(..., max_length=5000)
     thread_id: Optional[str] = None
     data_source: Optional[str] = Field(None, max_length=255)
+    model_combo: Optional[str] = Field(None, min_length=1, max_length=255)
     assistant_model_config: Optional[AssistantModelConfig] = None
     reranker_model: Optional[str] = None
     search_settings: Optional[AssistantSearchSettings] = None

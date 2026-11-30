@@ -16,6 +16,9 @@ export interface AssistantDoneData {
   // The agent run behind this turn (the Brief stores it with a section's
   // original output, for tracing).
   runId?: string;
+  // The Brief writing rules that were off for this section (Group Settings >
+  // Brief), stored with the section's run.
+  briefRulesOff?: string[];
   // Link to the LLM trace behind this turn, when the deployment traces calls.
   trace_url?: string;
   // Informational only: the backend records usage server-side against the
@@ -88,6 +91,7 @@ interface AssistantStreamOptions {
   query: string;
   dataSource?: string;
   threadId?: string | null;
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   rerankerModel?: string | null;
   searchSettings?: AssistantSearchSettings | null;
@@ -206,6 +210,7 @@ const handleStreamedData = (
         threadId: streamedData.threadId,
         messageId: streamedData.messageId,
         runId: streamedData.runId,
+        briefRulesOff: streamedData.briefRulesOff,
         sectionWritten: streamedData.section_written,
         trace_url: streamedData.trace_url,
         usage: streamedData.usage,
@@ -317,6 +322,7 @@ const buildRequestBody = ({
   query,
   dataSource,
   threadId,
+  modelCombo,
   assistantModelConfig,
   rerankerModel,
   searchSettings,
@@ -340,6 +346,7 @@ const buildRequestBody = ({
     query,
     thread_id: threadId || undefined,
     data_source: dataSource || undefined,
+    model_combo: modelCombo || undefined,
     assistant_model_config: assistantModelConfig || undefined,
     reranker_model: rerankerModel || undefined,
     search_settings: searchSettingsBody,

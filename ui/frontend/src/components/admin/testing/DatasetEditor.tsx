@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../../WanderingSpinner';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import * as XLSX from 'xlsx-js-style';
@@ -204,7 +205,7 @@ const DatasetEditor: React.FC<DatasetEditorProps> = ({ dataset, onBack }) => {
 
   const editingCase = cases.find((c) => c.id === editingId) || null;
 
-  if (loading) return <div className="admin-loading">Loading...</div>;
+  if (loading) return <WanderingSpinner label="Loading dataset" />;
 
   return (
     <div className="admin-section testing-section">
@@ -259,7 +260,7 @@ const DatasetEditor: React.FC<DatasetEditorProps> = ({ dataset, onBack }) => {
                   className="testing-raw-toggle"
                   onClick={downloadSampleCsv}
                 >
-                  sample format
+                  Download case CSV example
                 </button>
               </div>
               <button
@@ -347,7 +348,7 @@ const DatasetEditor: React.FC<DatasetEditorProps> = ({ dataset, onBack }) => {
                       </div>
                     </td>
                     <td className="testing-cases-notes">{testCase.notes || ''}</td>
-                    <td className="testing-row-actions">
+                    <td><div className="testing-row-actions">
                       <button className="btn-sm" onClick={() => setEditingId(testCase.id)}>
                         Edit
                       </button>
@@ -357,7 +358,7 @@ const DatasetEditor: React.FC<DatasetEditorProps> = ({ dataset, onBack }) => {
                       >
                         Delete
                       </button>
-                    </td>
+                    </div></td>
                   </tr>
                 );
               })}
