@@ -12,11 +12,13 @@ from qdrant_client.http import models as qmodels
 from ui.backend.routes.search import (
     _build_docsearch_filters,
     _build_metadata_filter_condition,
-    _convert_src_fields_to_doc_ids,
     _format_document_result,
     _get_indexed_doc_ids,
-    _resolve_pg_filter_fields,
     docsearch,
+)
+from ui.backend.services.filter_resolution import (
+    convert_src_fields_to_doc_ids,
+    resolve_pg_filter_fields,
 )
 
 
@@ -480,7 +482,7 @@ def test_build_docsearch_filters_intersects_resolved_doc_id_constraint():
     mock_db = Mock()
     mock_db._search_conditions.return_value = []
 
-    # core_filters["doc_id"] is what _convert_language_to_doc_ids sets.
+    # core_filters["doc_id"] is what convert_language_to_doc_ids sets.
     result = _build_docsearch_filters("", {"doc_id": "1,3,9"}, ["1", "2", "3"], mock_db)
 
     assert _extract_has_id(result) == [
@@ -533,9 +535,10 @@ def test_resolve_pg_filter_fields_language_to_sys_language_doc_ids():
     as a doc_id constraint (not left as a Qdrant payload filter)."""
     core_filters = {"language": "en", "published_year": "2023"}
     with patch(
-        "ui.backend.routes.search.doc_ids_from_pg_field", return_value=["1", "3"]
+        "ui.backend.services.filter_resolution.doc_ids_from_pg_field",
+        return_value=["1", "3"],
     ) as mock_field:
-        _resolve_pg_filter_fields(core_filters, Mock(), "uneg")
+        resolve_pg_filter_fields(core_filters, Mock(), "uneg")
 
     # language popped → doc_id constraint set; year (Qdrant) left untouched.
     assert "language" not in core_filters
@@ -552,7 +555,7 @@ def test_resolve_pg_filter_fields_region_to_doc_ids():
     pg.fetch_doc_ids_by_region.return_value = ["2", "5"]
     core_filters = {"region": "Asia and the Pacific,Eastern and Southern Africa"}
 
-    _resolve_pg_filter_fields(core_filters, pg, "wfp")
+    resolve_pg_filter_fields(core_filters, pg, "wfp")
 
     assert "region" not in core_filters
     assert set(core_filters["doc_id"].split(",")) == {"2", "5"}
@@ -567,9 +570,10 @@ def test_resolve_pg_filter_fields_region_and_language_intersect():
     pg.fetch_doc_ids_by_region.return_value = ["2", "5", "7"]
     core_filters = {"language": "en", "region": "Asia and the Pacific"}
     with patch(
-        "ui.backend.routes.search.doc_ids_from_pg_field", return_value=["5", "7", "9"]
+        "ui.backend.services.filter_resolution.doc_ids_from_pg_field",
+        return_value=["5", "7", "9"],
     ):
-        _resolve_pg_filter_fields(core_filters, pg, "wfp")
+        resolve_pg_filter_fields(core_filters, pg, "wfp")
 
     assert set(core_filters["doc_id"].split(",")) == {"5", "7"}
 
@@ -578,13 +582,14 @@ def test_resolve_pg_filter_fields_src_field_to_jsonb_doc_ids():
     """src_* fields are resolved via the src_doc_raw_metadata JSONB column."""
     core_filters = {"src_evaluation_category": "DE", "document_type": "Activity"}
     with patch(
-        "ui.backend.routes.search.get_src_field_mapping",
+        "ui.backend.services.filter_resolution.get_src_field_mapping",
         return_value={"src_evaluation_category": "Evaluation category"},
     ):
         with patch(
-            "ui.backend.routes.search.doc_ids_from_pg_jsonb", return_value=["5", "6"]
+            "ui.backend.services.filter_resolution.doc_ids_from_pg_jsonb",
+            return_value=["5", "6"],
         ) as mock_jsonb:
-            _resolve_pg_filter_fields(core_filters, Mock(), "wfp")
+            resolve_pg_filter_fields(core_filters, Mock(), "wfp")
 
     assert "src_evaluation_category" not in core_filters
     assert set(core_filters["doc_id"].split(",")) == {"5", "6"}
@@ -594,7 +599,7 @@ def test_resolve_pg_filter_fields_src_field_to_jsonb_doc_ids():
 
 
 # ---------------------------------------------------------------------------
-# _convert_src_fields_to_doc_ids — used by BOTH /docsearch (attribute mode) and
+# convert_src_fields_to_doc_ids — used by BOTH /docsearch (attribute mode) and
 # /search (query mode). src_* values are doc-level (only sparsely stamped onto
 # chunks), so query-mode chunk search must resolve them to doc_ids rather than
 # filter the chunk payload — regression for "evaluation category × year with a
@@ -605,14 +610,14 @@ def test_resolve_pg_filter_fields_src_field_to_jsonb_doc_ids():
 def test_convert_src_fields_resolves_src_field_to_doc_id_constraint():
     core_filters = {"src_evaluation_category": "CE", "published_year": "2023"}
     with patch(
-        "ui.backend.routes.search.get_src_field_mapping",
+        "ui.backend.services.filter_resolution.get_src_field_mapping",
         return_value={"src_evaluation_category": "Evaluation category"},
     ):
         with patch(
-            "ui.backend.routes.search.doc_ids_from_pg_jsonb",
+            "ui.backend.services.filter_resolution.doc_ids_from_pg_jsonb",
             return_value=["a", "b"],
         ) as mock_jsonb:
-            _convert_src_fields_to_doc_ids(core_filters, Mock(), "wfp")
+            convert_src_fields_to_doc_ids(core_filters, Mock(), "wfp")
 
     assert "src_evaluation_category" not in core_filters
     assert set(core_filters["doc_id"].split(",")) == {"a", "b"}
@@ -626,14 +631,14 @@ def test_convert_src_fields_intersects_with_existing_doc_id():
     rather than overwriting it."""
     core_filters = {"src_evaluation_category": "CE", "doc_id": "a,b,c"}
     with patch(
-        "ui.backend.routes.search.get_src_field_mapping",
+        "ui.backend.services.filter_resolution.get_src_field_mapping",
         return_value={"src_evaluation_category": "Evaluation category"},
     ):
         with patch(
-            "ui.backend.routes.search.doc_ids_from_pg_jsonb",
+            "ui.backend.services.filter_resolution.doc_ids_from_pg_jsonb",
             return_value=["b", "c", "d"],
         ):
-            _convert_src_fields_to_doc_ids(core_filters, Mock(), "wfp")
+            convert_src_fields_to_doc_ids(core_filters, Mock(), "wfp")
 
     assert set(core_filters["doc_id"].split(",")) == {"b", "c"}
 
@@ -641,17 +646,20 @@ def test_convert_src_fields_intersects_with_existing_doc_id():
 def test_convert_src_fields_empty_resolution_yields_no_match():
     """When a src_* value matches no documents, the filter must collapse to the
     no-match sentinel (return nothing) rather than be dropped (return all)."""
-    from ui.backend.routes.search import _NO_MATCH_DOC_ID
+    from ui.backend.services.filter_resolution import NO_MATCH_DOC_ID
 
     core_filters = {"src_evaluation_category": "ZZ"}
     with patch(
-        "ui.backend.routes.search.get_src_field_mapping",
+        "ui.backend.services.filter_resolution.get_src_field_mapping",
         return_value={"src_evaluation_category": "Evaluation category"},
     ):
-        with patch("ui.backend.routes.search.doc_ids_from_pg_jsonb", return_value=[]):
-            _convert_src_fields_to_doc_ids(core_filters, Mock(), "wfp")
+        with patch(
+            "ui.backend.services.filter_resolution.doc_ids_from_pg_jsonb",
+            return_value=[],
+        ):
+            convert_src_fields_to_doc_ids(core_filters, Mock(), "wfp")
 
-    assert core_filters["doc_id"] == _NO_MATCH_DOC_ID
+    assert core_filters["doc_id"] == NO_MATCH_DOC_ID
 
 
 def test_convert_src_fields_leaves_non_src_and_unmapped_fields_untouched():
@@ -661,11 +669,13 @@ def test_convert_src_fields_leaves_non_src_and_unmapped_fields_untouched():
         "src_unmapped": "X",
     }
     with patch(
-        "ui.backend.routes.search.get_src_field_mapping",
+        "ui.backend.services.filter_resolution.get_src_field_mapping",
         return_value={"src_evaluation_category": "Evaluation category"},
     ):
-        with patch("ui.backend.routes.search.doc_ids_from_pg_jsonb") as mock_jsonb:
-            _convert_src_fields_to_doc_ids(core_filters, Mock(), "wfp")
+        with patch(
+            "ui.backend.services.filter_resolution.doc_ids_from_pg_jsonb"
+        ) as mock_jsonb:
+            convert_src_fields_to_doc_ids(core_filters, Mock(), "wfp")
 
     # No configured mapping for src_unmapped → left as-is, no doc_id added.
     mock_jsonb.assert_not_called()
@@ -697,7 +707,7 @@ async def test_docsearch_language_filter_resolves_to_doc_ids(mock_pg):
                 mock_threadpool.side_effect = lambda func, **kwargs: func(**kwargs)
                 # English resolves (via sys_language) to documents 1 and 3.
                 with patch(
-                    "ui.backend.routes.search.doc_ids_from_pg_field",
+                    "ui.backend.services.filter_resolution.doc_ids_from_pg_field",
                     return_value=["1", "3"],
                 ):
                     result = await docsearch(
