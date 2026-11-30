@@ -6,12 +6,12 @@ import logging
 import os
 import secrets
 from typing import Literal, Optional, TypeGuard
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
-from fastapi_users.jwt import decode_jwt
+from fastapi_users.jwt import JWT_ALGORITHM, decode_jwt
 from fastapi_users.router.oauth import STATE_TOKEN_AUDIENCE, generate_state_token
 
 from ui.backend.auth.models import User
@@ -102,7 +102,8 @@ def _resolve_post_login_redirect(state: Optional[str]) -> str:
 # S256 challenge in the signed state; /callback goes on only when the cookie it
 # receives matches the state, then sends the verifier with the code, so the
 # provider checks it as well. The cookie is httpOnly and is sent only to the
-# callback path.
+# callback path. A callback it does not match starts a new sign-in instead (see
+# _RETRY_CLAIM).
 _OAUTH_FLOW_COOKIE = "evidencelab_oauth_flow"
 # How long a sign-in may take, from /authorize to /callback.
 _OAUTH_FLOW_SECONDS = 600
@@ -115,31 +116,83 @@ def _pkce_challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
-def _invalid_sign_in() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST, detail="OAUTH_INVALID_STATE"
-    )
+# A sign-in the callback refuses starts again by itself, once (see
+# _SignInFlow.after_refusal), with the account picker, instead of showing an
+# error page. It is refused when the person picks their account more than
+# _OAUTH_FLOW_SECONDS after the trip started, or when another tab started a
+# newer sign-in, since the browser holds one flow cookie. The web app makes both
+# rare: after a timeout it goes to the provider only once the person is back.
+# The new sign-in's state carries this claim, so a second refusal stops instead
+# of going round.
+_RETRY_CLAIM = "retry"
+# Added to the app's address when the second try is refused too. The sign-in
+# screen then says the sign-in could not be finished and shows its button.
+_SIGN_IN_FAILED = "sign_in=failed"
+
+
+class _RefusedSignIn(Exception):
+    """The callback cannot finish this sign-in; REASON says why, for the log."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
 
 
 def _checked_sign_in(state: Optional[str], verifier: Optional[str]) -> str:
     """VERIFIER, once STATE is ours, unexpired, and was issued with it.
 
-    Raises a 400 unless the state token decodes with the OAuth state audience
-    and carries the challenge of the verifier this browser holds, so a sign-in
-    started elsewhere cannot be finished here.
+    Raises _RefusedSignIn unless the state token decodes with the OAuth state
+    audience and carries the challenge of the verifier this browser holds, so a
+    sign-in started elsewhere cannot be finished here.
     """
-    if not state or not verifier:
-        raise _invalid_sign_in()
+    if not state:
+        raise _RefusedSignIn("no state")
     try:
         state_data = decode_jwt(state, AUTH_SECRET, [STATE_TOKEN_AUDIENCE])
+    except jwt.ExpiredSignatureError:
+        raise _RefusedSignIn("state expired")
     except jwt.PyJWTError:
-        raise _invalid_sign_in()
+        raise _RefusedSignIn("state not issued by this site")
+    if not verifier:
+        raise _RefusedSignIn("no sign-in cookie")
     challenge = state_data.get("challenge")
     if not isinstance(challenge, str) or not secrets.compare_digest(
         challenge, _pkce_challenge(verifier)
     ):
-        raise _invalid_sign_in()
+        raise _RefusedSignIn("state belongs to another sign-in")
     return verifier
+
+
+def _signed_state(state: Optional[str]) -> Optional[dict]:
+    """STATE's claims if this site signed it for a sign-in, expired or not."""
+    if not state:
+        return None
+    try:
+        return jwt.decode(
+            state,
+            AUTH_SECRET,
+            audience=[STATE_TOKEN_AUDIENCE],
+            algorithms=[JWT_ALGORITHM],
+            options={"verify_exp": False},
+        )
+    except jwt.PyJWTError:
+        return None
+
+
+def _signed_return_to(claims: Optional[dict]) -> Optional[str]:
+    """The safe return path in signed state CLAIMS, if there is one."""
+    return_to = claims.get("return_to") if claims else None
+    if isinstance(return_to, str) and _is_safe_return_to(return_to):
+        return return_to
+    return None
+
+
+def _sign_in_failed_url(return_to: Optional[str]) -> str:
+    """The app's address for RETURN_TO, marked to say the sign-in failed."""
+    target = _APP_BASE_URL.rstrip("/") + (return_to or "/")
+    parts = urlsplit(target)
+    query = f"{parts.query}&{_SIGN_IN_FAILED}" if parts.query else _SIGN_IN_FAILED
+    return urlunsplit(parts._replace(query=query))
 
 
 # When DISABLE_EMAIL_LOGIN is true, email/password login and registration
@@ -254,6 +307,98 @@ async def refresh_session(
 # ---------------------------------------------------------------------------
 
 
+class _SignInFlow:
+    """One provider's sign-ins: the flow cookie, new sign-ins, and refusals."""
+
+    def __init__(self, oauth_client, provider_name: str):
+        self.oauth_client = oauth_client
+        self.provider_name = provider_name
+        self.callback_url = f"{_OAUTH_CALLBACK_BASE}/auth/{provider_name}/callback"
+        # The browser-facing path of the callback (behind /api in production).
+        self.callback_path = urlparse(self.callback_url).path
+
+    def set_cookie(self, response: Response, verifier: str) -> None:
+        response.set_cookie(
+            _OAUTH_FLOW_COOKIE,
+            verifier,
+            max_age=_OAUTH_FLOW_SECONDS,
+            path=self.callback_path,
+            secure=_AUTH_COOKIE_SECURE,
+            httponly=True,
+            samesite="lax",
+        )
+
+    def clear_cookie(self, response: Response) -> None:
+        response.delete_cookie(
+            _OAUTH_FLOW_COOKIE,
+            path=self.callback_path,
+            secure=_AUTH_COOKIE_SECURE,
+            httponly=True,
+            samesite="lax",
+        )
+
+    async def start(
+        self,
+        return_to: Optional[str],
+        prompt: Optional[str] = None,
+        retry: bool = False,
+    ) -> tuple[str, str]:
+        """A new sign-in: the provider's address and the verifier to keep."""
+        verifier = secrets.token_urlsafe(64)
+        challenge = _pkce_challenge(verifier)
+        state_data: dict = {"challenge": challenge}
+        if _is_safe_return_to(return_to):
+            state_data["return_to"] = return_to
+        if retry:
+            state_data[_RETRY_CLAIM] = True
+        state = generate_state_token(
+            state_data, AUTH_SECRET, lifetime_seconds=_OAUTH_FLOW_SECONDS
+        )
+        # httpx-oauth's Microsoft client drops code_challenge arguments, so the
+        # challenge goes in as extra parameters, which both clients pass on.
+        extras_params = {"code_challenge": challenge, "code_challenge_method": "S256"}
+        if prompt:
+            extras_params["prompt"] = prompt
+        authorization_url = await self.oauth_client.get_authorization_url(
+            self.callback_url, state, extras_params=extras_params
+        )
+        return authorization_url, verifier
+
+    async def after_refusal(
+        self, reason: str, state: Optional[str]
+    ) -> RedirectResponse:
+        """Start the sign-in again, or after a second refusal, give up.
+
+        Either way the browser goes on: to the provider, or back to the app
+        with the _SIGN_IN_FAILED mark. The return path is kept when this site
+        signed the refused state, even if it has expired.
+        """
+        claims = _signed_state(state)
+        return_to = _signed_return_to(claims)
+        if claims and claims.get(_RETRY_CLAIM):
+            logger.warning(
+                "OAuth %s sign-in refused again (%s); asking the person to sign in",
+                self.provider_name,
+                reason,
+            )
+            redirect = RedirectResponse(
+                url=_sign_in_failed_url(return_to), status_code=302
+            )
+            self.clear_cookie(redirect)
+            return redirect
+        logger.info(
+            "OAuth %s sign-in refused (%s); starting a new one",
+            self.provider_name,
+            reason,
+        )
+        authorization_url, verifier = await self.start(
+            return_to, prompt="select_account", retry=True
+        )
+        redirect = RedirectResponse(url=authorization_url, status_code=302)
+        self.set_cookie(redirect, verifier)
+        return redirect
+
+
 def _make_oauth_router(oauth_client, provider_name: str):
     """Create an OAuth router that sets a cookie and redirects to the app.
 
@@ -271,11 +416,13 @@ def _make_oauth_router(oauth_client, provider_name: str):
     then shows its account picker instead of signing in an account it already
     knows without asking. The app asks for it after someone signs out or their
     session times out. Any other value is refused.
+
+    A callback that cannot finish the sign-in starts a new one, once (see
+    _RETRY_CLAIM). It asks for the account picker too, so nothing signs the
+    person back in without them choosing an account.
     """
     oauth_router = APIRouter()
-    callback_url = f"{_OAUTH_CALLBACK_BASE}/auth/{provider_name}/callback"
-    # The browser-facing path of the callback (behind /api in production).
-    callback_path = urlparse(callback_url).path
+    flow = _SignInFlow(oauth_client, provider_name)
 
     # --- /authorize --------------------------------------------------------
     @oauth_router.get("/authorize")
@@ -284,31 +431,8 @@ def _make_oauth_router(oauth_client, provider_name: str):
         return_to: Optional[str] = Query(None),
         prompt: Optional[Literal["select_account"]] = Query(None),
     ):
-        verifier = secrets.token_urlsafe(64)
-        challenge = _pkce_challenge(verifier)
-        state_data = {"challenge": challenge}
-        if _is_safe_return_to(return_to):
-            state_data["return_to"] = return_to
-        state = generate_state_token(
-            state_data, AUTH_SECRET, lifetime_seconds=_OAUTH_FLOW_SECONDS
-        )
-        # httpx-oauth's Microsoft client drops code_challenge arguments, so the
-        # challenge goes in as extra parameters, which both clients pass on.
-        extras_params = {"code_challenge": challenge, "code_challenge_method": "S256"}
-        if prompt:
-            extras_params["prompt"] = prompt
-        authorization_url = await oauth_client.get_authorization_url(
-            callback_url, state, extras_params=extras_params
-        )
-        response.set_cookie(
-            _OAUTH_FLOW_COOKIE,
-            verifier,
-            max_age=_OAUTH_FLOW_SECONDS,
-            path=callback_path,
-            secure=_AUTH_COOKIE_SECURE,
-            httponly=True,
-            samesite="lax",
-        )
+        authorization_url, verifier = await flow.start(return_to, prompt)
+        flow.set_cookie(response, verifier)
         return {"authorization_url": authorization_url}
 
     # --- /callback ---------------------------------------------------------
@@ -320,10 +444,15 @@ def _make_oauth_router(oauth_client, provider_name: str):
         user_manager=Depends(get_user_manager),
         strategy=Depends(cookie_backend.get_strategy),
     ):
-        verifier = _checked_sign_in(state, request.cookies.get(_OAUTH_FLOW_COOKIE))
+        try:
+            verifier = _checked_sign_in(state, request.cookies.get(_OAUTH_FLOW_COOKIE))
+        except _RefusedSignIn as refused:
+            return await flow.after_refusal(refused.reason, state)
         # Exchange code for token; the provider checks the verifier too.
         try:
-            token = await oauth_client.get_access_token(code, callback_url, verifier)
+            token = await oauth_client.get_access_token(
+                code, flow.callback_url, verifier
+            )
         except Exception as exc:
             logger.warning(
                 "OAuth %s token exchange failed: %s",
@@ -384,13 +513,7 @@ def _make_oauth_router(oauth_client, provider_name: str):
             if header_name.lower() == b"set-cookie":
                 redirect.raw_headers.append((header_name, header_value))
         # Each sign-in's cookie is used once.
-        redirect.delete_cookie(
-            _OAUTH_FLOW_COOKIE,
-            path=callback_path,
-            secure=_AUTH_COOKIE_SECURE,
-            httponly=True,
-            samesite="lax",
-        )
+        flow.clear_cookie(redirect)
 
         return redirect
 

@@ -1,13 +1,18 @@
 import {
   accountPickRequested,
+  acknowledgeSignInFailure,
   autoSignInPaused,
   checkedSignInAddress,
   holdSignInUntilSignedOut,
   onlyOAuthProvider,
   pauseAutoSignIn,
   pickAccountNextTime,
+  pickAccountWhenBack,
   resumeAutoSignIn,
+  signInFailedHere,
   startOAuthSignIn,
+  waitsForPersonToReturn,
+  whenPersonReturns,
 } from '../oauthSignIn';
 
 const MICROSOFT_PAGE =
@@ -73,6 +78,117 @@ describe('pauseAutoSignIn / pickAccountNextTime / resumeAutoSignIn', () => {
     pauseAutoSignIn();
     expect(autoSignInPaused()).toBe(true);
     expect(accountPickRequested()).toBe(false);
+  });
+
+  it('asks for the account picker, once the person is back, until resumed', () => {
+    pickAccountWhenBack();
+    expect(accountPickRequested()).toBe(true);
+    expect(waitsForPersonToReturn()).toBe(true);
+    expect(autoSignInPaused()).toBe(false);
+    resumeAutoSignIn();
+    expect(waitsForPersonToReturn()).toBe(false);
+  });
+
+  it('does not wait after someone signs out in this tab', () => {
+    pickAccountNextTime();
+    expect(waitsForPersonToReturn()).toBe(false);
+  });
+});
+
+describe('whenPersonReturns', () => {
+  let stop: () => void = () => {};
+  const back = jest.fn();
+  const move = (x: number, y: number) =>
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
+
+  beforeEach(() => {
+    back.mockClear();
+    stop = whenPersonReturns(back);
+  });
+
+  afterEach(() => stop());
+
+  it.each(['keydown', 'mousedown', 'touchstart', 'wheel', 'focus'])(
+    'counts %s as the person being back',
+    (name) => {
+      window.dispatchEvent(new Event(name));
+      expect(back).toHaveBeenCalled();
+    },
+  );
+
+  it('counts the tab becoming visible', () => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(back).toHaveBeenCalled();
+  });
+
+  it('does not count the tab being hidden', () => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(back).not.toHaveBeenCalled();
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  });
+
+  it('counts the mouse moving', () => {
+    move(100, 100);
+    move(110, 100);
+    expect(back).toHaveBeenCalled();
+  });
+
+  it('does not count mouse-move events at the same place, which pages get when nobody is there', () => {
+    move(100, 100);
+    move(100, 100);
+    move(103, 102);
+    expect(back).not.toHaveBeenCalled();
+  });
+
+  it('stops listening when told to', () => {
+    stop();
+    window.dispatchEvent(new Event('keydown'));
+    expect(back).not.toHaveBeenCalled();
+  });
+});
+
+describe('signInFailedHere / acknowledgeSignInFailure', () => {
+  const openAt = (address: string) => window.history.replaceState(null, '', address);
+  const address = () => window.location.pathname + window.location.search + window.location.hash;
+
+  beforeEach(() => window.sessionStorage.clear());
+  afterAll(() => openAt('/'));
+
+  it('sees the mark the server adds when it gave up on a sign-in', () => {
+    openAt('/search?q=meals&sign_in=failed');
+    expect(signInFailedHere()).toBe(true);
+  });
+
+  it('sees no mark on an ordinary address', () => {
+    openAt('/search?q=sign_in');
+    expect(signInFailedHere()).toBe(false);
+  });
+
+  it('takes the mark out and leaves the rest of the address exactly as it was', () => {
+    openAt('/search?q=school%20meals&page=2&sign_in=failed#results');
+
+    acknowledgeSignInFailure();
+
+    expect(address()).toBe('/search?q=school%20meals&page=2#results');
+    expect(signInFailedHere()).toBe(false);
+  });
+
+  it('leaves no question mark when the mark was all the query held', () => {
+    openAt('/brief?sign_in=failed');
+
+    acknowledgeSignInFailure();
+
+    expect(address()).toBe('/brief');
+  });
+
+  it('pauses the trip to the provider, so the button shows', () => {
+    openAt('/?sign_in=failed');
+
+    acknowledgeSignInFailure();
+
+    expect(autoSignInPaused()).toBe(true);
   });
 });
 
