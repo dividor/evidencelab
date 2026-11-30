@@ -644,7 +644,6 @@ const STATIC_FILTER_OPTIONS: Record<string, string[]> = {
     'assistant-basic',
     'assistant-deep-research',
     'brief',
-    'highlight',
     'evaluation',
     'mcp-assistant',
     'a2a-assistant',

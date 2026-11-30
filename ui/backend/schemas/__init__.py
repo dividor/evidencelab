@@ -118,9 +118,8 @@ class UnifiedHighlightRequest(BaseModel):
     semantic_threshold: float = 0.4
     min_sentence_length_ratio: float = 1.5
     semantic_model_config: Optional[SummaryModelConfig] = None
-    # Current search context so semantic-highlight LLM usage can be recorded
-    # server-side (one accumulating 'highlight' activity row per search).
-    search_id: Optional[str] = None
+    # The browser session, so the LLM usage of a visitor who is not signed in
+    # is added to that visitor's total for the day.
     session_id: Optional[str] = None
 
 
