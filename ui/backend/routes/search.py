@@ -1,7 +1,7 @@
 import asyncio
 import os
 import time
-from typing import Annotated, Any, Dict, List, Optional, Union
+from typing import Annotated, Any, Dict, List, Optional, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -13,6 +13,7 @@ from pipeline.db import (
     get_taxonomy_filter_fields,
     resolve_data_source,
 )
+from pipeline.db.moderation import exclude_hidden
 from pipeline.utilities.text_cleaning import clean_text
 from ui.backend.auth.optional_user import optional_session, resolve_optional_user
 from ui.backend.routes.highlight import infer_paragraphs_from_bboxes
@@ -981,6 +982,26 @@ def _format_document_result(
 DOCSEARCH_DEFAULT_LIMIT = 50000
 
 
+def count_matching_documents(*, core_filters, source, db, pg) -> Tuple[int, int]:
+    """Searchable documents matching ``core_filters``, and how many there are in
+    all, using the same filters as /docsearch. Hidden documents don't count."""
+    indexed_doc_ids = _get_indexed_doc_ids(pg, source)
+    if not indexed_doc_ids:
+        return 0, 0
+
+    def count(filters: Dict[str, Any]) -> int:
+        combined = _build_docsearch_filters("", filters, indexed_doc_ids, db)
+        return db.client.count(
+            collection_name=db.documents_collection,
+            count_filter=exclude_hidden(combined),
+            exact=True,
+        ).count
+
+    filters = dict(core_filters)
+    resolve_docsearch_filters(filters, db, pg, source)
+    return count(filters), count({})
+
+
 def find_document_points(*, q, limit, core_filters, source, db, pg):
     """Select indexed document hits using the same filters as /docsearch."""
     indexed_doc_ids = _get_indexed_doc_ids(pg, source)
@@ -1139,6 +1160,10 @@ async def get_facets(
     q: Optional[str] = Query(
         None, description="Search query to filter facets by search results"
     ),
+    count_documents: bool = Query(
+        False,
+        description="Also count the searchable documents matching these filters",
+    ),
 ):
     """
     Get facet counts for all filterable fields.
@@ -1164,6 +1189,7 @@ async def get_facets(
             language,
         )
         add_dynamic_filters(core_filters, request.query_params, source)
+        selected = {k: v for k, v in core_filters.items() if v is not None}
         # Country/theme/… payloads may be "; "-joined; match the joined values too.
         await run_in_threadpool(
             expand_multivalue_filters,
@@ -1214,7 +1240,7 @@ async def get_facets(
             )
 
         build_needed_fields(filter_fields_config, source)
-        return await run_in_threadpool(
+        facets = await run_in_threadpool(
             read_filter_facets,
             source=source,
             db=db,
@@ -1222,6 +1248,15 @@ async def get_facets(
             fields=filter_fields_config,
             core_filters=core_filters,
         )
+        if count_documents:
+            facets.matching_documents, facets.total_documents = await run_in_threadpool(
+                count_matching_documents,
+                core_filters=selected,
+                source=source,
+                db=db,
+                pg=pg,
+            )
+        return facets
 
     except ValueError as e:
         logger.error(f"Facets validation error: {e}")

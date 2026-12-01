@@ -98,6 +98,9 @@ export interface ExportOptions {
   // the document's only References section: the grouped list the search
   // export embeds under its prose is not added.
   referenceList?: ReferenceListLayout;
+  /** A brief's sources: the search filters its research was limited to, as
+   *  labels ("Country: Benin"). Printed on the cover when there are any. */
+  sources?: string[];
   /** Cover-page document title (default "Evidence Lab — Search Export").
    *  The Brief export passes "AI-generated Research Brief". */
   documentTitle?: string;
@@ -780,12 +783,21 @@ const buildCoverParagraphs = (
   if (opts.dataSource) meta.push(`Dataset: ${opts.dataSource}`);
   meta.push(`Results: ${opts.results.length}`);
   meta.push(`Generated: ${now.toISOString().replace('T', ' ').slice(0, 16)} UTC`);
+  const sourcesLine = opts.sources?.length ? `Sources: ${opts.sources.join('; ')}` : null;
   children.push(
     new Paragraph({
       children: [new TextRun({ text: meta.join('  ·  '), size: 20, color: '555555' })],
-      spacing: { after: opts.infoBox ? 120 : 360 },
+      spacing: { after: sourcesLine ? 60 : opts.infoBox ? 120 : 360 },
     }),
   );
+  if (sourcesLine) {
+    children.push(
+      new Paragraph({
+        children: [new TextRun({ text: sourcesLine, size: 20, color: '555555' })],
+        spacing: { after: opts.infoBox ? 120 : 360 },
+      }),
+    );
+  }
   if (opts.infoBox && opts.infoBox.trim()) {
     // A single bordered, lightly-shaded paragraph reads as a call-out box.
     const side = { style: BorderStyle.SINGLE, size: 6, color: 'E0C36A', space: 8 };

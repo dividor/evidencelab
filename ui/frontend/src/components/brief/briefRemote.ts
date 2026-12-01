@@ -37,6 +37,11 @@ export const remoteToRead = (remote: RemoteBrief): BriefContentRead => ({
   query: remote.query || remote.content.query || '',
   voiceId: remote.voice_profile_id,
   versionCount: remote.version_count,
+  sourceFilterInfo: {
+    labels: remote.source_filter_labels ?? [],
+    problems: remote.source_filter_problems ?? [],
+    otherSources: remote.sections_with_other_sources ?? [],
+  },
 });
 
 /**

@@ -747,6 +747,9 @@ class BriefRunCreate(BaseModel):
     # The Brief writing rules that were off for this run, from the stream's
     # ``done`` event (Group Settings > Brief).
     rules_off: Optional[list[str]] = None
+    # The brief's sources (search filters) this run was written with, as the
+    # labels the stream's ``done`` event reported. None or empty: none.
+    source_filters: Optional[list[str]] = Field(None, max_length=40)
     question: Optional[str] = Field(None, max_length=5000)
     instruction: Optional[str] = Field(None, max_length=BRIEF_PROMPT_MAX_CHARS)
     note: Optional[str] = Field(None, max_length=2000)
@@ -758,6 +761,13 @@ class BriefRunCreate(BaseModel):
     @classmethod
     def validate_sources(cls, v: Optional[list]) -> Optional[list]:
         return _validate_research_jsonb(v)
+
+    @field_validator("source_filters")
+    @classmethod
+    def validate_source_filters(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        if v is not None and any(len(label) > 2000 for label in v):
+            raise ValueError("source_filters labels are at most 2,000 characters")
+        return v
 
     @field_validator("rules_off")
     @classmethod
@@ -779,6 +789,7 @@ class BriefRunCreate(BaseModel):
             ("basedOn", self.based_on),
             ("runId", self.run_id),
             ("rulesOff", self.rules_off),
+            ("sourceFilters", self.source_filters),
             ("question", self.question),
             ("instruction", self.instruction),
             ("note", self.note),
@@ -867,6 +878,13 @@ class BriefCommentRead(BaseModel):
     updated_at: datetime
 
 
+class BriefSourceFilterProblem(BaseModel):
+    """A saved filter field this library no longer has (or a malformed one)."""
+
+    field: str
+    message: str
+
+
 class BriefRead(BaseModel):
     """Full brief returned by read endpoints."""
 
@@ -882,6 +900,12 @@ class BriefRead(BaseModel):
     shared_with: List[BriefShareTarget] = []
     # Number of whole-brief versions, for the Document History link.
     version_count: int = 0
+    # The brief's sources as display labels, and the saved filter fields this
+    # library no longer has (research refuses to run until they are removed).
+    source_filter_labels: List[str] = []
+    source_filter_problems: List[BriefSourceFilterProblem] = []
+    # Sections whose current text was written with other sources than these.
+    sections_with_other_sources: List[str] = []
     created_at: datetime
     updated_at: datetime
 
@@ -1088,6 +1112,9 @@ class BriefSurveyPrompt(BaseModel):
 
     topic: str = Field(..., min_length=1, max_length=BRIEF_TOPIC_MAX_CHARS)
     instructions: Optional[str] = Field(None, max_length=BRIEF_PROMPT_MAX_CHARS)
+    # The new brief's sources (search filters), checked by the API as when the
+    # brief is saved; the brief doesn't exist yet when its outline is drafted.
+    source_filters: Optional[dict] = None
 
 
 class AssistantChatRequest(BaseModel):
@@ -1137,6 +1164,10 @@ class AssistantChatRequest(BaseModel):
     # Brief only: the survey before an outline. As with ``brief_section``, the
     # API writes the prompt and ``query`` stays a short label (the topic).
     brief_survey: Optional[BriefSurveyPrompt] = None
+    # Brief section research only: the saved brief. The API applies that
+    # brief's sources (search filters), read from the stored brief, never
+    # from the page.
+    brief_id: Optional[uuid.UUID] = None
 
 
 class ThreadRenameRequest(BaseModel):

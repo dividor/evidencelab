@@ -34,6 +34,8 @@ export interface RunPayload {
   runId?: string;
   // The Brief writing rules that were off for this run.
   rulesOff?: string[];
+  // The brief's sources this run was written with, as the API labelled them.
+  sourceFilters?: string[];
   question?: string;
   instruction?: string;
   note?: string;
@@ -48,6 +50,7 @@ const runBody = (run: RunPayload) => ({
   based_on: run.basedOn ?? null,
   run_id: run.runId ?? null,
   rules_off: run.rulesOff ?? null,
+  source_filters: run.sourceFilters ?? null,
   question: run.question ?? null,
   instruction: run.instruction ?? null,
   note: run.note ?? null,

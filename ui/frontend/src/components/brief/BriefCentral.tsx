@@ -20,6 +20,7 @@ import { filterBriefs } from './briefSearch';
 import { BriefListItem, BriefTemplate, VoiceProfile } from './briefTypes';
 import { CentralTab, UseBriefCentralReturn } from './useBriefCentral';
 import { WanderingSpinner } from '../WanderingSpinner';
+import { SourceSelection } from './briefSources';
 
 /**
  * Brief Central — the Brief tab's landing page. Four tabs: the user's briefs,
@@ -365,6 +366,10 @@ interface BriefCentralProps {
   onCreateBrief: (args: NewBriefSubmit) => void;
   // The team's default section length for a new brief (null = no target).
   defaultTargetWords?: number | null;
+  // The library a new brief's sources filter (signed-in briefs only).
+  sourcesDataSource?: string | null;
+  // The filters set on the Search page, offered for a new brief's sources.
+  searchSelection?: SourceSelection | null;
 }
 
 export const BriefCentral: React.FC<BriefCentralProps> = ({
@@ -372,6 +377,8 @@ export const BriefCentral: React.FC<BriefCentralProps> = ({
   onOpenBrief,
   onCreateBrief,
   defaultTargetWords,
+  sourcesDataSource,
+  searchSelection,
 }) => {
   const [modal, setModal] = useState<'new' | 'template' | 'voice' | 'share' | 'library-share' | null>(
     null,
@@ -525,6 +532,8 @@ export const BriefCentral: React.FC<BriefCentralProps> = ({
           voices={central.voices}
           initialTemplateId={newTemplateId}
           defaultTargetWords={defaultTargetWords}
+          sourcesDataSource={sourcesDataSource}
+          searchSelection={searchSelection}
           onSubmit={submitNew}
           onClose={() => setModal(null)}
         />

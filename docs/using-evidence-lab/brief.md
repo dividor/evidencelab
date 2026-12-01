@@ -37,6 +37,22 @@ When an outline is generated, the brief name and headings are capitalised automa
 
 To see what the survey searched for, click **Outline analysis** under the title — it lists the queries run and the sources read. Use the **×** to close it.
 
+#### Choosing sources
+
+A signed-in brief can be limited to some of the library's reports: its **sources**. They are the same filters as the Search page, such as Country, Year Published, Document Type or Organization. The outline survey and every section's research then search only the reports that match.
+
+- **When you create a brief:** in the **New brief** dialog, click **Choose sources**. The dialog shows the library's filters with their counts, and how many reports match, for example "4 of 332 reports match". Click **Use these sources**. **Use my current Search filters** starts from the filters you set on the Search page.
+- **Later:** the line under the brief's title shows its sources, or "All reports" when it has none. Click **Edit sources** to change them. Sections already written keep their text; each one written with different sources says so under its heading, until you research it again.
+- **Years** are ticked one by one, as on the Search page; consecutive years show as a span, such as "Year Published: 2022–2026". A filter field that holds numbers can take a from–to range instead.
+
+Sources decide which reports can be found, not what is relevant. A country filter also includes reports that cover several countries, one of them that country, so keep relevance in the section prompts (for example "only evidence directly relevant to Benin").
+
+Sources use the library's filter fields as they are when research runs. If the library stops offering a field a brief uses, the line under the title marks it in red, and research doesn't run until you click **Remove** or choose another field. The brief is never researched over the whole library without you knowing.
+
+The free-text **Document title** search isn't offered as a source. A brief kept in your browser only (signed out) has no sources.
+
+The Word export lists a brief's sources on its cover.
+
 ---
 
 ### 2. Build and edit the outline (Contents)

@@ -1166,6 +1166,13 @@
   font-size: 20px;
   cursor: pointer;
   line-height: 1;
+  /* At least 24 x 24 px, so it is easy to tap. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
 }
 .brief-modal-empty {
   padding: 44px 22px;
@@ -4148,3 +4155,153 @@ button.citation-unmatched { cursor: pointer; }
 .missing-citation-result h4, .missing-citation-result .missing-citation-numbers { margin: 0 0 .25rem; }
 .missing-citation-result summary { cursor: pointer; color: var(--brand-accent); }
 .missing-citation-result .brief-fact-excerpt { padding: .65rem 0 0; }
+
+/* ---- Brief sources (search filters every section is limited to) ---- */
+.brief-sources-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+
+.brief-sources-line-label {
+  color: var(--brand-text-secondary);
+  font-weight: 600;
+}
+
+.brief-sources-all {
+  color: var(--brand-text-secondary);
+}
+
+.brief-sources-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-filter-active-bg);
+  color: var(--color-filter-active-text);
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.brief-sources-chip-problem {
+  background: rgba(239, 68, 68, 0.1);
+  color: #a61b1b;
+  text-decoration: line-through;
+}
+
+.brief-sources-problem {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: var(--radius-md);
+  color: #8a1c1c;
+}
+
+.brief-sources-problem-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.brief-section-other-sources {
+  margin: 2px 0 8px;
+  font-size: 12.5px;
+  color: var(--brand-text-secondary);
+}
+
+.brief-sources-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.brief-sources-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.brief-sources-from-search {
+  margin-top: 6px;
+  min-height: 24px;
+}
+
+/* Text buttons in the sources line and dialog: at least 24 px tall to tap. */
+.brief-sources-line .clear-filters-link,
+.brief-sources-selected .clear-filters-link {
+  min-height: 24px;
+  padding: 0 2px;
+}
+
+.brief-sources-overlay {
+  z-index: 160;
+}
+
+/* Header, a scrolling list of filters, and a footer that stays in view. */
+.brief-sources-dialog {
+  max-width: 640px;
+  width: 100%;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.brief-sources-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.brief-sources-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.brief-sources-actions {
+  flex-shrink: 0;
+  justify-content: flex-end;
+  margin-top: 0;
+  padding: 12px 22px;
+  border-top: 1px solid var(--brand-border-light);
+  background: var(--brand-surface);
+}
+
+/* On a phone the count takes its own line, with both buttons below it. */
+@media (max-width: 480px) {
+  .brief-sources-count {
+    flex-basis: 100%;
+  }
+}
+
+.brief-sources-count {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--brand-text-secondary);
+}
+
+.brief-sources-error {
+  color: #a61b1b;
+  font-size: 13px;
+}
+
+.brief-btn.brief-btn-sm {
+  padding: 4px 10px;
+  min-height: 28px;
+  font-size: 13px;
+}

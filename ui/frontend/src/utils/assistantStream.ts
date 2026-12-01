@@ -2,6 +2,7 @@ import { API_KEY } from '../config';
 import { getSessionId } from '../hooks/useActivityLogging';
 import { SummaryModelConfig, SourceReference, SearchToolCall } from '../types/api';
 import { SearchSettings } from '../types/auth';
+import type { BriefSourceFilters } from '../components/brief/briefTypes';
 
 export interface AssistantUsage {
   llm_model?: string;
@@ -19,6 +20,9 @@ export interface AssistantDoneData {
   // The Brief writing rules that were off for this section (Group Settings >
   // Brief), stored with the section's run.
   briefRulesOff?: string[];
+  // The brief's sources (search filters) this section was written with, as
+  // the API labels them; stored with the section's run.
+  briefSourceFilters?: string[];
   // Link to the LLM trace behind this turn, when the deployment traces calls.
   trace_url?: string;
   // Informational only: the backend records usage server-side against the
@@ -84,6 +88,8 @@ export interface BriefSectionPrompt {
 export interface BriefSurveyPrompt {
   topic: string;
   instructions?: string;
+  // The new brief's sources; the API checks them as when the brief is saved.
+  source_filters?: BriefSourceFilters;
 }
 
 interface AssistantStreamOptions {
@@ -117,6 +123,8 @@ interface AssistantStreamOptions {
   // `query` is then the section heading.
   briefSection?: BriefSectionPrompt | null;
   briefSurvey?: BriefSurveyPrompt | null;
+  // Section research for a saved brief: the API applies that brief's sources.
+  briefId?: string | null;
   handlers: AssistantStreamHandlers;
   signal?: AbortSignal;
 }
@@ -211,6 +219,7 @@ const handleStreamedData = (
         messageId: streamedData.messageId,
         runId: streamedData.runId,
         briefRulesOff: streamedData.briefRulesOff,
+        briefSourceFilters: streamedData.briefSourceFilters,
         sectionWritten: streamedData.section_written,
         trace_url: streamedData.trace_url,
         usage: streamedData.usage,
@@ -335,6 +344,7 @@ const buildRequestBody = ({
   introducesSubSections,
   briefSection,
   briefSurvey,
+  briefId,
 }: AssistantStreamOptions): string => {
   // Fold the per-request publish-date cutoff into the search_settings payload
   // (backend allows extra keys and applies it as a Qdrant range filter).
@@ -359,6 +369,7 @@ const buildRequestBody = ({
     introduces_sub_sections: introducesSubSections?.length ? introducesSubSections : undefined,
     brief_section: briefSection || undefined,
     brief_survey: briefSurvey || undefined,
+    brief_id: briefId || undefined,
   });
 };
 

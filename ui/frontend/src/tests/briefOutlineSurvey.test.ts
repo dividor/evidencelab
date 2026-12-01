@@ -69,3 +69,22 @@ describe('the library survey before an outline', () => {
     expect(mockOutline).not.toHaveBeenCalled();
   });
 });
+
+describe('the survey uses the new brief sources', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    mockStream.mockResolvedValue(undefined);
+    mockOutline.mockResolvedValue({ title: TOPIC, headings: [{ title: 'Context', level: 1 }] });
+  });
+
+  test('sources chosen in the New brief dialog go with the survey', async () => {
+    const sources = { version: 1 as const, values: { country: ['Benin'] }, ranges: {} };
+    const hook = renderHook(() => useBrief({ apiBaseUrl: '/api', dataSource: 'wfp' }));
+    act(() => hook.result.current.setQuery(TOPIC));
+    await act(async () => {
+      await hook.result.current.generateOutline({ sourceFilters: sources });
+    });
+    expect(mockStream.mock.calls[0][0].briefSurvey).toEqual({ topic: TOPIC, source_filters: sources });
+  });
+});

@@ -629,6 +629,7 @@ async def get_facets(
     language: Optional[str] = None,
     data_source: Optional[str] = None,
     q: Optional[str] = None,
+    count_documents: bool = False,
 ):
     search_routes.get_db_for_source = get_db_for_source
     search_routes.get_default_filter_fields = get_default_filter_fields
@@ -642,6 +643,7 @@ async def get_facets(
         language=language,
         data_source=data_source,
         q=q,
+        count_documents=count_documents,
     )
 
 

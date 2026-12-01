@@ -73,6 +73,10 @@ class Facets(BaseModel):
     facets: Dict[str, List[FacetValue]]
     filter_fields: Dict[str, str]
     range_fields: Dict[str, RangeInfo] = {}
+    # Only with ``count_documents=true``: how many searchable documents match
+    # the filters sent, out of how many (a Brief's sources dialog shows both).
+    matching_documents: Optional[int] = None
+    total_documents: Optional[int] = None
 
 
 class HighlightBox(BaseModel):

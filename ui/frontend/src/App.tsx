@@ -62,6 +62,7 @@ import AdminPanel from './components/admin/AdminPanel';
 import { AssistantTab } from './components/assistant/AssistantTab';
 import { WanderingSpinner } from './components/WanderingSpinner';
 import { BriefTab } from './components/brief/BriefTab';
+import { selectionFromSearch } from './components/brief/briefSources';
 import { AuthGate } from './components/auth/AuthGate';
 import { DEFAULT_SECTION_TYPES, DEFAULT_FIELD_BOOST_FIELDS, buildSearchURL, getSearchStateFromURL } from './utils/searchUrl';
 import { streamAiSummary } from './utils/aiSummaryStream';
@@ -1057,6 +1058,11 @@ function App() {
 
   // Range filters for numerical fields (min/max inputs)
   const [rangeFilters, setRangeFilters] = useState<Record<string, { min: string; max: string }>>(initialSearchState.rangeFilters);
+  // The Search page's filters, offered as a new brief's sources.
+  const briefSearchSelection = useMemo(
+    () => selectionFromSearch(selectedFilters, rangeFilters),
+    [selectedFilters, rangeFilters],
+  );
 
   // Sync selectedFilters when facets load with new config-driven fields
   useEffect(() => {
@@ -3132,6 +3138,7 @@ function App() {
               briefTargetWords,
             }}
             onResultClick={handleResultClick}
+            searchSelection={briefSearchSelection}
           />
         ) : activeTab === 'brief' && <WanderingSpinner />}
         heatmapTab={heatmapTab}

@@ -142,6 +142,8 @@ BRIEF_SETTING_FIELDS = (
     "voiceId",
     "targetWords",
     "instructions",
+    # The brief's sources (search filters); see brief_sources.
+    "sourceFilters",
 )
 
 

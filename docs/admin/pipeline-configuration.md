@@ -332,7 +332,7 @@ Each datasource is a named entry under `datasources`. The key is a human-readabl
 | `data_subdir` | string | Directory name under `data/` (e.g., `"uneg"`). Also used as the internal identifier for collections. |
 | `field_mapping` | object | Maps your metadata fields to Evidence Lab's internal fields |
 | `example_queries` | string[] | Suggested queries shown on the homepage |
-| `default_filter_fields` | object | Filters shown in the search sidebar (field name → display label) |
+| `default_filter_fields` | object | Filters shown in the search sidebar (field name → display label). A brief's sources use the same fields, plus the taxonomy filters (see [Choosing sources](../using-evidence-lab/brief.md#choosing-sources)). If you remove a field that saved briefs use, those briefs show it as no longer available and can't be researched until it is removed from them. |
 | `metadata_panel_fields` | object | Fields shown in the document metadata panel |
 | `pipeline` | object | Processing pipeline configuration (see below) |
 

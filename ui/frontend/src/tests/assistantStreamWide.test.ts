@@ -44,3 +44,36 @@ describe('streamAssistantChat search_settings payload', () => {
     expect(body.search_settings).toEqual({ dense_weight: 0.9 });
   });
 });
+
+describe('streamAssistantChat brief sources', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  const bodyOf = async (extra: Record<string, unknown>) => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const handlers = {
+      onPhase: jest.fn(), onPlan: jest.fn(), onSearchStatus: jest.fn(), onToken: jest.fn(),
+      onSources: jest.fn(), onDone: jest.fn(), onError: jest.fn(),
+    };
+    try {
+      await streamAssistantChat({ apiBaseUrl: '/api', query: 'q', dataSource: 'wfp', handlers, ...extra } as any);
+    } catch {
+      // only the request matters here
+    }
+    return JSON.parse(fetchMock.mock.calls[0][1].body);
+  };
+
+  test('section research names the saved brief, so the API applies its sources', async () => {
+    expect((await bodyOf({ briefId: 'brief-1' })).brief_id).toBe('brief-1');
+    expect((await bodyOf({})).brief_id).toBeUndefined();
+  });
+
+  test('the survey before an outline carries the new brief sources', async () => {
+    const sources = { version: 1, values: { country: ['Benin'] }, ranges: {} };
+    const body = await bodyOf({ briefSurvey: { topic: 'Benin', source_filters: sources } });
+    expect(body.brief_survey).toEqual({ topic: 'Benin', source_filters: sources });
+  });
+});

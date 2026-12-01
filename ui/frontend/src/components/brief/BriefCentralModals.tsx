@@ -1,7 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { BriefLengthControl } from './BriefLengthControl';
 import { IconPlus, IconSparkle } from './BriefIcons';
-import { BriefTemplate, BriefTemplateHeading, PROMPT_MAX_CHARS, VoiceProfile } from './briefTypes';
+import {
+  BriefSourceFilters,
+  BriefTemplate,
+  BriefTemplateHeading,
+  PROMPT_MAX_CHARS,
+  VoiceProfile,
+} from './briefTypes';
+import { BriefSourcesField } from './BriefSourcesControls';
+import { SourceSelection } from './briefSources';
 import { BriefVoiceSelect } from './BriefVoiceSelect';
 import { AutoGrowTextarea } from '../AutoGrowTextarea';
 
@@ -47,6 +55,8 @@ export interface NewBriefSubmit {
   // Section length target in words; null = no target.
   targetWords: number | null;
   template: BriefTemplate | null;
+  // Search filters every section's research is limited to; null = the whole library.
+  sourceFilters: BriefSourceFilters | null;
 }
 
 export const BriefNewModal: React.FC<{
@@ -55,9 +65,23 @@ export const BriefNewModal: React.FC<{
   initialTemplateId?: string | null;
   // The group's default section length, if the team set one.
   defaultTargetWords?: number | null;
+  // The library the new brief's sources filter; absent = sources aren't
+  // offered (a brief kept in this browser only can't apply them).
+  sourcesDataSource?: string | null;
+  // The filters set on the Search page, offered as a starting point.
+  searchSelection?: SourceSelection | null;
   onSubmit: (args: NewBriefSubmit) => void;
   onClose: () => void;
-}> = ({ templates, voices, initialTemplateId, defaultTargetWords, onSubmit, onClose }) => {
+}> = ({
+  templates,
+  voices,
+  initialTemplateId,
+  defaultTargetWords,
+  sourcesDataSource,
+  searchSelection,
+  onSubmit,
+  onClose,
+}) => {
   // A template brings its brief-wide prompt, voice and length with it; the
   // user can still change them here before creating the brief.
   const initialTemplate = templates.find((t) => t.id === initialTemplateId) || null;
@@ -70,6 +94,8 @@ export const BriefNewModal: React.FC<{
     initialTemplate?.target_words ?? defaultTargetWords ?? null,
   );
   const [templateId, setTemplateId] = useState<string>(initialTemplateId || '');
+  const [sourceFilters, setSourceFilters] = useState<BriefSourceFilters | null>(null);
+  const [sourceChips, setSourceChips] = useState<string[]>([]);
 
   const template = templates.find((t) => t.id === templateId) || null;
   const voice = voices.find((v) => v.id === voiceId) || null;
@@ -96,6 +122,7 @@ export const BriefNewModal: React.FC<{
       numHeadings,
       targetWords,
       template,
+      sourceFilters,
     });
   };
 
@@ -250,6 +277,18 @@ export const BriefNewModal: React.FC<{
             </>
           )}
 
+          {sourcesDataSource && (
+            <BriefSourcesField
+              dataSource={sourcesDataSource}
+              value={sourceFilters}
+              chips={sourceChips}
+              searchSelection={searchSelection}
+              onChange={(next, chips) => {
+                setSourceFilters(next);
+                setSourceChips(chips);
+              }}
+            />
+          )}
           <div className="bc-field">
             <label className="brief-label brief-label-spaced" htmlFor="bc-new-length">
               Section length

@@ -31,6 +31,7 @@ import { MissingCitationDialog } from './MissingCitationDialog';
 import { BriefRunOriginal } from './BriefRunOriginal';
 import { BriefVersionsModal } from './BriefVersionsModal';
 import { AutoGrowTextarea } from '../AutoGrowTextarea';
+import { BriefSourcesLine } from './BriefSourcesControls';
 
 const tagClass = (tag: string): string => `brief-tag brief-tag-${tag.toLowerCase()}`;
 
@@ -681,6 +682,7 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
       className={`brief-doc-section${section.level === 2 ? ' brief-doc-section-sub' : ''}`}
     >
       <SectionHeading section={section} num={num} brief={brief} readOnly={locked} />
+      <OtherSourcesNote done={isDone} sectionId={section.id} otherSources={brief.sourceFilterInfo.otherSources} />
 
       <SectionResearchFailure
         section={section}
@@ -978,6 +980,31 @@ const selectionInSection = (): BriefSelection | null => {
   return { sectionId, text, rect: { top: box.top, left: box.left, width: box.width }, rects };
 };
 
+// The brief's sources under its title. Only a saved, signed-in brief has them;
+// they can't change while a section is being researched.
+const BriefSources: React.FC<{ brief: UseBriefReturn; locked: boolean }> = ({ brief, locked }) => (
+  <BriefSourcesLine
+    dataSource={brief.remote ? brief.sourcesDataSource : null}
+    filters={brief.sourceFilters}
+    info={brief.sourceFilterInfo}
+    canEdit={!locked && !brief.researching}
+    onChange={brief.setSourceFilters}
+  />
+);
+
+// Under a written section: its text came from other sources than the brief's
+// current ones (the API compares them; see sections_with_other_sources).
+const OtherSourcesNote: React.FC<{ done: boolean; sectionId: string; otherSources: string[] }> = ({
+  done,
+  sectionId,
+  otherSources,
+}) =>
+  done && otherSources.includes(sectionId) ? (
+    <p className="brief-section-other-sources">
+      Written with different sources from the brief&apos;s current ones.
+    </p>
+  ) : null;
+
 // The line under the title: counts, the viewer chip, the outline log toggle
 // and the comments switch.
 const BriefMeta: React.FC<{
@@ -1215,6 +1242,7 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
           showComments={showComments}
           onToggleComments={onToggleComments}
         />
+        <BriefSources brief={brief} locked={editingLocked} />
         {brief.stage === 'research' && brief.researching && !brief.regenerating && <ResearchProgress brief={brief} />}
         <RegenerationResult brief={brief} />
         {logOpen && hasOutlineLog && <OutlineLog brief={brief} onClose={() => setLogOpen(false)} />}

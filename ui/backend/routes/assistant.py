@@ -34,6 +34,14 @@ from ui.backend.services.brief_section_prompt import (
     brief_section_prompt_for_groups,
     build_survey_prompt,
 )
+from ui.backend.services.brief_sources import (
+    SOURCE_FILTERS_KEY,
+    PreparedSourceFilters,
+    SourceFiltersProblem,
+    parse_source_filters,
+    prepare_source_filters,
+    validate_saved_source_filters,
+)
 from ui.backend.services.data_source_access import settle_data_source
 from ui.backend.services.group_settings import CITATION_CHECK_DEFAULT, user_groups
 from ui.backend.services.llm_choice import (
@@ -50,6 +58,7 @@ from ui.backend.services.usage_recorder import (
     schedule_llm_usage_recording,
 )
 from ui.backend.utils.app_limits import get_rate_limits, limiter
+from ui.backend.utils.app_state import get_db_for_source, get_pg_for_source
 from ui.backend.utils.llm_request_limits import check_model_config, check_requested_llm
 
 logger = logging.getLogger(__name__)
@@ -66,6 +75,7 @@ _USER_MODULE = _UM_RAW not in ("off", "0", "false", "no")
 if _USER_MODULE:
     from ui.backend.auth.db import get_async_session as _get_session_dep
     from ui.backend.auth.models import (
+        Brief,
         ConversationMessage,
         ConversationThread,
         UserGroup,
@@ -84,6 +94,61 @@ else:
     _resolve_user_dep = _noop_user
     _require_user_dep = _noop_user
     _get_session_dep = _noop_session
+
+
+async def _stored_source_filters(body: AssistantChatRequest, user, session):
+    """The saved brief's sources, read without loading the rest of its content."""
+    if not _USER_MODULE or user is None:
+        raise HTTPException(status_code=400, detail="Saved briefs need you to sign in.")
+    row = (
+        await session.execute(
+            select(
+                Brief.user_id, Brief.data_source, Brief.content[SOURCE_FILTERS_KEY]
+            ).where(Brief.id == body.brief_id)
+        )
+    ).first()
+    if row is None or row[0] != user.id:
+        raise HTTPException(status_code=404, detail="Brief not found")
+    if row[1] != body.data_source:
+        raise HTTPException(
+            status_code=400, detail="This brief belongs to another library."
+        )
+    return row[2]
+
+
+async def _brief_source_filters(
+    body: AssistantChatRequest, user, session
+) -> Optional[PreparedSourceFilters]:
+    """The sources a Brief request is limited to, checked and prepared once.
+
+    Section research reads them from the stored brief; the survey before an
+    outline carries them, because its brief isn't saved yet. Anything else
+    searches the whole library.
+    """
+    if body.brief_survey is not None:
+        raw = body.brief_survey.source_filters
+        validate_saved_source_filters(raw, None, body.data_source or "")
+    elif body.brief_section is not None and body.brief_id is not None:
+        raw = await _stored_source_filters(body, user, session)
+    else:
+        return None
+    try:
+        filters = parse_source_filters(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if filters is None:
+        return None
+    source = body.data_source or ""
+    try:
+        return await run_in_threadpool(
+            prepare_source_filters,
+            filters,
+            source,
+            get_db_for_source(source),
+            get_pg_for_source(source),
+        )
+    except SourceFiltersProblem as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -374,6 +439,7 @@ async def stream_assistant_chat(
     in a loop, streaming progress events at each phase.
     """
     body.data_source = await settle_data_source(body.data_source, user, session)
+    source_filters = await _brief_source_filters(body, user, session)
     check_model_config(body.assistant_model_config)
     settings = await _assistant_settings(body, user, session)
     model_key, temperature, max_tokens = await _generation_options(
@@ -424,6 +490,7 @@ async def stream_assistant_chat(
                 check_citations=check_citations,
                 citation_model_key=citation_model_key,
                 brief_rules=brief_rules,
+                source_filters=source_filters,
             ).__aiter__()
 
             async for event in _stream_with_heartbeat(ait):
