@@ -26,7 +26,7 @@ from ui.backend.services.brief_rules import ALL_ON, BriefRules
 from ui.backend.services.brief_sources import PreparedSourceFilters
 from ui.backend.services.llm_service import summarize_usage_metadata
 from ui.backend.utils.llm_request_limits import max_output_tokens
-from utils.llm_factory import get_llm
+from utils.llm_factory import get_llm, supports_forced_tool_choice
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +264,8 @@ async def stream_research_response(
             citation_llm=reviewer,
             brief_rules=brief_rules,
             source_filters=source_filters,
+            force_tool_choice=supports_forced_tool_choice(model_key),
+            citation_force_tool_choice=supports_forced_tool_choice(citation_model_key),
         )
         yield {"type": "phase", "phase": "planning"}
         numbered_sources: Optional[list[dict]] = None

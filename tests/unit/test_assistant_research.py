@@ -2860,3 +2860,72 @@ async def test_structured_response_retries_invalid_tool_calls(invalid_calls):
         "Select excerpts", "Select cited excerpts.", [], {}, TypeAdapter(list[int])
     ) == [3]
     assert "Correct these validation errors" in invoke.await_args.args[0][-1].content
+
+
+def _result_tool_model(result):
+    model = MagicMock()
+    reply = AIMessage(
+        content="",
+        tool_calls=[{"name": "submit_result", "args": {"result": result}, "id": "r"}],
+    )
+    model.bind_tools.return_value = SimpleNamespace(
+        ainvoke=AsyncMock(return_value=reply)
+    )
+    return model
+
+
+@pytest.mark.asyncio
+async def test_structured_request_forces_the_tool_only_on_a_model_that_accepts_it():
+    from pydantic import TypeAdapter
+
+    from ui.backend.services.assistant_research import ResearchLimits, ResearchWorkflow
+
+    writer, checker = _result_tool_model([1]), _result_tool_model([2])
+    workflow = ResearchWorkflow(
+        writer,
+        None,
+        "",
+        "",
+        ResearchLimits(1),
+        "",
+        "",
+        None,
+        True,
+        checker,
+        force_tool_choice=False,
+        citation_force_tool_choice=True,
+    )
+    numbers = TypeAdapter(list[int])
+
+    assert await workflow._request_json("Select", "", [], {}, numbers) == [1]
+    assert await workflow.citation_request("Check", "", [], {}, numbers) == [2]
+    assert writer.bind_tools.call_args.kwargs == {}
+    assert checker.bind_tools.call_args.kwargs == {"tool_choice": "submit_result"}
+
+
+@pytest.mark.asyncio
+async def test_citation_request_without_a_checking_model_asks_the_writing_model():
+    from pydantic import TypeAdapter
+
+    from ui.backend.services.assistant_research import ResearchLimits, ResearchWorkflow
+
+    writer = _result_tool_model([1])
+    workflow = ResearchWorkflow(
+        writer,
+        None,
+        "",
+        "",
+        ResearchLimits(1),
+        "",
+        "",
+        None,
+        True,
+        None,
+        force_tool_choice=False,
+    )
+
+    assert await workflow.citation_request(
+        "Check", "", [], {}, TypeAdapter(list[int])
+    ) == [1]
+    # The writing model's own setting applies, not the checking model's.
+    assert writer.bind_tools.call_args.kwargs == {}

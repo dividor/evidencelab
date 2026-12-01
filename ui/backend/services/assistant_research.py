@@ -181,6 +181,8 @@ class ResearchWorkflow:
         check_citations: bool,
         citation_llm,
         brief_rules: BriefRules = ALL_ON,
+        force_tool_choice: bool = True,
+        citation_force_tool_choice: bool = True,
     ):
         if limits.searches < 1 or limits.searches_per_stream < 1:
             raise ValueError("Assistant search budgets must be at least one")
@@ -198,8 +200,13 @@ class ResearchWorkflow:
         )
         self.check_citations = check_citations
         self.brief_rules = brief_rules
+        # Whether each model may be told which tool to call: see
+        # ``supports_forced_tool_choice`` in config.json.
+        self.force_tool_choice = force_tool_choice
+        self.citation_llm = citation_llm
+        self.citation_force_tool_choice = citation_force_tool_choice
         self.citation_request: ReviewRequest = partial(
-            self._request_json, llm=citation_llm
+            self._request_json, reviewer=True
         )
         self.writer = writer
         self.limits = limits
@@ -479,16 +486,22 @@ class ResearchWorkflow:
         config: RunnableConfig,
         schema: TypeAdapter[_Plan],
         *,
-        llm=None,
+        reviewer: bool = False,
     ) -> _Plan:
+        """Ask the writing model, or with ``reviewer`` the model that checks
+        citations. A workflow without a checking model asks the writing one."""
+        reviewing = reviewer and self.citation_llm is not None
         return await request_structured_response(
-            self.llm if llm is None else llm,
+            self.citation_llm if reviewing else self.llm,
             system,
             prompt,
             history,
             config,
             schema,
             self.request,
+            force_tool_choice=(
+                self.citation_force_tool_choice if reviewing else self.force_tool_choice
+            ),
         )
 
     async def draft_answer(
@@ -760,6 +773,8 @@ def build_research_workflow(
     check_citations: bool = True,
     citation_llm=None,
     brief_rules: BriefRules = ALL_ON,
+    force_tool_choice: bool = True,
+    citation_force_tool_choice: bool = True,
 ):
     workflow = ResearchWorkflow(
         llm,
@@ -773,6 +788,8 @@ def build_research_workflow(
         check_citations,
         citation_llm,
         brief_rules,
+        force_tool_choice,
+        citation_force_tool_choice,
     )
     graph = StateGraph(ResearchState)
     graph.add_node("start", workflow.start)
