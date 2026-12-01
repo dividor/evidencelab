@@ -10,6 +10,8 @@ import {
   deleteTemplate,
   deleteVoiceProfile,
   listAllBriefs,
+  listAllTemplates,
+  listAllVoiceProfiles,
   listMyBriefs,
   listSharedBriefs,
   listTemplates,
@@ -17,10 +19,11 @@ import {
   updateTemplate,
   updateVoiceProfile,
 } from './briefCentralApi';
-import { BriefListItem, BriefTemplate, VoiceProfile } from './briefTypes';
+import { AdminTemplateItem, AdminVoiceItem, BriefListItem, BriefTemplate, VoiceProfile } from './briefTypes';
 
-// 'all' is the administrators' view of every brief in the system.
-export type CentralTab = 'mine' | 'shared' | 'templates' | 'voices' | 'all';
+// 'all', 'allTemplates' and 'allVoices' are the administrators' views of every
+// brief, template and voice & tone profile in the system.
+export type CentralTab = 'mine' | 'shared' | 'templates' | 'voices' | 'all' | 'allTemplates' | 'allVoices';
 
 const errMessage = (e: unknown, fallback: string): string =>
   e instanceof Error ? e.message : fallback;
@@ -46,6 +49,8 @@ export const useBriefCentral = (enabled: boolean, isAdmin = false) => {
   const [templates, setTemplates] = useState<BriefTemplate[]>([]);
   const [voices, setVoices] = useState<VoiceProfile[]>([]);
   const [allBriefs, setAllBriefs] = useState<BriefListItem[]>([]);
+  const [allTemplates, setAllTemplates] = useState<AdminTemplateItem[]>([]);
+  const [allVoices, setAllVoices] = useState<AdminVoiceItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,18 +59,22 @@ export const useBriefCentral = (enabled: boolean, isAdmin = false) => {
     setLoading(true);
     setError(null);
     try {
-      const [mine, shared, tpls, vps, all] = await Promise.all([
+      const [mine, shared, tpls, vps, all, everyTemplate, everyVoice] = await Promise.all([
         listMyBriefs(),
         listSharedBriefs(),
         listTemplates(),
         listVoiceProfiles(),
         isAdmin ? listAllBriefs() : Promise.resolve([] as BriefListItem[]),
+        isAdmin ? listAllTemplates() : Promise.resolve([] as AdminTemplateItem[]),
+        isAdmin ? listAllVoiceProfiles() : Promise.resolve([] as AdminVoiceItem[]),
       ]);
       setMyBriefs(mine);
       setSharedBriefs(shared);
       setTemplates(tpls);
       setVoices(vps);
       setAllBriefs(all);
+      setAllTemplates(everyTemplate);
+      setAllVoices(everyVoice);
     } catch (e) {
       setError(errMessage(e, 'Could not load your briefs.'));
     } finally {
@@ -184,6 +193,8 @@ export const useBriefCentral = (enabled: boolean, isAdmin = false) => {
     templates,
     voices,
     allBriefs,
+    allTemplates,
+    allVoices,
     isAdmin,
     loading,
     error,
