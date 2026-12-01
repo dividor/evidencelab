@@ -56,6 +56,8 @@ Click **Apply** to keep your choices. The box then shows the filters, and any se
 
 **Later**, the bar under the brief's title shows the same: the filters, or "All reports", then the settings that differ from your group's defaults. Click the bar, or **Edit filters**, to change them. Sections already written keep their text. Each section written with different filters or settings says so under its heading, until you research it again. Changing them never starts research by itself.
 
+**When you regenerate every section**, the **Regenerate All** dialog shows the same **Filters** box, filled in with the brief's current filters and settings. Change them there to write the whole brief again from different reports in one step. Your changes are saved to the brief when you click **Regenerate all sections**, before the first section is researched, and the bar under the title then shows them. If you click **Cancel**, the brief keeps the filters and settings it had.
+
 A brief created before briefs had their own settings uses your group's default settings, the ones the Search page starts from, until you apply settings in the dialog.
 
 - **Years** are ticked one by one, as on the Search page. Consecutive years show as a span, such as "Year Published: 2022–2026". A filter field that holds numbers can take a from–to range instead.
@@ -119,7 +121,7 @@ After any of these actions, the section shows its changes like tracked changes i
 
 The change waits for you to keep or reject it, even if you reload the page or come back later; doing anything else to the section accepts it. When you come back to it, the section shows just the new text; to keep or reject it then, click its row, marked *awaiting review*, in the Section History. A rejected change stays in the section's Section History, marked *rejected*, so it can still be viewed or restored.
 
-The brief toolbar keeps its actions on one row. When the toolbar is narrow, open **Ask AI** for whole-document AI actions and **More Actions** for sharing, saving a template, downloading the Word document, and viewing document history. **Regenerate All** runs the research for every section again, with the option to change the instructions, voice or length. **Get Updates for All Sections** updates every researched section. Review these changes in [Document History](#document-history).
+The brief toolbar keeps its actions on one row. When the toolbar is narrow, open **Ask AI** for whole-document AI actions and **More Actions** for sharing, saving a template, downloading the Word document, and viewing document history. **Regenerate All** runs the research for every section again, with the option to change the instructions, voice or length, and, for a signed-in brief, its [filters and settings](#filters-and-settings). **Get Updates for All Sections** updates every researched section. Review these changes in [Document History](#document-history).
 
 Each researched section shows its word count next to its heading, and the line under the brief title shows the total.
 

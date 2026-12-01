@@ -11,7 +11,7 @@ import {
   toSourceFilters,
   withoutField,
 } from '../components/brief/briefSources';
-import { BriefNewModal } from '../components/brief/BriefCentralModals';
+import { BriefNewModal, BriefRegenAllModal } from '../components/brief/BriefCentralModals';
 import type { BriefSearchSettingsValues, BriefSourceFilterInfo } from '../components/brief/briefTypes';
 
 // What the dialog, its buttons and the Benin filter are called on screen.
@@ -21,6 +21,7 @@ const EDIT_FILTERS = 'Edit filters';
 const BENIN_LABEL = 'Country: Benin';
 const ALL_MATCH = '333 of 333 reports match';
 const SEARCH_TAB = 'Search settings';
+const RERANKER_ON = 'Reranker: on';
 
 jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
@@ -277,7 +278,7 @@ describe('new brief: filters and settings', () => {
     serveFacets();
     mockedAxios.post.mockImplementation(async (_url: string, body: unknown) => {
       const { search_settings: settings } = body as { search_settings: BriefSearchSettingsValues };
-      return { data: { labels: settings.rerank ? ['Reranker: on'] : [] } };
+      return { data: { labels: settings.rerank ? [RERANKER_ON] : [] } };
     });
   });
 
@@ -322,7 +323,7 @@ describe('new brief: filters and settings', () => {
     fireEvent.click(within(dialog).getByRole('checkbox', { name: /Enable Reranker/ }));
     fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent('Reranker: on'),
+      expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent(RERANKER_ON),
     );
     const [url, body] = mockedAxios.post.mock.calls[mockedAxios.post.mock.calls.length - 1];
     expect(url).toBe('/api/briefs/search-settings/describe');
@@ -337,6 +338,121 @@ describe('new brief: filters and settings', () => {
 
   test('without a library (a brief kept in this browser) the field is not offered', () => {
     render(<BriefNewModal templates={[]} voices={[]} onSubmit={jest.fn()} onClose={jest.fn()} />);
+    expect(screen.queryByRole('button', { name: EDIT_FILTERS })).not.toBeInTheDocument();
+  });
+});
+
+describe('regenerate all sections: filters and settings', () => {
+  const REGENERATE = /Regenerate all sections/;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    serveFacets();
+    mockedAxios.post.mockImplementation(async (_url: string, body: unknown) => {
+      const { search_settings: settings } = body as { search_settings: BriefSearchSettingsValues };
+      return { data: { labels: settings.rerank ? [RERANKER_ON] : [] } };
+    });
+  });
+
+  const openRegenerate = (onSubmit = jest.fn(), over: Partial<React.ComponentProps<typeof BriefRegenAllModal>> = {}) =>
+    render(
+      <BriefRegenAllModal
+        voices={[]}
+        briefVoiceId={null}
+        instructions=""
+        targetWords={null}
+        hasSectionVoices={false}
+        sourcesDataSource="wfp"
+        sourceFilters={BENIN}
+        sourceFilterInfo={info({ labels: [BENIN_LABEL] })}
+        onSubmit={onSubmit}
+        onClose={jest.fn()}
+        {...over}
+      />,
+    );
+
+  test('the dialog shows the brief’s current filters', async () => {
+    openRegenerate();
+    const picker = screen.getByRole('button', { name: EDIT_FILTERS });
+    expect(picker).toHaveTextContent(BENIN_LABEL);
+    // Its ids are its own, so the field under the brief’s title keeps its ids.
+    expect(picker.getAttribute('aria-describedby')).toBe('bc-regen-filters-label bc-regen-filters-value');
+    await waitFor(() => expect(mockedAxios.post).toHaveBeenCalled());
+  });
+
+  test('filters changed in the dialog go with the run', async () => {
+    const onSubmit = jest.fn();
+    openRegenerate(onSubmit);
+    fireEvent.click(screen.getByRole('button', { name: EDIT_FILTERS }));
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /Benin/ })).toBeChecked());
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Benin/ }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Niger/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
+    expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent('Country: Niger');
+
+    fireEvent.click(screen.getByRole('button', { name: REGENERATE }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceFilters: { version: 1, values: { country: ['Niger'] }, ranges: {} },
+        searchSettings: { version: 1, ...SETTINGS },
+      }),
+    );
+  });
+
+  test('changed settings go with the run and show in the field in the API words', async () => {
+    const onSubmit = jest.fn();
+    openRegenerate(onSubmit);
+    fireEvent.click(screen.getByRole('button', { name: EDIT_FILTERS }));
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: APPLY })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole('tab', { name: SEARCH_TAB }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Enable Reranker/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent(RERANKER_ON),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: REGENERATE }));
+    expect(onSubmit.mock.calls[0][0].searchSettings).toEqual({ version: 1, ...SETTINGS, rerank: true });
+    expect(onSubmit.mock.calls[0][0].sourceFilters).toEqual(BENIN);
+  });
+
+  test('a run that leaves the filters alone sends none, so the brief’s stay as they are', () => {
+    const onSubmit = jest.fn();
+    openRegenerate(onSubmit);
+    fireEvent.click(screen.getByRole('button', { name: REGENERATE }));
+    const submitted = onSubmit.mock.calls[0][0];
+    expect(submitted).not.toHaveProperty('sourceFilters');
+    expect(submitted).not.toHaveProperty('searchSettings');
+  });
+
+  test('closing the filters dialog without applying changes nothing', async () => {
+    const onSubmit = jest.fn();
+    openRegenerate(onSubmit);
+    fireEvent.click(screen.getByRole('button', { name: EDIT_FILTERS }));
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /Benin/ })).toBeChecked());
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Benin/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent(BENIN_LABEL);
+    fireEvent.click(screen.getByRole('button', { name: REGENERATE }));
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty('sourceFilters');
+  });
+
+  test('the buttons sit in the dialog’s fixed footer, so the longer form never pushes them off a phone screen', () => {
+    openRegenerate();
+    const run = screen.getByRole('button', { name: REGENERATE });
+    expect(run.closest('.bc-modal-footer')).not.toBeNull();
+    expect(run.closest('.bc-modal-body')).toBeNull();
+    expect(run.closest('.bc-modal-pinned')).not.toBeNull();
+  });
+
+  test('a brief kept in this browser, or one whose settings the API has not sent, gets no field', () => {
+    const { unmount } = openRegenerate(jest.fn(), { sourcesDataSource: null });
+    expect(screen.queryByRole('button', { name: EDIT_FILTERS })).not.toBeInTheDocument();
+    unmount();
+    openRegenerate(jest.fn(), { sourceFilterInfo: info({ searchSettings: null }) });
     expect(screen.queryByRole('button', { name: EDIT_FILTERS })).not.toBeInTheDocument();
   });
 });
