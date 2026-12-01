@@ -226,7 +226,7 @@ async def _grade_batch(claims, sources, context, template, output, model):
             )
         prompts.append(system + "\n\n" + prompt)
         try:
-            raw, usage = await _judge_call(prompt, model, system, max_tokens=2400)
+            raw, usage = await _judge_call(prompt, model, system)
         except Exception as exc:
             if attempt:
                 ungraded.update(_failed_batch(pending, exc))

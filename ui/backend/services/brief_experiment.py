@@ -232,7 +232,7 @@ async def _grade(output, prompt, model, system, schema=BriefVerdict):
 
     for attempt in range(2):
         try:
-            raw, usage = await _judge_call(prompt, model, system, max_tokens=900)
+            raw, usage = await _judge_call(prompt, model, system)
         except Exception:
             if attempt:
                 raise

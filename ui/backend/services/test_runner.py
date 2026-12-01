@@ -50,6 +50,7 @@ from ui.backend.services.brief_template_evaluation import (
 from ui.backend.services.citations import render_reference_lines
 from ui.backend.services.evaluation_metrics import compute_summary_stats
 from ui.backend.services.evaluation_metrics import progress_stats as _progress_stats
+from ui.backend.services.judge_reply import judge_max_tokens, leading_json
 from ui.backend.services.llm_choice import CITATION_CHECK, JUDGE, group_choice
 from ui.backend.services.search_defaults import (
     SYSTEM_SEARCH_DEFAULTS,
@@ -683,13 +684,14 @@ async def _judge_call(
     prompt: str,
     model_key: Optional[str],
     system: str = _JUDGE_SYSTEM_PROMPT,
-    max_tokens: int = 300,
 ) -> Tuple[str, Dict[str, Any]]:
     """Raw LLM completion for judging — deliberately NOT routed through the
     AI-summary templates (which would reframe the rubric as a search query).
 
-    Returns ``(reply_text, usage)`` where ``usage`` is the token-usage payload
-    from ``summarize_usage_metadata`` so judge calls are cost-tracked.
+    Returns ``(reply_text, usage)``: the reply's JSON object (see
+    ``judge_reply.leading_json``) and the token-usage payload from
+    ``summarize_usage_metadata``, so judge calls are cost-tracked. The answer
+    may use up to ``judge_max_tokens()`` tokens.
     """
     from langchain_core.callbacks import UsageMetadataCallbackHandler
     from langchain_core.messages import HumanMessage, SystemMessage
@@ -700,7 +702,7 @@ async def _judge_call(
     )
     from utils.llm_factory import get_llm, message_text
 
-    llm = get_llm(model=model_key, temperature=0.0, max_tokens=max_tokens)
+    llm = get_llm(model=model_key, temperature=0.0, max_tokens=judge_max_tokens())
     usage_handler = UsageMetadataCallbackHandler()
     response = await llm.ainvoke(
         [
@@ -709,9 +711,8 @@ async def _judge_call(
         ],
         config={"callbacks": [usage_handler]},
     )
-    return _strip_code_fences(message_text(response).strip()), summarize_usage_metadata(
-        usage_handler, model_key
-    )
+    reply = leading_json(_strip_code_fences(message_text(response).strip()))
+    return reply, summarize_usage_metadata(usage_handler, model_key)
 
 
 def make_judge_factory(config: Dict[str, Any]) -> JudgeFactory:
