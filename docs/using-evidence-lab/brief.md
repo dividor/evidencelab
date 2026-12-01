@@ -209,6 +209,17 @@ Administrators see one more tab in Brief Central, **All Briefs (Admin)**, listin
 
 Opening or copying a brief you neither own nor were sent is recorded in the audit log (see [User Administration](../admin/user-administration.md)).
 
+#### All Templates and All Voice & Tone (administrators)
+
+Administrators see two more tabs, **All Templates (Admin)** and **All Voice & Tone (Admin)**. Each lists every user's templates or voice & tone profiles with the owner's name and email. The search box filters the cards by name or by user.
+
+- A template card shows its numbered headings, which of them have a prompt, and how often it has been used. It does not show the headings' text or prompts.
+- A voice & tone card shows the start of the profile's style instructions.
+- **Copy** puts a copy in your own **Templates** or **Voice & tone** profiles, named "Copy of …". The copy is private and yours to edit, share and use.
+- A copied template may name voice & tone profiles that belong to its owner. Copies of those profiles are added to your own, and your copy of the template uses them, so the template works for you as it does for its owner.
+
+You cannot edit, share or delete someone else's template or profile. Copying one you neither own nor were given is recorded in the audit log (see [User Administration](../admin/user-administration.md)).
+
 ---
 
 ### 5. Export to Word

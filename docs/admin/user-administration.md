@@ -204,6 +204,16 @@ Superusers can edit, regenerate and bulk-regenerate document summaries on the Do
 
 Superusers get an **All Briefs (Admin)** tab in Brief Central listing every user's briefs, searchable by brief name or owner. They can open any brief read-only and copy any brief into their own Saved Briefs; they cannot edit, share or delete someone else's. When a superuser opens or copies a brief they neither own nor were sent, the audit log records a `brief_admin_viewed` or `brief_admin_copied` event with the brief, its owner, the superuser and their IP address. See [Brief](../using-evidence-lab/brief.md).
 
+### Viewing Every Template and Voice & Tone Profile
+
+Superusers also get **All Templates (Admin)** and **All Voice & Tone (Admin)** tabs in Brief Central. Each lists every user's templates or voice & tone profiles with the owner's name and email, searchable by name or owner. A superuser can copy any of them into their own library; they cannot edit, share or delete someone else's.
+
+- A template's list card shows its headings and whether each has a prompt. The headings' text and prompts are not sent to the list.
+- Copying a template also copies the voice & tone profiles it names that the superuser cannot use, so the copy works.
+- When a superuser copies a template or profile they neither own nor were given, the audit log records a `brief_template_admin_copied` or `voice_profile_admin_copied` event with the item, its owner, the superuser and their IP address.
+
+See [Brief](../using-evidence-lab/brief.md).
+
 ### Managing Groups
 
 The **Groups** tab lets you create and manage user groups. Groups control which datasets users can access and provide default search settings.

@@ -395,6 +395,40 @@ export interface BriefListItem {
   updated_at: string;
 }
 
+// A template heading as the administrators' list shows it: numbered by the
+// API, without the heading's text or prompt.
+export interface LibraryHeading {
+  num: string;
+  title: string;
+  sub: boolean;
+  has_prompt: boolean;
+}
+
+// What every row of an administrators' library list says about its owner.
+interface AdminLibraryItem {
+  id: string;
+  name: string;
+  description: string | null;
+  owner_name: string | null;
+  owner_email: string | null;
+  share_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+// A template in the administrators' "All Templates" list. `note` is the line
+// under the headings, written by the API ("6 headings · 2 prompts").
+export interface AdminTemplateItem extends AdminLibraryItem {
+  headings: LibraryHeading[];
+  note: string;
+}
+
+// A voice & tone profile in the administrators' "All Voice & Tone" list.
+// `instructions_opening` is the start of its style instructions, already cut.
+export interface AdminVoiceItem extends AdminLibraryItem {
+  instructions_opening: string;
+}
+
 // A brief as the API returns it: the saved settings, every section with its
 // renumbered version, and the compiled References.
 export interface BriefContentRead extends Omit<SavedBrief, 'sections'> {
