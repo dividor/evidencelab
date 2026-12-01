@@ -1115,19 +1115,33 @@ async def search_facet_values_endpoint(
     Used for server-side filtering in the facet UI.
     """
     try:
-        source = resolve_data_source(data_source)
-
-        # Use simple dense search (or native Facet API) to find values
-        results = search_facet_values(
-            field=field,
-            query=q,
-            limit=limit,
-            dense_weight=dense_weight,
-            data_source=source,
+        # The Qdrant client is synchronous; inline it would hold the event loop.
+        return await run_in_threadpool(
+            _facet_values_sync, field, q, limit, dense_weight, data_source
         )
-        return results
     except Exception as e:
         raise server_error(e, "Facet search error", logger) from e
+
+
+def _facet_values_sync(
+    field: str,
+    q: str,
+    limit: int,
+    dense_weight: Optional[float],
+    data_source: Optional[str],
+) -> List[Dict[str, Any]]:
+    """Blocking body of :func:`search_facet_values_endpoint`; runs in a worker
+    thread. get_db_for_source checks that the data source is configured and
+    that the user may use it."""
+    source = resolve_data_source(data_source)
+    return search_facet_values(
+        field=field,
+        query=q,
+        limit=limit,
+        dense_weight=dense_weight,
+        db=get_db_for_source(source),
+        data_source=source,
+    )
 
 
 def read_filter_facets(*, source, db, pg, fields, core_filters) -> Facets:
