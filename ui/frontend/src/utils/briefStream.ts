@@ -17,6 +17,7 @@ import {
   BriefSurveyPrompt,
   streamAssistantChat,
 } from './assistantStream';
+import type { BriefSearchSettingsValues } from '../components/brief/briefTypes';
 
 const getCsrfToken = (): string | null => {
   const match = document.cookie.match(/(?:^|;\s*)evidencelab_csrf=([^;]*)/);
@@ -201,6 +202,7 @@ export interface BriefSectionHandlers {
     runId?: string;
     rulesOff?: string[];
     sourceFilters?: string[];
+    searchSettings?: BriefSearchSettingsValues;
   }) => void;
   onError: (message: string) => void;
 }
@@ -335,6 +337,7 @@ export const runDeepResearch = async ({
           runId: data.runId,
           rulesOff: data.briefRulesOff,
           sourceFilters: data.briefSourceFilters,
+          searchSettings: data.briefSearchSettings,
         });
       },
       onError: (message) => handlers.onError(message),

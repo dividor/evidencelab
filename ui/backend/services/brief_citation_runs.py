@@ -233,9 +233,10 @@ def record_run(
     """Store a run's original output, map it and renumber the brief.
 
     ``run``: ``{mode, content, sources?, basedOn?, runId?, rulesOff?,
-    sourceFilters?, question?, instruction?, note?, review?, restoredFrom?}``.
-    ``rulesOff`` and ``sourceFilters`` are kept with the run, so it is known
-    later which writing rules were off and which sources the text drew on.
+    sourceFilters?, searchSettings?, question?, instruction?, note?, review?,
+    restoredFrom?}``. ``rulesOff``, ``sourceFilters`` and ``searchSettings``
+    are kept with the run, so it is known later which writing rules were off,
+    which sources the text drew on and how they were searched.
     ``sources`` omitted means the text was
     written against the section's display numbering (an AI edit, a condense
     pass, a manual edit): the run's sources are then the display sources,
@@ -272,6 +273,7 @@ def record_run(
         "runId",
         "rulesOff",
         "sourceFilters",
+        "searchSettings",
         "question",
         "instruction",
         "restoredFrom",

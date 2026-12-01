@@ -261,6 +261,8 @@ Select a group using the buttons at the top. The settings are grouped into tabs 
 | **Min Chunk Size** | Filter out chunks smaller than this character count | 100 |
 | **Section Types** | Which document sections to include in search results | 7 types selected |
 
+A signed-in brief keeps its own copy of the Search and Content settings that change what research finds (all of the above except Semantic Highlighting, Auto Min Score, Deduplicate and Group by document). A new brief starts from the creator's Search page. A brief without its own settings, such as one made before briefs had them, uses its owner's group defaults from these tabs. Changing a group's defaults doesn't change settings a brief has already saved. See [Filters and settings](../using-evidence-lab/brief.md#filters-and-settings).
+
 #### Appearance
 
 | Setting | Description |

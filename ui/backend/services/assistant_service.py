@@ -185,15 +185,20 @@ def _brief_done_fields(
     section_written: bool,
     brief_rules: BriefRules,
     source_filters: Optional[PreparedSourceFilters],
+    search_settings: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """What a Brief section's ``done`` event adds. The Brief stores the rules
-    that were off and the sources (search filters) with the section's run, so
-    it is known later what the section was written under."""
-    return {
+    that were off, the sources (search filters) and the search settings with
+    the section's run, so it is known later what the section was written
+    under."""
+    fields: Dict[str, Any] = {
         "section_written": section_written,
         "briefRulesOff": sorted(brief_rules.off),
         "briefSourceFilters": list(source_filters.labels) if source_filters else [],
     }
+    if search_settings is not None:
+        fields["briefSearchSettings"] = search_settings
+    return fields
 
 
 async def stream_research_response(
@@ -219,6 +224,7 @@ async def stream_research_response(
     citation_model_key: Optional[str] = None,
     brief_rules: BriefRules = ALL_ON,
     source_filters: Optional[PreparedSourceFilters] = None,
+    brief_search_settings: Optional[Dict[str, Any]] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """Stream progress and the final cited answer for either research mode."""
     from ui.backend.utils.app_state import validate_data_source
@@ -314,7 +320,9 @@ async def stream_research_response(
         )
         if brief_section is not None:
             done.update(
-                _brief_done_fields(section_written, brief_rules, source_filters)
+                _brief_done_fields(
+                    section_written, brief_rules, source_filters, brief_search_settings
+                )
             )
         yield done
     except Exception as exc:

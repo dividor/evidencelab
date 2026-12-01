@@ -28,7 +28,7 @@ const brief = (wordLinkTarget: 'source' | 'evidence_lab') => ({
   briefTitle: 'School feeding',
   referenceGrouping: 'passage' as const,
   wordLinkTarget,
-  sourceFilterInfo: { labels: [], problems: [], otherSources: [] },
+  sourceFilterInfo: { labels: [], problems: [], otherSources: [], searchSettings: null, settingLabels: [] },
 });
 
 const linkTargets = async (opts: ReturnType<typeof briefWordExportOptions>): Promise<string> => {

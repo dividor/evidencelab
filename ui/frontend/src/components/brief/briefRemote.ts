@@ -41,6 +41,8 @@ export const remoteToRead = (remote: RemoteBrief): BriefContentRead => ({
     labels: remote.source_filter_labels ?? [],
     problems: remote.source_filter_problems ?? [],
     otherSources: remote.sections_with_other_sources ?? [],
+    searchSettings: remote.search_settings ?? null,
+    settingLabels: remote.search_setting_labels ?? [],
   },
 });
 

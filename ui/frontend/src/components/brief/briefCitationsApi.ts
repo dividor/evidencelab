@@ -4,6 +4,7 @@ import { getSessionId } from '../../hooks/useActivityLogging';
 import { SourceReference } from '../../types/api';
 import {
   BriefContentRead,
+  BriefSearchSettingsValues,
   ReferenceGrouping,
   RemoteBrief,
   SavedBrief,
@@ -36,6 +37,8 @@ export interface RunPayload {
   rulesOff?: string[];
   // The brief's sources this run was written with, as the API labelled them.
   sourceFilters?: string[];
+  // The search and content settings this run used.
+  searchSettings?: BriefSearchSettingsValues;
   question?: string;
   instruction?: string;
   note?: string;
@@ -51,6 +54,7 @@ const runBody = (run: RunPayload) => ({
   run_id: run.runId ?? null,
   rules_off: run.rulesOff ?? null,
   source_filters: run.sourceFilters ?? null,
+  search_settings: run.searchSettings ?? null,
   question: run.question ?? null,
   instruction: run.instruction ?? null,
   note: run.note ?? null,

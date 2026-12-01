@@ -237,13 +237,13 @@ class TestRunAndDone:
             fields=frozenset({"country"}),
             labels=("Country: Benin",),
         )
-        done = _brief_done_fields(True, ALL_ON, prepared)
+        done = _brief_done_fields(True, ALL_ON, prepared, None)
         assert done == {
             "section_written": True,
             "briefRulesOff": [],
             "briefSourceFilters": ["Country: Benin"],
         }
-        assert _brief_done_fields(False, ALL_ON, None)["briefSourceFilters"] == []
+        assert _brief_done_fields(False, ALL_ON, None, None)["briefSourceFilters"] == []
 
     def test_saved_run_when_written_with_the_brief_sources_then_not_flagged(self):
         labels = ["Country: Benin"]
@@ -338,6 +338,12 @@ class TestAssistantRoute:
             outline=[BriefOutlineSection(title="School feeding")], current=0
         )
 
+    @staticmethod
+    async def filters_for(module, body, user, session):
+        """What the chat route does: read the stored brief, then its sources."""
+        stored = await module._stored_research(body, user, session)
+        return await module._brief_source_filters(body, stored)
+
     def session_returning(self, row):
         from unittest.mock import AsyncMock
 
@@ -361,8 +367,7 @@ class TestAssistantRoute:
     @pytest.mark.asyncio
     async def test_route_when_not_a_brief_request_then_no_sources(self, user_module):
         assert (
-            await user_module._brief_source_filters(self.body(), MagicMock(), None)
-            is None
+            await self.filters_for(user_module, self.body(), MagicMock(), None) is None
         )
 
     @pytest.mark.asyncio
@@ -372,10 +377,10 @@ class TestAssistantRoute:
         user = MagicMock(id=uuid.uuid4())
         body = self.body(brief_section=self.section(), brief_id=uuid.uuid4())
         session = self.session_returning(
-            (uuid.uuid4(), "wfp", {"values": {"country": ["Benin"]}})
+            (uuid.uuid4(), "wfp", {"values": {"country": ["Benin"]}}, None)
         )
         with pytest.raises(HTTPException) as err:
-            await user_module._brief_source_filters(body, user, session)
+            await self.filters_for(user_module, body, user, session)
         assert err.value.status_code == 404
 
     @pytest.mark.asyncio
@@ -384,9 +389,9 @@ class TestAssistantRoute:
 
         user = MagicMock(id=uuid.uuid4())
         body = self.body(brief_section=self.section(), brief_id=uuid.uuid4())
-        session = self.session_returning((user.id, "uneg", None))
+        session = self.session_returning((user.id, "uneg", None, None))
         with pytest.raises(HTTPException) as err:
-            await user_module._brief_source_filters(body, user, session)
+            await self.filters_for(user_module, body, user, session)
         assert err.value.status_code == 400
 
     @pytest.mark.asyncio
@@ -396,10 +401,10 @@ class TestAssistantRoute:
         user = MagicMock(id=uuid.uuid4())
         body = self.body(brief_section=self.section(), brief_id=uuid.uuid4())
         session = self.session_returning(
-            (user.id, "wfp", {"values": {"region": ["West"]}})
+            (user.id, "wfp", {"values": {"region": ["West"]}}, None)
         )
         with pytest.raises(HTTPException) as err:
-            await user_module._brief_source_filters(body, user, session)
+            await self.filters_for(user_module, body, user, session)
         assert err.value.status_code == 409
         assert "no longer a filter" in err.value.detail
 
@@ -412,12 +417,12 @@ class TestAssistantRoute:
         user = MagicMock(id=uuid.uuid4())
         body = self.body(brief_section=self.section(), brief_id=uuid.uuid4())
         session = self.session_returning(
-            (user.id, "wfp", {"values": {"country": ["Benin"]}})
+            (user.id, "wfp", {"values": {"country": ["Benin"]}}, None)
         )
         with patch(
             "ui.backend.services.filter_resolution.resolve_chunk_search_filters"
         ):
-            prepared = await user_module._brief_source_filters(body, user, session)
+            prepared = await self.filters_for(user_module, body, user, session)
         assert prepared.labels == ("Country: Benin",)
         assert prepared.filters == {"country": ["Benin"]}
 
@@ -431,7 +436,7 @@ class TestAssistantRoute:
             )
         )
         with pytest.raises(HTTPException) as err:
-            await user_module._brief_source_filters(body, None, None)
+            await self.filters_for(user_module, body, None, None)
         assert err.value.status_code == 422
 
     @pytest.mark.asyncio
@@ -446,7 +451,7 @@ class TestAssistantRoute:
         with patch(
             "ui.backend.services.filter_resolution.resolve_chunk_search_filters"
         ):
-            prepared = await user_module._brief_source_filters(body, None, None)
+            prepared = await self.filters_for(user_module, body, None, None)
         assert prepared.fields == frozenset({"country"})
 
 

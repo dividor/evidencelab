@@ -750,6 +750,9 @@ class BriefRunCreate(BaseModel):
     # The brief's sources (search filters) this run was written with, as the
     # labels the stream's ``done`` event reported. None or empty: none.
     source_filters: Optional[list[str]] = Field(None, max_length=40)
+    # The search and content settings this run used, as the stream's ``done``
+    # event reported them. None: not recorded (runs before briefs had them).
+    search_settings: Optional[Dict[str, Any]] = None
     question: Optional[str] = Field(None, max_length=5000)
     instruction: Optional[str] = Field(None, max_length=BRIEF_PROMPT_MAX_CHARS)
     note: Optional[str] = Field(None, max_length=2000)
@@ -767,6 +770,16 @@ class BriefRunCreate(BaseModel):
     def validate_source_filters(cls, v: Optional[list[str]]) -> Optional[list[str]]:
         if v is not None and any(len(label) > 2000 for label in v):
             raise ValueError("source_filters labels are at most 2,000 characters")
+        return v
+
+    @field_validator("search_settings")
+    @classmethod
+    def validate_search_settings(
+        cls, v: Optional[Dict[str, Any]]
+    ) -> Optional[Dict[str, Any]]:
+        from ui.backend.services.brief_search_settings import parse_search_settings
+
+        parse_search_settings(v)
         return v
 
     @field_validator("rules_off")
@@ -790,6 +803,7 @@ class BriefRunCreate(BaseModel):
             ("runId", self.run_id),
             ("rulesOff", self.rules_off),
             ("sourceFilters", self.source_filters),
+            ("searchSettings", self.search_settings),
             ("question", self.question),
             ("instruction", self.instruction),
             ("note", self.note),
@@ -885,6 +899,19 @@ class BriefSourceFilterProblem(BaseModel):
     message: str
 
 
+class BriefSearchSettingsDescribe(BaseModel):
+    """A new brief's search settings, before the brief is saved."""
+
+    data_source: str = Field(..., min_length=1, max_length=200)
+    search_settings: Dict[str, Any]
+
+
+class BriefSearchSettingsDescription(BaseModel):
+    """The settings that differ from the user's group defaults, in plain words."""
+
+    labels: List[str]
+
+
 class BriefRead(BaseModel):
     """Full brief returned by read endpoints."""
 
@@ -904,8 +931,14 @@ class BriefRead(BaseModel):
     # library no longer has (research refuses to run until they are removed).
     source_filter_labels: List[str] = []
     source_filter_problems: List[BriefSourceFilterProblem] = []
-    # Sections whose current text was written with other sources than these.
+    # Sections whose current text was written with other sources or search
+    # settings than the brief's current ones.
     sections_with_other_sources: List[str] = []
+    # The search and content settings research uses: the brief's own over its
+    # owner's group defaults, every setting filled in. And the ones that differ
+    # from those defaults, in plain words, for the line under the title.
+    search_settings: Dict[str, Any] = {}
+    search_setting_labels: List[str] = []
     created_at: datetime
     updated_at: datetime
 
@@ -1112,9 +1145,11 @@ class BriefSurveyPrompt(BaseModel):
 
     topic: str = Field(..., min_length=1, max_length=BRIEF_TOPIC_MAX_CHARS)
     instructions: Optional[str] = Field(None, max_length=BRIEF_PROMPT_MAX_CHARS)
-    # The new brief's sources (search filters), checked by the API as when the
-    # brief is saved; the brief doesn't exist yet when its outline is drafted.
+    # The new brief's sources (search filters) and search settings, checked by
+    # the API as when the brief is saved; the brief doesn't exist yet when its
+    # outline is drafted.
     source_filters: Optional[dict] = None
+    search_settings: Optional[dict] = None
 
 
 class AssistantChatRequest(BaseModel):

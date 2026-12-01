@@ -144,6 +144,8 @@ BRIEF_SETTING_FIELDS = (
     "instructions",
     # The brief's sources (search filters); see brief_sources.
     "sourceFilters",
+    # The brief's search and content settings; see brief_search_settings.
+    "searchSettings",
 )
 
 

@@ -2,13 +2,15 @@ import React, { useMemo, useState } from 'react';
 import { BriefLengthControl } from './BriefLengthControl';
 import { IconPlus, IconSparkle } from './BriefIcons';
 import {
+  BriefSearchSettings,
+  BriefSearchSettingsValues,
   BriefSourceFilters,
   BriefTemplate,
   BriefTemplateHeading,
   PROMPT_MAX_CHARS,
   VoiceProfile,
 } from './briefTypes';
-import { BriefSourcesField } from './BriefSourcesControls';
+import { NewBriefFiltersField, useNewBriefFilters } from './BriefSourcesControls';
 import { SourceSelection } from './briefSources';
 import { BriefVoiceSelect } from './BriefVoiceSelect';
 import { AutoGrowTextarea } from '../AutoGrowTextarea';
@@ -57,6 +59,9 @@ export interface NewBriefSubmit {
   template: BriefTemplate | null;
   // Search filters every section's research is limited to; null = the whole library.
   sourceFilters: BriefSourceFilters | null;
+  // The new brief's search and content settings; null = a brief kept in this
+  // browser only, which researches with the Search page's.
+  searchSettings: BriefSearchSettings | null;
 }
 
 export const BriefNewModal: React.FC<{
@@ -70,6 +75,8 @@ export const BriefNewModal: React.FC<{
   sourcesDataSource?: string | null;
   // The filters set on the Search page, offered as a starting point.
   searchSelection?: SourceSelection | null;
+  // The Search page's settings: a new brief starts from them.
+  searchPageSettings?: BriefSearchSettingsValues | null;
   onSubmit: (args: NewBriefSubmit) => void;
   onClose: () => void;
 }> = ({
@@ -79,6 +86,7 @@ export const BriefNewModal: React.FC<{
   defaultTargetWords,
   sourcesDataSource,
   searchSelection,
+  searchPageSettings,
   onSubmit,
   onClose,
 }) => {
@@ -94,8 +102,7 @@ export const BriefNewModal: React.FC<{
     initialTemplate?.target_words ?? defaultTargetWords ?? null,
   );
   const [templateId, setTemplateId] = useState<string>(initialTemplateId || '');
-  const [sourceFilters, setSourceFilters] = useState<BriefSourceFilters | null>(null);
-  const [sourceChips, setSourceChips] = useState<string[]>([]);
+  const filters = useNewBriefFilters(searchPageSettings);
 
   const template = templates.find((t) => t.id === templateId) || null;
   const voice = voices.find((v) => v.id === voiceId) || null;
@@ -122,7 +129,8 @@ export const BriefNewModal: React.FC<{
       numHeadings,
       targetWords,
       template,
-      sourceFilters,
+      sourceFilters: filters.filters,
+      searchSettings: filters.savedSettings,
     });
   };
 
@@ -277,18 +285,11 @@ export const BriefNewModal: React.FC<{
             </>
           )}
 
-          {sourcesDataSource && (
-            <BriefSourcesField
-              dataSource={sourcesDataSource}
-              value={sourceFilters}
-              chips={sourceChips}
-              searchSelection={searchSelection}
-              onChange={(next, chips) => {
-                setSourceFilters(next);
-                setSourceChips(chips);
-              }}
-            />
-          )}
+          <NewBriefFiltersField
+            dataSource={sourcesDataSource}
+            searchSelection={searchSelection}
+            state={filters}
+          />
           <div className="bc-field">
             <label className="brief-label brief-label-spaced" htmlFor="bc-new-length">
               Section length

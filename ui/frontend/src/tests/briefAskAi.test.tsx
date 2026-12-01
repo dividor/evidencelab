@@ -28,7 +28,7 @@ const makeBrief = (overrides: Partial<UseBriefReturn> = {}) =>
     remote: true,
     stage: 'done',
     sourceFilters: null,
-    sourceFilterInfo: { labels: [], problems: [], otherSources: [] },
+    sourceFilterInfo: { labels: [], problems: [], otherSources: [], searchSettings: null, settingLabels: [] },
     sourcesDataSource: 'wfp',
     setSourceFilters: jest.fn(),
     researching: (overrides.sections ?? [section]).some((s) => s.status === 'researching'),

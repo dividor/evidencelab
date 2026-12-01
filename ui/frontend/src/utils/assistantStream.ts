@@ -2,7 +2,11 @@ import { API_KEY } from '../config';
 import { getSessionId } from '../hooks/useActivityLogging';
 import { SummaryModelConfig, SourceReference, SearchToolCall } from '../types/api';
 import { SearchSettings } from '../types/auth';
-import type { BriefSourceFilters } from '../components/brief/briefTypes';
+import type {
+  BriefSearchSettings,
+  BriefSearchSettingsValues,
+  BriefSourceFilters,
+} from '../components/brief/briefTypes';
 
 export interface AssistantUsage {
   llm_model?: string;
@@ -23,6 +27,9 @@ export interface AssistantDoneData {
   // The brief's sources (search filters) this section was written with, as
   // the API labels them; stored with the section's run.
   briefSourceFilters?: string[];
+  // The search and content settings this section was written with (the
+  // brief's own over its owner's group defaults); stored with the section's run.
+  briefSearchSettings?: BriefSearchSettingsValues;
   // Link to the LLM trace behind this turn, when the deployment traces calls.
   trace_url?: string;
   // Informational only: the backend records usage server-side against the
@@ -88,8 +95,10 @@ export interface BriefSectionPrompt {
 export interface BriefSurveyPrompt {
   topic: string;
   instructions?: string;
-  // The new brief's sources; the API checks them as when the brief is saved.
+  // The new brief's sources and settings; the API checks them as when the
+  // brief is saved.
   source_filters?: BriefSourceFilters;
+  search_settings?: BriefSearchSettings;
 }
 
 interface AssistantStreamOptions {
@@ -220,6 +229,7 @@ const handleStreamedData = (
         runId: streamedData.runId,
         briefRulesOff: streamedData.briefRulesOff,
         briefSourceFilters: streamedData.briefSourceFilters,
+        briefSearchSettings: streamedData.briefSearchSettings,
         sectionWritten: streamedData.section_written,
         trace_url: streamedData.trace_url,
         usage: streamedData.usage,

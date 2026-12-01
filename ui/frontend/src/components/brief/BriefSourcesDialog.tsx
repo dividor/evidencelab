@@ -9,7 +9,8 @@ import {
   sourceFacets,
   toSourceFilters,
 } from './briefSources';
-import { BriefSourceFilters } from './briefTypes';
+import { BriefSearchSettingsValues, BriefSourceFilters } from './briefTypes';
+import { ContentSettingsTab, SearchSettingsTab } from './BriefSettingsTabs';
 
 /** Short labels for what is ticked, as the chips on Search show them. */
 export const selectionChips = (facets: Facets | null, selection: SourceSelection): string[] => {
@@ -31,21 +32,82 @@ const toggled = (set: Set<string>, key: string): Set<string> => {
   return next;
 };
 
+type DialogTab = 'filters' | 'search' | 'content';
+const DIALOG_TABS: { id: DialogTab; label: string }[] = [
+  { id: 'filters', label: 'Filters' },
+  { id: 'search', label: 'Search settings' },
+  { id: 'content', label: 'Content settings' },
+];
+
+/** The Filters tab: the chosen filters, and the library's filter sections. */
+const FiltersTab: React.FC<{
+  facets: Facets;
+  selection: SourceSelection;
+  chips: string[];
+  onSelection: (next: SourceSelection) => void;
+}> = ({ facets, selection, chips, onSelection }) => {
+  const [openFields, setOpenFields] = useState<Set<string>>(
+    () => new Set([...Object.keys(selection.selected), ...Object.keys(selection.ranges)]),
+  );
+  const [expandedLists, setExpandedLists] = useState<Set<string>>(new Set());
+  const [searchTerms, setSearchTerms] = useState<Record<string, string>>({});
+  const setValues = (field: string, values: string[]) =>
+    onSelection({ ...selection, selected: { ...selection.selected, [field]: values } });
+  const removeValue = (field: string, value: string) =>
+    setValues(field, (selection.selected[field] ?? []).filter((v) => v !== value));
+  const setRange = (field: string, min: string, max: string) =>
+    onSelection({ ...selection, ranges: { ...selection.ranges, [field]: { min, max } } });
+  return (
+    <>
+      {chips.length > 0 && (
+        <div className="brief-sources-selected">
+          <SelectedFiltersDisplay
+            facets={facets}
+            selectedFilters={selection.selected}
+            onRemove={removeValue}
+          />
+          <button type="button" className="clear-filters-link" onClick={() => onSelection(EMPTY_SELECTION)}>
+            Clear all
+          </button>
+        </div>
+      )}
+      <FilterSections
+        facets={facets}
+        selectedFilters={selection.selected}
+        rangeFilters={selection.ranges}
+        collapsedFilters={openFields}
+        expandedFilterLists={expandedLists}
+        filterSearchTerms={searchTerms}
+        titleSearchResults={[]}
+        facetSearchResults={{}}
+        onToggleFilter={(field) => setOpenFields((prev) => toggled(prev, field))}
+        onSearchTermChange={(field, value) => setSearchTerms((prev) => ({ ...prev, [field]: value }))}
+        onToggleFilterListExpansion={(field) => setExpandedLists((prev) => toggled(prev, field))}
+        onFilterValuesChange={setValues}
+        onRangeChange={setRange}
+      />
+    </>
+  );
+};
+
+/** A brief's filters and its search and content settings, on three tabs. */
 export const BriefSourcesDialog: React.FC<{
   dataSource: string;
   libraryName?: string;
   initial: SourceSelection;
-  onApply: (filters: BriefSourceFilters | null, chips: string[]) => void;
+  initialSettings: BriefSearchSettingsValues;
+  onApply: (
+    filters: BriefSourceFilters | null,
+    chips: string[],
+    settings: BriefSearchSettingsValues,
+  ) => void;
   onClose: () => void;
-}> = ({ dataSource, libraryName, initial, onApply, onClose }) => {
+}> = ({ dataSource, libraryName, initial, initialSettings, onApply, onClose }) => {
+  const [tab, setTab] = useState<DialogTab>('filters');
   const [selection, setSelection] = useState<SourceSelection>(initial);
+  const [settings, setSettings] = useState<BriefSearchSettingsValues>(initialSettings);
   const [facets, setFacets] = useState<Facets | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [openFields, setOpenFields] = useState<Set<string>>(
-    () => new Set([...Object.keys(initial.selected), ...Object.keys(initial.ranges)]),
-  );
-  const [expandedLists, setExpandedLists] = useState<Set<string>>(new Set());
-  const [searchTerms, setSearchTerms] = useState<Record<string, string>>({});
   // Only the newest request's answer is shown.
   const requestRef = useRef(0);
 
@@ -73,13 +135,8 @@ export const BriefSourcesDialog: React.FC<{
   const chips = useMemo(() => selectionChips(facets, selection), [facets, selection]);
   const matching = facets?.matching_documents;
   const total = facets?.total_documents;
-
-  const setValues = (field: string, values: string[]) =>
-    setSelection((prev) => ({ ...prev, selected: { ...prev.selected, [field]: values } }));
-  const removeValue = (field: string, value: string) =>
-    setValues(field, (selection.selected[field] ?? []).filter((v) => v !== value));
-  const setRange = (field: string, min: string, max: string) =>
-    setSelection((prev) => ({ ...prev, ranges: { ...prev.ranges, [field]: { min, max } } }));
+  const changeSettings = (patch: Partial<BriefSearchSettingsValues>) =>
+    setSettings((prev) => ({ ...prev, ...patch }));
 
   return (
     <div className="brief-modal-overlay brief-sources-overlay" onClick={onClose}>
@@ -93,7 +150,7 @@ export const BriefSourcesDialog: React.FC<{
         <div className="brief-modal-head">
           <div>
             <div className="brief-modal-title" id="brief-sources-title">
-              Filters for this brief
+              Filters and settings for this brief
             </div>
             <div className="brief-modal-sub">
               {libraryName ? `${libraryName}. ` : ''}Every section searches only the reports that
@@ -104,52 +161,45 @@ export const BriefSourcesDialog: React.FC<{
             ×
           </button>
         </div>
-        <div className="bc-modal-body brief-sources-body">
+        <div className="bc-tabs brief-settings-tabs" role="tablist" aria-label="Filters and settings">
+          {DIALOG_TABS.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              id={`brief-settings-tab-${id}`}
+              aria-selected={tab === id}
+              aria-controls="brief-settings-panel"
+              className={`bc-tab${tab === id ? ' bc-tab-on' : ''}`}
+              onClick={() => setTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div
+          className="bc-modal-body brief-sources-body"
+          role="tabpanel"
+          id="brief-settings-panel"
+          aria-labelledby={`brief-settings-tab-${tab}`}
+        >
           {error && <p role="alert" className="brief-sources-error">{error}</p>}
           {!facets && !error && (
             <div className="brief-sources-loading">
               <WanderingSpinner compact label="Loading the filters for this library" />
             </div>
           )}
-          {facets && (
-            <>
-              {chips.length > 0 && (
-                <div className="brief-sources-selected">
-                  <SelectedFiltersDisplay
-                    facets={facets}
-                    selectedFilters={selection.selected}
-                    onRemove={removeValue}
-                  />
-                  <button
-                    type="button"
-                    className="clear-filters-link"
-                    onClick={() => setSelection(EMPTY_SELECTION)}
-                  >
-                    Clear all
-                  </button>
-                </div>
-              )}
-              <FilterSections
-                facets={facets}
-                selectedFilters={selection.selected}
-                rangeFilters={selection.ranges}
-                collapsedFilters={openFields}
-                expandedFilterLists={expandedLists}
-                filterSearchTerms={searchTerms}
-                titleSearchResults={[]}
-                facetSearchResults={{}}
-                onToggleFilter={(field) => setOpenFields((prev) => toggled(prev, field))}
-                onSearchTermChange={(field, value) =>
-                  setSearchTerms((prev) => ({ ...prev, [field]: value }))
-                }
-                onToggleFilterListExpansion={(field) =>
-                  setExpandedLists((prev) => toggled(prev, field))
-                }
-                onFilterValuesChange={setValues}
-                onRangeChange={setRange}
-              />
-            </>
+          {facets && tab === 'filters' && (
+            <FiltersTab facets={facets} selection={selection} chips={chips} onSelection={setSelection} />
           )}
+          {facets && tab === 'search' && (
+            <SearchSettingsTab
+              settings={settings}
+              onChange={changeSettings}
+              boostFields={Object.keys(facets.filter_fields)}
+            />
+          )}
+          {facets && tab === 'content' && <ContentSettingsTab settings={settings} onChange={changeSettings} />}
         </div>
         <div className="bc-modal-actions brief-sources-actions">
           <span className="brief-sources-count" aria-live="polite">
@@ -162,10 +212,10 @@ export const BriefSourcesDialog: React.FC<{
           </button>
           <button
             className="brief-btn brief-btn-primary"
-            onClick={() => onApply(toSourceFilters(selection), chips)}
+            onClick={() => onApply(toSourceFilters(selection), chips, settings)}
             disabled={!facets}
           >
-            Apply filters
+            Apply
           </button>
         </div>
       </div>

@@ -4247,6 +4247,7 @@ button.citation-unmatched { cursor: pointer; }
 .brief-filters-bar-value {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   flex: 1 1 auto;
   min-width: 0;
@@ -4290,6 +4291,35 @@ button.citation-unmatched { cursor: pointer; }
   color: var(--brand-text-primary);
   font-size: 14px;
   line-height: 1.3;
+}
+
+/* A setting that differs from the group defaults: a plainer tag than a
+   filter's, so "what is searched" and "how" read apart. */
+.brief-sources-chip.brief-settings-chip {
+  background: var(--brand-bg);
+  border-color: var(--brand-border);
+  color: var(--brand-text-secondary);
+}
+
+/* The Filters dialog's tabs: Brief Central's tabs, fitted to the dialog. */
+.bc-tabs.brief-settings-tabs {
+  flex-shrink: 0;
+  gap: 4px;
+  margin: 0;
+  padding: 0 22px;
+}
+
+.brief-settings-tabs .bc-tab {
+  min-height: 44px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
+.brief-settings-intro {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--brand-text-secondary);
 }
 
 .brief-sources-selected .filter-chip-remove {
@@ -4363,6 +4393,7 @@ button.citation-unmatched { cursor: pointer; }
 .bc-filter-picker-value {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   min-width: 0;
 }
@@ -4462,6 +4493,16 @@ button.citation-unmatched { cursor: pointer; }
   .brief-sources-actions .brief-btn {
     flex: 1 1 0;
     padding: 12px 14px;
+  }
+
+  .bc-tabs.brief-settings-tabs {
+    gap: 0;
+    padding: 0 10px;
+  }
+
+  .brief-settings-tabs .bc-tab {
+    padding: 10px 8px;
+    font-size: 13.5px;
   }
 }
 

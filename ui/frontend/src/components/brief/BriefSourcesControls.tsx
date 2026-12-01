@@ -1,7 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BriefSourcesDialog } from './BriefSourcesDialog';
-import { SourceSelection, toSelection, withoutField } from './briefSources';
-import { BriefSourceFilterInfo, BriefSourceFilters } from './briefTypes';
+import {
+  SourceSelection,
+  describeSearchSettings,
+  toSavedSettings,
+  toSelection,
+  withoutField,
+} from './briefSources';
+import { BriefSearchSettingsValues, BriefSourceFilterInfo, BriefSourceFilters } from './briefTypes';
 
 const hasSelection = (selection: SourceSelection | null | undefined): boolean =>
   !!selection &&
@@ -18,18 +24,71 @@ const Chips: React.FC<{ chips: string[]; problem?: (chip: string) => boolean }> 
   </>
 );
 
-/** New brief dialog: the filters that limit which reports every section searches.
+/** Settings that differ from the group defaults: a plainer tag than a filter's,
+ *  so what is searched and how it is searched read apart. */
+const SettingChips: React.FC<{ labels: string[] }> = ({ labels }) => (
+  <>
+    {labels.map((label) => (
+      <span key={label} className="brief-sources-chip brief-settings-chip">
+        {label}
+      </span>
+    ))}
+  </>
+);
+
+/** The filters, or "All reports", then the changed settings. */
+const FiltersSummary: React.FC<{
+  filters: string[];
+  settings: string[];
+  problem?: (chip: string) => boolean;
+}> = ({ filters, settings, problem }) => (
+  <>
+    {filters.length ? <Chips chips={filters} problem={problem} /> : <span>All reports</span>}
+    <SettingChips labels={settings} />
+  </>
+);
+
+/** The settings of a brief not saved yet that differ from the group defaults,
+ *  as the API words them. */
+const useSettingLabels = (dataSource: string, settings: BriefSearchSettingsValues) => {
+  const [labels, setLabels] = useState<string[]>([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    setFailed(false);
+    describeSearchSettings(dataSource, settings)
+      .then((next) => {
+        if (current) setLabels(next);
+      })
+      .catch(() => {
+        if (current) setFailed(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, [dataSource, settings]);
+  return { labels, failed };
+};
+
+/** New brief dialog: the filters and settings every section's research uses.
  *  It is a full-width box like the dialog's other fields: the current filters
- *  (or "All reports") on the left, "Edit filters" on the right. */
+ *  (or "All reports") and changed settings on the left, "Edit filters" on the
+ *  right. */
 export const BriefSourcesField: React.FC<{
   dataSource: string;
   value: BriefSourceFilters | null;
   chips: string[];
+  settings: BriefSearchSettingsValues;
   // The filters set on the Search page, offered as a starting point.
   searchSelection?: SourceSelection | null;
-  onChange: (value: BriefSourceFilters | null, chips: string[]) => void;
-}> = ({ dataSource, value, chips, searchSelection, onChange }) => {
+  onChange: (
+    value: BriefSourceFilters | null,
+    chips: string[],
+    settings: BriefSearchSettingsValues,
+  ) => void;
+}> = ({ dataSource, value, chips, settings, searchSelection, onChange }) => {
   const [dialogFrom, setDialogFrom] = useState<SourceSelection | null>(null);
+  const described = useSettingLabels(dataSource, settings);
   return (
     <div className="bc-field brief-sources-field">
       <span className="brief-label brief-label-spaced" id="bc-new-filters-label">
@@ -43,12 +102,17 @@ export const BriefSourcesField: React.FC<{
         onClick={() => setDialogFrom(toSelection(value))}
       >
         <span className="bc-filter-picker-value" id="bc-new-filters-value" aria-live="polite">
-          {chips.length ? <Chips chips={chips} /> : 'All reports'}
+          <FiltersSummary filters={chips} settings={described.labels} />
         </span>
         <span className="bc-filter-picker-action" aria-hidden="true">
           Edit filters
         </span>
       </button>
+      {described.failed && (
+        <p className="brief-sources-error" role="alert">
+          Could not check the search settings. They are saved with the brief as shown in the dialog.
+        </p>
+      )}
       {hasSelection(searchSelection) && (
         <button
           type="button"
@@ -62,8 +126,9 @@ export const BriefSourcesField: React.FC<{
         <BriefSourcesDialog
           dataSource={dataSource}
           initial={dialogFrom}
-          onApply={(filters, nextChips) => {
-            onChange(filters, filters ? nextChips : []);
+          initialSettings={settings}
+          onApply={(filters, nextChips, nextSettings) => {
+            onChange(filters, filters ? nextChips : [], nextSettings);
             setDialogFrom(null);
           }}
           onClose={() => setDialogFrom(null)}
@@ -73,14 +138,53 @@ export const BriefSourcesField: React.FC<{
   );
 };
 
-/** The brief page: the brief's filters under the title, and what to fix in them. */
+/** The New brief dialog's filters and settings: what its field shows, and
+ *  what the new brief saves. Settings start from the Search page's. */
+export const useNewBriefFilters = (searchPageSettings: BriefSearchSettingsValues | null | undefined) => {
+  const [filters, setFilters] = useState<BriefSourceFilters | null>(null);
+  const [chips, setChips] = useState<string[]>([]);
+  const [settings, setSettings] = useState<BriefSearchSettingsValues | null>(searchPageSettings ?? null);
+  return {
+    filters,
+    chips,
+    settings,
+    // Null for a brief kept in this browser only, which has no settings.
+    savedSettings: settings ? toSavedSettings(settings) : null,
+    change: (next: BriefSourceFilters | null, nextChips: string[], nextSettings: BriefSearchSettingsValues) => {
+      setFilters(next);
+      setChips(nextChips);
+      setSettings(nextSettings);
+    },
+  };
+};
+
+/** The field in the New brief dialog, when the brief can have filters. */
+export const NewBriefFiltersField: React.FC<{
+  dataSource: string | null | undefined;
+  searchSelection?: SourceSelection | null;
+  state: ReturnType<typeof useNewBriefFilters>;
+}> = ({ dataSource, searchSelection, state }) =>
+  dataSource && state.settings ? (
+    <BriefSourcesField
+      dataSource={dataSource}
+      value={state.filters}
+      chips={state.chips}
+      settings={state.settings}
+      searchSelection={searchSelection}
+      onChange={state.change}
+    />
+  ) : null;
+
+/** The brief page: the brief's filters and changed settings under the title,
+ *  and what to fix in them. */
 export const BriefSourcesLine: React.FC<{
   dataSource: string | null;
   filters: BriefSourceFilters | null;
   info: BriefSourceFilterInfo;
   canEdit: boolean;
-  onChange: (value: BriefSourceFilters | null) => void;
-}> = ({ dataSource, filters, info, canEdit, onChange }) => {
+  onFiltersChange: (value: BriefSourceFilters | null) => void;
+  onSettingsChange: (value: BriefSearchSettingsValues) => void;
+}> = ({ dataSource, filters, info, canEdit, onFiltersChange, onSettingsChange }) => {
   const [open, setOpen] = useState(false);
   if (!dataSource) return null;
   const problemFields = new Set(info.problems.map((p) => p.field));
@@ -89,15 +193,18 @@ export const BriefSourcesLine: React.FC<{
     <>
       <span className="brief-filters-bar-label">Filters</span>
       <span className="brief-filters-bar-value" id="brief-filters-value">
-        {info.labels.length ? <Chips chips={info.labels} problem={isProblem} /> : 'All reports'}
+        <FiltersSummary filters={info.labels} settings={info.settingLabels} problem={isProblem} />
       </span>
     </>
   );
+  // The settings come from the API's read; until it has answered there is
+  // nothing to edit them from.
+  const editable = canEdit && info.searchSettings !== null;
   // The same box as the New brief dialog's field: the whole bar opens the
   // dialog for someone who can edit; for anyone else it only shows the filters.
   return (
     <div className="brief-sources-line">
-      {canEdit ? (
+      {editable ? (
         <button
           type="button"
           className="brief-filters-bar brief-filters-bar-button"
@@ -122,7 +229,7 @@ export const BriefSourcesLine: React.FC<{
                 <button
                   type="button"
                   className="brief-btn brief-btn-secondary brief-btn-sm"
-                  onClick={() => onChange(withoutField(filters, problem.field))}
+                  onClick={() => onFiltersChange(withoutField(filters, problem.field))}
                 >
                   Remove &ldquo;{problem.field}&rdquo;
                 </button>
@@ -131,12 +238,14 @@ export const BriefSourcesLine: React.FC<{
           ))}
         </div>
       )}
-      {open && (
+      {open && info.searchSettings && (
         <BriefSourcesDialog
           dataSource={dataSource}
           initial={toSelection(filters)}
-          onApply={(next) => {
-            onChange(next);
+          initialSettings={info.searchSettings}
+          onApply={(next, _chips, settings) => {
+            onFiltersChange(next);
+            onSettingsChange(settings);
             setOpen(false);
           }}
           onClose={() => setOpen(false)}

@@ -17,7 +17,7 @@ import {
   emptyTemplateDraft,
 } from './BriefTemplateModal';
 import { filterBriefs } from './briefSearch';
-import { BriefListItem, BriefTemplate, VoiceProfile } from './briefTypes';
+import { BriefListItem, BriefSearchSettingsValues, BriefTemplate, VoiceProfile } from './briefTypes';
 import { CentralTab, UseBriefCentralReturn } from './useBriefCentral';
 import { WanderingSpinner } from '../WanderingSpinner';
 import { SourceSelection } from './briefSources';
@@ -370,6 +370,8 @@ interface BriefCentralProps {
   sourcesDataSource?: string | null;
   // The filters set on the Search page, offered for a new brief's sources.
   searchSelection?: SourceSelection | null;
+  // The Search page's settings: a new brief starts from them.
+  searchPageSettings?: BriefSearchSettingsValues | null;
 }
 
 export const BriefCentral: React.FC<BriefCentralProps> = ({
@@ -379,6 +381,7 @@ export const BriefCentral: React.FC<BriefCentralProps> = ({
   defaultTargetWords,
   sourcesDataSource,
   searchSelection,
+  searchPageSettings,
 }) => {
   const [modal, setModal] = useState<'new' | 'template' | 'voice' | 'share' | 'library-share' | null>(
     null,
@@ -534,6 +537,7 @@ export const BriefCentral: React.FC<BriefCentralProps> = ({
           defaultTargetWords={defaultTargetWords}
           sourcesDataSource={sourcesDataSource}
           searchSelection={searchSelection}
+          searchPageSettings={searchPageSettings}
           onSubmit={submitNew}
           onClose={() => setModal(null)}
         />

@@ -12,13 +12,15 @@ import {
   withoutField,
 } from '../components/brief/briefSources';
 import { BriefNewModal } from '../components/brief/BriefCentralModals';
+import type { BriefSearchSettingsValues, BriefSourceFilterInfo } from '../components/brief/briefTypes';
 
 // What the dialog, its buttons and the Benin filter are called on screen.
-const FILTERS_DIALOG = 'Filters for this brief';
-const APPLY_FILTERS = 'Apply filters';
+const FILTERS_DIALOG = 'Filters and settings for this brief';
+const APPLY = 'Apply';
 const EDIT_FILTERS = 'Edit filters';
 const BENIN_LABEL = 'Country: Benin';
 const ALL_MATCH = '333 of 333 reports match';
+const SEARCH_TAB = 'Search settings';
 
 jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
@@ -92,6 +94,43 @@ describe('brief sources: saved shape', () => {
   });
 });
 
+// Settings as a WFP group starts them: the reranker off, wide search on.
+const SETTINGS: BriefSearchSettingsValues = {
+  denseWeight: 0.8,
+  keywordBoostShortQueries: true,
+  rerank: false,
+  recencyBoost: false,
+  recencyWeight: 0.15,
+  recencyScaleDays: 365,
+  fieldBoost: true,
+  fieldBoostFields: { country: 1, organization: 0.5 },
+  wideSearch: true,
+  wideGroupSize: 10,
+  wideLimit: 20,
+  minChunkSize: 100,
+  sectionTypes: ['executive_summary', 'findings', 'conclusions'],
+};
+
+const info = (over: Partial<BriefSourceFilterInfo> = {}): BriefSourceFilterInfo => ({
+  labels: [],
+  problems: [],
+  otherSources: [],
+  searchSettings: SETTINGS,
+  settingLabels: [],
+  ...over,
+});
+
+const openDialog = (onApply = jest.fn(), onClose = jest.fn(), initial = EMPTY_SELECTION) =>
+  render(
+    <BriefSourcesDialog
+      dataSource="wfp"
+      initial={initial}
+      initialSettings={SETTINGS}
+      onApply={onApply}
+      onClose={onClose}
+    />,
+  );
+
 describe('brief filters dialog', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -100,21 +139,38 @@ describe('brief filters dialog', () => {
 
   test('lists the library filters except the title search, and counts matching reports', async () => {
     const onApply = jest.fn();
-    render(<BriefSourcesDialog dataSource="wfp" initial={EMPTY_SELECTION} onApply={onApply} onClose={jest.fn()} />);
+    openDialog(onApply);
     const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
     expect(await within(dialog).findByText(ALL_MATCH)).toBeInTheDocument();
     expect(within(dialog).queryByText('Document Title')).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByText('Country'));
     fireEvent.click(within(dialog).getByRole('checkbox', { name: /Benin/ }));
     expect(await within(dialog).findByText('14 of 333 reports match')).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: APPLY_FILTERS }));
-    expect(onApply).toHaveBeenCalledWith(BENIN, [BENIN_LABEL]);
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
+    expect(onApply).toHaveBeenCalledWith(BENIN, [BENIN_LABEL], SETTINGS);
+  });
+
+  test('the settings tabs change the search and content settings that are applied', async () => {
+    const onApply = jest.fn();
+    openDialog(onApply);
+    expect(await screen.findByText(ALL_MATCH)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: SEARCH_TAB }));
+    expect(screen.getByRole('tab', { name: SEARCH_TAB })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Enable Reranker/ }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Content settings' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Conclusions' }));
+    fireEvent.click(screen.getByRole('button', { name: APPLY }));
+    expect(onApply).toHaveBeenCalledWith(null, [], {
+      ...SETTINGS,
+      rerank: true,
+      sectionTypes: ['executive_summary', 'findings'],
+    });
   });
 
   test('Escape closes the dialog without applying', async () => {
     const onApply = jest.fn();
     const onClose = jest.fn();
-    render(<BriefSourcesDialog dataSource="wfp" initial={EMPTY_SELECTION} onApply={onApply} onClose={onClose} />);
+    openDialog(onApply, onClose);
     expect(await screen.findByText(ALL_MATCH)).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -123,14 +179,12 @@ describe('brief filters dialog', () => {
 
   test('Clear all empties the choice, which saves as no filters', async () => {
     const onApply = jest.fn();
-    render(
-      <BriefSourcesDialog dataSource="wfp" initial={toSelection(BENIN)} onApply={onApply} onClose={jest.fn()} />,
-    );
+    openDialog(onApply, jest.fn(), toSelection(BENIN));
     fireEvent.click(await screen.findByRole('button', { name: 'Clear all' }));
     // Clearing asks for the count again; wait for it before applying.
     expect(await screen.findByText(ALL_MATCH)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: APPLY_FILTERS }));
-    expect(onApply).toHaveBeenCalledWith(null, []);
+    fireEvent.click(screen.getByRole('button', { name: APPLY }));
+    expect(onApply).toHaveBeenCalledWith(null, [], SETTINGS);
   });
 });
 
@@ -140,44 +194,51 @@ describe('brief filters on the brief page', () => {
     serveFacets();
   });
 
-  test('shows the API labels and opens the dialog to edit them', async () => {
-    const onChange = jest.fn();
+  test('shows the filters and changed settings, and opens the dialog to edit them', async () => {
+    const onFiltersChange = jest.fn();
+    const onSettingsChange = jest.fn();
     render(
       <BriefSourcesLine
         dataSource="wfp"
         filters={BENIN}
-        info={{ labels: [BENIN_LABEL], problems: [], otherSources: [] }}
+        info={info({ labels: [BENIN_LABEL], settingLabels: ['Sections: Findings'] })}
         canEdit
-        onChange={onChange}
+        onFiltersChange={onFiltersChange}
+        onSettingsChange={onSettingsChange}
       />,
     );
-    expect(screen.getByText(BENIN_LABEL)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: EDIT_FILTERS }));
+    const bar = screen.getByRole('button', { name: EDIT_FILTERS });
+    expect(bar).toHaveTextContent(BENIN_LABEL);
+    expect(bar).toHaveTextContent('Sections: Findings');
+    fireEvent.click(bar);
     const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
     // Apply is enabled once the library's filters have loaded.
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: APPLY_FILTERS })).toBeEnabled());
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: APPLY })).toBeEnabled());
     expect(within(dialog).getByRole('checkbox', { name: /Benin/ })).toBeChecked();
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
+    expect(onFiltersChange).toHaveBeenCalledWith(BENIN);
+    expect(onSettingsChange).toHaveBeenCalledWith(SETTINGS);
   });
 
   test('a field the library dropped is flagged and can be removed', () => {
-    const onChange = jest.fn();
+    const onFiltersChange = jest.fn();
     const filters = { version: 1 as const, values: { country: ['Benin'], region: ['West'] }, ranges: {} };
     render(
       <BriefSourcesLine
         dataSource="wfp"
         filters={filters}
-        info={{
+        info={info({
           labels: [BENIN_LABEL, 'region: West'],
           problems: [{ field: 'region', message: '"region" is no longer a filter in this library.' }],
-          otherSources: [],
-        }}
+        })}
         canEdit
-        onChange={onChange}
+        onFiltersChange={onFiltersChange}
+        onSettingsChange={jest.fn()}
       />,
     );
     expect(screen.getByRole('alert')).toHaveTextContent("Research can't run until it's fixed.");
     fireEvent.click(screen.getByRole('button', { name: 'Remove “region”' }));
-    expect(onChange).toHaveBeenCalledWith(BENIN);
+    expect(onFiltersChange).toHaveBeenCalledWith(BENIN);
   });
 
   test('a brief without filters says it uses all reports; a viewer gets no edit button', () => {
@@ -185,46 +246,93 @@ describe('brief filters on the brief page', () => {
       <BriefSourcesLine
         dataSource="wfp"
         filters={null}
-        info={{ labels: [], problems: [], otherSources: [] }}
+        info={info()}
         canEdit={false}
-        onChange={jest.fn()}
+        onFiltersChange={jest.fn()}
+        onSettingsChange={jest.fn()}
       />,
     );
     expect(screen.getByText('All reports')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: EDIT_FILTERS })).not.toBeInTheDocument();
   });
+
+  test('until the API has sent the settings there is nothing to edit them from', () => {
+    render(
+      <BriefSourcesLine
+        dataSource="wfp"
+        filters={null}
+        info={info({ searchSettings: null })}
+        canEdit
+        onFiltersChange={jest.fn()}
+        onSettingsChange={jest.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: EDIT_FILTERS })).not.toBeInTheDocument();
+  });
 });
 
-describe('new brief: filters', () => {
+describe('new brief: filters and settings', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     serveFacets();
+    mockedAxios.post.mockImplementation(async (_url: string, body: unknown) => {
+      const { search_settings: settings } = body as { search_settings: BriefSearchSettingsValues };
+      return { data: { labels: settings.rerank ? ['Reranker: on'] : [] } };
+    });
   });
 
-  test('the field starts from the Search filters and the choice goes with the new brief', async () => {
-    const onSubmit = jest.fn();
+  const openNewBrief = (onSubmit = jest.fn()) =>
     render(
       <BriefNewModal
         templates={[]}
         voices={[]}
         sourcesDataSource="wfp"
         searchSelection={{ selected: { country: ['Benin'] }, ranges: {} }}
+        searchPageSettings={SETTINGS}
         onSubmit={onSubmit}
         onClose={jest.fn()}
       />,
     );
+
+  test('the field starts from the Search page and the choice goes with the new brief', async () => {
+    const onSubmit = jest.fn();
+    openNewBrief(onSubmit);
     const picker = screen.getByRole('button', { name: EDIT_FILTERS });
     expect(picker).toHaveTextContent('All reports');
     fireEvent.click(screen.getByRole('button', { name: 'Use my current Search filters' }));
     const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
     await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /Benin/ })).toBeChecked());
-    fireEvent.click(within(dialog).getByRole('button', { name: APPLY_FILTERS }));
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
     expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent(BENIN_LABEL);
     fireEvent.change(screen.getByPlaceholderText('Enter your brief title here'), {
       target: { value: 'Benin brief' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Generate outline/ }));
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ sourceFilters: BENIN }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceFilters: BENIN, searchSettings: { version: 1, ...SETTINGS } }),
+    );
+  });
+
+  test('changed settings show in the field in the API words', async () => {
+    openNewBrief();
+    fireEvent.click(screen.getByRole('button', { name: EDIT_FILTERS }));
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    expect(await within(dialog).findByText(ALL_MATCH)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('tab', { name: SEARCH_TAB }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Enable Reranker/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent('Reranker: on'),
+    );
+    const [url, body] = mockedAxios.post.mock.calls[mockedAxios.post.mock.calls.length - 1];
+    expect(url).toBe('/api/briefs/search-settings/describe');
+    expect(body).toEqual({ data_source: 'wfp', search_settings: { version: 1, ...SETTINGS, rerank: true } });
+  });
+
+  test('when the settings cannot be checked the field says so', async () => {
+    mockedAxios.post.mockRejectedValue(new Error('down'));
+    openNewBrief();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not check the search settings.');
   });
 
   test('without a library (a brief kept in this browser) the field is not offered', () => {

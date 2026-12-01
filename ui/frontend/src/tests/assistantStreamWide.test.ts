@@ -71,9 +71,35 @@ describe('streamAssistantChat brief sources', () => {
     expect((await bodyOf({})).brief_id).toBeUndefined();
   });
 
-  test('the survey before an outline carries the new brief sources', async () => {
+  test('the survey before an outline carries the new brief sources and settings', async () => {
     const sources = { version: 1, values: { country: ['Benin'] }, ranges: {} };
-    const body = await bodyOf({ briefSurvey: { topic: 'Benin', source_filters: sources } });
-    expect(body.brief_survey).toEqual({ topic: 'Benin', source_filters: sources });
+    const settings = { version: 1, rerank: false, sectionTypes: ['findings'] };
+    const body = await bodyOf({
+      briefSurvey: { topic: 'Benin', source_filters: sources, search_settings: settings },
+    });
+    expect(body.brief_survey).toEqual({ topic: 'Benin', source_filters: sources, search_settings: settings });
+  });
+
+  test('the done event hands on the settings a section was written with', async () => {
+    const used = { rerank: false, sectionTypes: ['findings'] };
+    const event = `data: ${JSON.stringify({
+      type: 'done',
+      briefSourceFilters: ['Country: Benin'],
+      briefSearchSettings: used,
+    })}\n\n`;
+    const chunks = [new TextEncoder().encode(event)];
+    const reader = {
+      read: async () => (chunks.length ? { value: chunks.shift(), done: false } : { value: undefined, done: true }),
+    };
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, body: { getReader: () => reader } }) as unknown as typeof fetch;
+    const onDone = jest.fn();
+    const handlers = {
+      onPhase: jest.fn(), onPlan: jest.fn(), onSearchStatus: jest.fn(), onToken: jest.fn(),
+      onSources: jest.fn(), onDone, onError: jest.fn(),
+    };
+    await streamAssistantChat({ apiBaseUrl: '/api', query: 'q', dataSource: 'wfp', handlers } as any);
+    expect(onDone).toHaveBeenCalledWith(
+      expect.objectContaining({ briefSourceFilters: ['Country: Benin'], briefSearchSettings: used }),
+    );
   });
 });

@@ -31,6 +31,7 @@ import {
   VoiceProfile,
   BriefSourceFilterInfo,
   BriefSourceFilters,
+  BriefSearchSettings,
 } from './briefTypes';
 import {
   copyBrief as copyBriefRemote,
@@ -179,9 +180,17 @@ const introSubSectionsOf = (sections: BriefSection[], id: string): string[] | nu
   return subs.length ? subs : null;
 };
 
-const NO_SOURCE_INFO: BriefSourceFilterInfo = { labels: [], problems: [], otherSources: [] };
+const NO_SOURCE_INFO: BriefSourceFilterInfo = {
+  labels: [],
+  problems: [],
+  otherSources: [],
+  searchSettings: null,
+  settingLabels: [],
+};
 const sourceFiltersOf = (entry: BriefContentRead): BriefSourceFilters | null =>
   entry.sourceFilters ?? null;
+const searchSettingsOf = (entry: BriefContentRead): BriefSearchSettings | null =>
+  entry.searchSettings ?? null;
 const sourceFilterInfoOf = (entry: BriefContentRead): BriefSourceFilterInfo =>
   entry.sourceFilterInfo ?? NO_SOURCE_INFO;
 
@@ -198,6 +207,7 @@ export interface BriefSnapshot {
   targetWords: number | null;
   instructions: string;
   sourceFilters: BriefSourceFilters | null;
+  searchSettings: BriefSearchSettings | null;
 }
 
 /** The saved form of a brief: its structure and settings, as sent to the
@@ -245,6 +255,9 @@ export const toSavedBrief = (b: BriefSnapshot): SavedBrief => ({
   // Sent as null when cleared, so the API drops them (it ignores null on a
   // brief that never had sources).
   sourceFilters: b.sourceFilters ?? null,
+  // Left out until the brief has its own: the API then uses the owner's group
+  // defaults. Briefs created since settings existed always have them.
+  searchSettings: b.searchSettings ?? undefined,
 });
 
 /** Everything a save would write except its timestamp, to tell whether a
@@ -462,6 +475,15 @@ export const useBrief = ({
   const setSourceFilters = useCallback((value: BriefSourceFilters | null) => {
     sourceFiltersRef.current = value;
     setSourceFiltersState(value);
+  }, []);
+  // The brief's own search and content settings, read by saves and the
+  // outline survey like the sources. (searchSettings, above, are the Search
+  // page's, which a brief kept only in this browser researches with.)
+  const [briefSettings, setBriefSettingsState] = useState<BriefSearchSettings | null>(null);
+  const briefSettingsRef = useRef<BriefSearchSettings | null>(null);
+  const setBriefSettings = useCallback((value: BriefSearchSettings | null) => {
+    briefSettingsRef.current = value;
+    setBriefSettingsState(value);
   }, []);
   // The API's view of them: labels, fields the library no longer has, and
   // sections written with other sources.
@@ -836,6 +858,7 @@ export const useBrief = ({
         targetWords: targetWordsRef.current,
         instructions: instructionsRef.current,
         sourceFilters: sourceFiltersRef.current,
+        searchSettings: briefSettingsRef.current,
       }),
     [],
   );
@@ -889,14 +912,15 @@ export const useBrief = ({
   );
   citationsCallRef.current = citationsCall;
 
-  /** The open brief's server id for section research, saving it first when it
-   *  has sources and the server doesn't know it yet. Null for a brief kept in
-   *  this browser only (signed out), which has no sources to apply. */
+  /** The open brief's server id for section research, saving it first when
+   *  the server doesn't know it yet: the API reads the brief's sources and
+   *  settings from the saved brief. Null for a brief kept in this browser only
+   *  (signed out), which has neither. */
   const serverBriefIdForResearch = useCallback(async (): Promise<string | null> => {
     const briefId = briefIdRef.current;
     if (!remote || !briefId) return null;
     const known = serverIdsRef.current.get(briefId);
-    if (known || !sourceFiltersRef.current) return known ?? null;
+    if (known) return known;
     return withBriefLock(async () => {
       if (!serverIdsRef.current.get(briefId)) {
         await saveRemoteOnceRef.current(snapshotSaved(briefId));
@@ -998,7 +1022,7 @@ export const useBrief = ({
     if (stage === 'seed' || !briefIdRef.current) return;
     const t = setTimeout(() => saveCurrent(), 500);
     return () => clearTimeout(t);
-  }, [stage, briefTitle, sections, numberHeadings, instructions, sourceFilters, saveCurrent]);
+  }, [stage, briefTitle, sections, numberHeadings, instructions, sourceFilters, briefSettings, saveCurrent]);
 
   // ---- outline ----
   // Generate headings by first running a deep-research survey of the document
@@ -1009,6 +1033,7 @@ export const useBrief = ({
     instructions?: string;
     numHeadings?: number;
     sourceFilters?: BriefSourceFilters | null;
+    briefSettings?: BriefSearchSettings | null;
   }) => {
     // Overrides let callers (the New-brief modal) pass values set in the same
     // tick — the state updates land after this closure captured the old values.
@@ -1041,6 +1066,10 @@ export const useBrief = ({
             (overrides?.sourceFilters !== undefined
               ? overrides.sourceFilters
               : sourceFiltersRef.current) ?? undefined,
+          search_settings:
+            (overrides?.briefSettings !== undefined
+              ? overrides.briefSettings
+              : briefSettingsRef.current) ?? undefined,
         },
         doneLabel: 'Document library surveyed',
         modelCombo,
@@ -1370,7 +1399,14 @@ export const useBrief = ({
           onSources: (s) => {
             if (!keepPrevious) updateSection(id, { sources: s });
           },
-          onDone: ({ content, sources, runId, rulesOff, sourceFilters: usedSources }) => {
+          onDone: ({
+            content,
+            sources,
+            runId,
+            rulesOff,
+            sourceFilters: usedSources,
+            searchSettings: usedSettings,
+          }) => {
             receivedOutcome = true;
             if (signal.aborted) return;
             // A run that read sources but answered with process narration
@@ -1390,6 +1426,7 @@ export const useBrief = ({
               runId,
               rulesOff,
               sourceFilters: usedSources,
+              searchSettings: usedSettings,
               question: mode === 'generate' ? section.title : undefined,
               instruction: mode === 'generate' ? context || undefined : instruction || undefined,
               review: !!opts?.review,
@@ -1450,13 +1487,13 @@ export const useBrief = ({
           },
         },
       });
-      // A brief with sources must be on the server before its research starts:
-      // the API reads the sources from the saved brief, so a brief it doesn't
-      // know yet would be researched over the whole library.
+      // A signed-in brief must be on the server before its research starts:
+      // the API reads its sources and settings from the saved brief, so a
+      // brief it doesn't know yet would be researched with the page's.
       const knownBriefId = remote && briefIdRef.current
         ? serverIdsRef.current.get(briefIdRef.current) ?? null
         : null;
-      const waitsForSave = !knownBriefId && !!sourceFiltersRef.current && remote;
+      const waitsForSave = !knownBriefId && remote;
       return (waitsForSave ? serverBriefIdForResearch().then(startResearch) : startResearch(knownBriefId))
         .then(() => {
           if (!signal.aborted && !receivedOutcome) {
@@ -1827,6 +1864,7 @@ export const useBrief = ({
       // Briefs saved before instructions were kept have none.
       setInstructions(entry.instructions ?? '');
       setSourceFilters(sourceFiltersOf(entry));
+      setBriefSettings(searchSettingsOf(entry));
       setSourceFilterInfo(sourceFilterInfoOf(entry));
       const previousFailures = access.canEdit ? readResearchFailures(entry.id) : new Map();
       const sections: BriefSection[] = entry.sections.map((h: BriefSectionRead) => ({
@@ -1878,6 +1916,7 @@ export const useBrief = ({
             targetWords: entry.targetWords ?? null,
             instructions: entry.instructions ?? '',
             sourceFilters: sourceFiltersOf(entry),
+            searchSettings: searchSettingsOf(entry),
           }),
         ),
       );
@@ -1887,7 +1926,7 @@ export const useBrief = ({
       setHistoryOpen(false);
       resumeRef.current = entry.id;
     },
-    [setTargetWords, setSourceFilters],
+    [setTargetWords, setSourceFilters, setBriefSettings],
   );
 
   // Whether this tab is in the foreground; the opportunistic highlight backfill
@@ -2090,12 +2129,13 @@ export const useBrief = ({
     setQuery('');
     setInstructions('');
     setSourceFilters(null);
+    setBriefSettings(null);
     setSourceFilterInfo(NO_SOURCE_INFO);
     setNumberHeadings(false);
     setBriefVoiceId(null);
     setCanEdit(true);
     setOwnerName(null);
-  }, [resetCitationState, setSourceFilters]);
+  }, [resetCitationState, setSourceFilters, setBriefSettings]);
 
   // Persist a title/content edit immediately (any non-seed stage).
   const commitEdits = useCallback(() => {
@@ -2154,6 +2194,9 @@ export const useBrief = ({
     instructions,
     sourceFilters,
     setSourceFilters,
+    // The brief's own search and content settings (null: group defaults).
+    briefSettings,
+    setBriefSettings,
     sourceFilterInfo,
     // The library a brief's sources are filters of: an opened brief's own, or
     // the current one for a brief being created.

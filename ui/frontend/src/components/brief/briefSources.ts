@@ -1,7 +1,7 @@
 import axios from 'axios';
 import API_BASE_URL from '../../config';
 import { Facets } from '../../types/api';
-import { BriefSourceFilters } from './briefTypes';
+import { BriefSearchSettings, BriefSearchSettingsValues, BriefSourceFilters } from './briefTypes';
 
 /** The filter panel's own state: ticked values, and from–to text per range field. */
 export interface SourceSelection {
@@ -98,4 +98,23 @@ export const fetchSourceFacets = async (
   params.append('count_documents', 'true');
   const { data } = await axios.get<Facets>(`${API_BASE_URL}/facets?${params}`);
   return data;
+};
+
+/** Settings as the brief saves them. */
+export const toSavedSettings = (values: BriefSearchSettingsValues): BriefSearchSettings => ({
+  version: 1,
+  ...values,
+});
+
+/** The settings of a brief that isn't saved yet that differ from the user's
+ *  group defaults, as the API words them (the brief page uses the same words). */
+export const describeSearchSettings = async (
+  dataSource: string,
+  settings: BriefSearchSettingsValues,
+): Promise<string[]> => {
+  const { data } = await axios.post<{ labels: string[] }>(
+    `${API_BASE_URL}/briefs/search-settings/describe`,
+    { data_source: dataSource, search_settings: toSavedSettings(settings) },
+  );
+  return data.labels;
 };

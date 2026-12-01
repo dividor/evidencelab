@@ -32,6 +32,7 @@ import { BriefRunOriginal } from './BriefRunOriginal';
 import { BriefVersionsModal } from './BriefVersionsModal';
 import { AutoGrowTextarea } from '../AutoGrowTextarea';
 import { BriefSourcesLine } from './BriefSourcesControls';
+import { toSavedSettings } from './briefSources';
 
 const tagClass = (tag: string): string => `brief-tag brief-tag-${tag.toLowerCase()}`;
 
@@ -980,20 +981,22 @@ const selectionInSection = (): BriefSelection | null => {
   return { sectionId, text, rect: { top: box.top, left: box.left, width: box.width }, rects };
 };
 
-// The brief's sources under its title. Only a saved, signed-in brief has them;
-// they can't change while a section is being researched.
+// The brief's filters and settings under its title. Only a saved, signed-in
+// brief has them; they can't change while a section is being researched.
 const BriefSources: React.FC<{ brief: UseBriefReturn; locked: boolean }> = ({ brief, locked }) => (
   <BriefSourcesLine
     dataSource={brief.remote ? brief.sourcesDataSource : null}
     filters={brief.sourceFilters}
     info={brief.sourceFilterInfo}
     canEdit={!locked && !brief.researching}
-    onChange={brief.setSourceFilters}
+    onFiltersChange={brief.setSourceFilters}
+    onSettingsChange={(settings) => brief.setBriefSettings(toSavedSettings(settings))}
   />
 );
 
-// Under a written section: its text came from other sources than the brief's
-// current ones (the API compares them; see sections_with_other_sources).
+// Under a written section: its text came from other sources or settings than
+// the brief's current ones (the API compares them; see
+// sections_with_other_sources and sections_with_other_settings).
 const OtherSourcesNote: React.FC<{ done: boolean; sectionId: string; otherSources: string[] }> = ({
   done,
   sectionId,
@@ -1001,7 +1004,7 @@ const OtherSourcesNote: React.FC<{ done: boolean; sectionId: string; otherSource
 }) =>
   done && otherSources.includes(sectionId) ? (
     <p className="brief-section-other-sources">
-      Written with different filters from the brief&apos;s current ones.
+      Written with different filters or settings from the brief&apos;s current ones.
     </p>
   ) : null;
 

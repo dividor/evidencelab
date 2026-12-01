@@ -63,6 +63,7 @@ import { AssistantTab } from './components/assistant/AssistantTab';
 import { WanderingSpinner } from './components/WanderingSpinner';
 import { BriefTab } from './components/brief/BriefTab';
 import { selectionFromSearch } from './components/brief/briefSources';
+import type { BriefSearchSettingsValues } from './components/brief/briefTypes';
 import { AuthGate } from './components/auth/AuthGate';
 import { DEFAULT_SECTION_TYPES, DEFAULT_FIELD_BOOST_FIELDS, buildSearchURL, getSearchStateFromURL } from './utils/searchUrl';
 import { streamAiSummary } from './utils/aiSummaryStream';
@@ -1062,6 +1063,30 @@ function App() {
   const briefSearchSelection = useMemo(
     () => selectionFromSearch(selectedFilters, rangeFilters),
     [selectedFilters, rangeFilters],
+  );
+  // The Search page's settings that change what research finds; a new brief
+  // starts from them and keeps its own copy.
+  const briefSearchPageSettings = useMemo<BriefSearchSettingsValues>(
+    () => ({
+      denseWeight: searchDenseWeight,
+      keywordBoostShortQueries,
+      rerank: rerankEnabled,
+      recencyBoost: recencyBoostEnabled,
+      recencyWeight,
+      recencyScaleDays,
+      fieldBoost: fieldBoostEnabled,
+      fieldBoostFields,
+      wideSearch,
+      wideGroupSize,
+      wideLimit,
+      minChunkSize,
+      sectionTypes,
+    }),
+    [
+      searchDenseWeight, keywordBoostShortQueries, rerankEnabled, recencyBoostEnabled,
+      recencyWeight, recencyScaleDays, fieldBoostEnabled, fieldBoostFields, wideSearch,
+      wideGroupSize, wideLimit, minChunkSize, sectionTypes,
+    ],
   );
 
   // Sync selectedFilters when facets load with new config-driven fields
@@ -3139,6 +3164,7 @@ function App() {
             }}
             onResultClick={handleResultClick}
             searchSelection={briefSearchSelection}
+            searchPageSettings={briefSearchPageSettings}
           />
         ) : activeTab === 'brief' && <WanderingSpinner />}
         heatmapTab={heatmapTab}

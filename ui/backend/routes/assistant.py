@@ -11,7 +11,8 @@ import json
 import logging
 import os
 import uuid
-from typing import Optional
+from dataclasses import dataclass
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -27,6 +28,15 @@ from ui.backend.services.assistant_settings import (
     assistant_settings_for_groups,
 )
 from ui.backend.services.brief_rules import ALL_ON, BriefRules, brief_rules_for_groups
+from ui.backend.services.brief_search_settings import (
+    SEARCH_SETTINGS_KEY,
+    effective_settings,
+    group_defaults,
+    parse_search_settings,
+)
+from ui.backend.services.brief_search_settings import (
+    search_kwargs as brief_search_kwargs,
+)
 from ui.backend.services.brief_section_prompt import (
     brief_citation_check_for_groups,
     brief_search_query,
@@ -43,7 +53,11 @@ from ui.backend.services.brief_sources import (
     validate_saved_source_filters,
 )
 from ui.backend.services.data_source_access import settle_data_source
-from ui.backend.services.group_settings import CITATION_CHECK_DEFAULT, user_groups
+from ui.backend.services.group_settings import (
+    CITATION_CHECK_DEFAULT,
+    user_effective_settings,
+    user_groups,
+)
 from ui.backend.services.llm_choice import (
     BRIEF,
     CITATION_CHECK,
@@ -96,14 +110,18 @@ else:
     _get_session_dep = _noop_session
 
 
-async def _stored_source_filters(body: AssistantChatRequest, user, session):
-    """The saved brief's sources, read without loading the rest of its content."""
+async def _stored_brief_research(body: AssistantChatRequest, user, session):
+    """The saved brief's sources and search settings, read without loading the
+    rest of its content."""
     if not _USER_MODULE or user is None:
         raise HTTPException(status_code=400, detail="Saved briefs need you to sign in.")
     row = (
         await session.execute(
             select(
-                Brief.user_id, Brief.data_source, Brief.content[SOURCE_FILTERS_KEY]
+                Brief.user_id,
+                Brief.data_source,
+                Brief.content[SOURCE_FILTERS_KEY],
+                Brief.content[SEARCH_SETTINGS_KEY],
             ).where(Brief.id == body.brief_id)
         )
     ).first()
@@ -113,11 +131,27 @@ async def _stored_source_filters(body: AssistantChatRequest, user, session):
         raise HTTPException(
             status_code=400, detail="This brief belongs to another library."
         )
-    return row[2]
+    return _StoredResearch(filters=row[2], settings=row[3])
+
+
+@dataclass(frozen=True)
+class _StoredResearch:
+    """A saved brief's sources and search settings, as stored."""
+
+    filters: Any
+    settings: Any
+
+
+async def _stored_research(body: AssistantChatRequest, user, session):
+    """The saved brief's sources and settings for section research; None for
+    anything else (the survey carries its own, other requests have none)."""
+    if body.brief_section is not None and body.brief_id is not None:
+        return await _stored_brief_research(body, user, session)
+    return None
 
 
 async def _brief_source_filters(
-    body: AssistantChatRequest, user, session
+    body: AssistantChatRequest, stored: Optional[_StoredResearch]
 ) -> Optional[PreparedSourceFilters]:
     """The sources a Brief request is limited to, checked and prepared once.
 
@@ -128,8 +162,8 @@ async def _brief_source_filters(
     if body.brief_survey is not None:
         raw = body.brief_survey.source_filters
         validate_saved_source_filters(raw, None, body.data_source or "")
-    elif body.brief_section is not None and body.brief_id is not None:
-        raw = await _stored_source_filters(body, user, session)
+    elif stored is not None:
+        raw = stored.filters
     else:
         return None
     try:
@@ -149,6 +183,51 @@ async def _brief_source_filters(
         )
     except SourceFiltersProblem as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+async def _brief_search_settings(
+    body: AssistantChatRequest, stored: Optional[_StoredResearch], user, session
+) -> Optional[Dict[str, Any]]:
+    """The search settings a Brief request researches with, every one filled in.
+
+    Section research reads them from the stored brief and the survey carries
+    the new brief's; a setting the brief doesn't hold takes the user's group
+    default. Anything else (the Assistant, a brief kept only in the browser)
+    returns None and keeps the settings the page sent.
+    """
+    if body.brief_survey is not None and body.brief_survey.search_settings is not None:
+        raw, status = body.brief_survey.search_settings, 422
+    elif stored is not None:
+        raw, status = stored.settings, 409
+    else:
+        return None
+    try:
+        saved = parse_search_settings(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    groups = (
+        await user_effective_settings(session, user.id)
+        if _USER_MODULE and user is not None
+        else {}
+    )
+    return effective_settings(saved, group_defaults(groups))
+
+
+def _with_brief_settings(
+    search_kwargs: Optional[Dict[str, Any]],
+    reranker_model: Optional[str],
+    brief_settings: Optional[Dict[str, Any]],
+) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """The search settings and reranker a request researches with.
+
+    A brief's own settings decide its searches, whatever the page sent; the page
+    still supplies the rest (the embedding model, the reranker's page size, a
+    Get Updates date cutoff). With the brief's reranker off, no reranker runs.
+    """
+    if brief_settings is None:
+        return search_kwargs, reranker_model
+    merged = {**(search_kwargs or {}), **brief_search_kwargs(brief_settings)}
+    return merged, reranker_model if brief_settings["rerank"] else None
 
 
 # ---------------------------------------------------------------------------
@@ -439,7 +518,9 @@ async def stream_assistant_chat(
     in a loop, streaming progress events at each phase.
     """
     body.data_source = await settle_data_source(body.data_source, user, session)
-    source_filters = await _brief_source_filters(body, user, session)
+    stored = await _stored_research(body, user, session)
+    source_filters = await _brief_source_filters(body, stored)
+    brief_settings = await _brief_search_settings(body, stored, user, session)
     check_model_config(body.assistant_model_config)
     settings = await _assistant_settings(body, user, session)
     model_key, temperature, max_tokens = await _generation_options(
@@ -461,7 +542,11 @@ async def stream_assistant_chat(
         check_citations, user, session, body.model_combo
     )
 
-    search_kwargs = await _group_search_settings(body, user, session)
+    search_kwargs, reranker_model = _with_brief_settings(
+        await _group_search_settings(body, user, session),
+        body.reranker_model,
+        brief_settings,
+    )
 
     async def event_generator():
         thread_id = body.thread_id
@@ -476,7 +561,7 @@ async def stream_assistant_chat(
                 temperature=temperature,
                 max_tokens=max_tokens,
                 conversation_messages=conversation_messages,
-                reranker_model=body.reranker_model,
+                reranker_model=reranker_model,
                 search_settings=search_kwargs,
                 system_prompt_override=group_prompt,
                 assistant_settings=settings,
@@ -491,6 +576,7 @@ async def stream_assistant_chat(
                 citation_model_key=citation_model_key,
                 brief_rules=brief_rules,
                 source_filters=source_filters,
+                brief_search_settings=brief_settings,
             ).__aiter__()
 
             async for event in _stream_with_heartbeat(ait):

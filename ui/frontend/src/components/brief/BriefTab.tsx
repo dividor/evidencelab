@@ -43,6 +43,7 @@ import { useBrief, UseBriefReturn } from './useBrief';
 import { useBriefCentral } from './useBriefCentral';
 import './brief.css';
 import { SourceSelection } from './briefSources';
+import type { BriefSearchSettingsValues } from './briefTypes';
 
 const briefIdFromLocation = (): string | null => {
   const path = window.location.pathname;
@@ -234,6 +235,8 @@ interface BriefTabProps {
   onResultClick?: (result: SearchResult) => void;
   // The filters set on the Search page, offered for a new brief's sources.
   searchSelection?: SourceSelection | null;
+  // The Search page's settings: a new brief starts from them.
+  searchPageSettings?: BriefSearchSettingsValues | null;
 }
 
 // The annotation layer over an open brief: the marked passage, the selection
@@ -352,13 +355,16 @@ const templateFromBrief = (brief: UseBriefReturn): TemplateDraft => ({
   targetWords: brief.targetWords,
 });
 
-function BriefLanding({ brief, loggedIn, central, onOpenBrief, onCreateBrief, searchSelection }: {
+function BriefLanding({
+  brief, loggedIn, central, onOpenBrief, onCreateBrief, searchSelection, searchPageSettings,
+}: {
   brief: UseBriefReturn;
   loggedIn: boolean;
   central: ReturnType<typeof useBriefCentral>;
   onOpenBrief: (id: string) => void;
   onCreateBrief: (args: NewBriefSubmit) => void;
   searchSelection?: SourceSelection | null;
+  searchPageSettings?: BriefSearchSettingsValues | null;
 }) {
   if (!loggedIn) return <BriefSeed brief={brief} />;
   return (
@@ -368,7 +374,8 @@ function BriefLanding({ brief, loggedIn, central, onOpenBrief, onCreateBrief, se
         <BriefCentral central={central} onOpenBrief={onOpenBrief} onCreateBrief={onCreateBrief}
           defaultTargetWords={brief.targetWords}
           sourcesDataSource={brief.remote ? brief.sourcesDataSource : null}
-          searchSelection={searchSelection} />
+          searchSelection={searchSelection}
+          searchPageSettings={searchPageSettings} />
       )}
     </>
   );
@@ -384,6 +391,7 @@ export const BriefTab: React.FC<BriefTabProps> = ({
   semanticModelConfig,
   onResultClick,
   searchSelection,
+  searchPageSettings,
 }) => {
   const auth = useAuth();
   // Logged-in users get their own saved-briefs bucket; anonymous users share one.
@@ -479,12 +487,14 @@ export const BriefTab: React.FC<BriefTabProps> = ({
       brief.setBriefVoiceId(args.voiceId);
       brief.setTargetWords(args.targetWords);
       brief.setSourceFilters(args.sourceFilters);
+      brief.setBriefSettings(args.searchSettings);
       if (args.mode === 'ai') {
         void brief.generateOutline({
           topic: args.title,
           instructions: args.instructions,
           numHeadings: args.numHeadings,
           sourceFilters: args.sourceFilters,
+          briefSettings: args.searchSettings,
         });
         return;
       }
@@ -525,7 +535,8 @@ export const BriefTab: React.FC<BriefTabProps> = ({
     <div className={`brief-tab${brief.stage === 'seed' ? '' : ' brief-tab-full'}`}>
       {brief.stage === 'seed' ? (
         <BriefLanding brief={brief} loggedIn={loggedIn} central={central}
-          onOpenBrief={openBrief} onCreateBrief={createBrief} searchSelection={searchSelection} />
+          onOpenBrief={openBrief} onCreateBrief={createBrief} searchSelection={searchSelection}
+          searchPageSettings={searchPageSettings} />
       ) : (
         <BriefWorkspace
           brief={brief}
