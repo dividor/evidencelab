@@ -19,7 +19,7 @@ def test_row_explains_the_ungraded_check_separately_from_the_failed_claim():
         {
             "type": "brief_overlap",
             "error": True,
-            "message": str(UnverifiedOverlapQuote()),
+            "message": grading_error_reason(TimeoutError()),
         },
         {
             "type": "brief_factual",
@@ -42,7 +42,7 @@ def test_row_explains_the_ungraded_check_separately_from_the_failed_claim():
     )
     assert row.error_message == brief_grading_error(checks)
     assert (
-        "Cross-section repetition: The repetition judge could not verify"
+        "Cross-section repetition: The judge timed out before returning a grade."
         in row.error_message
     )
     assert "Also failed: Factual support from citations (claim 9)." in row.error_message
