@@ -142,6 +142,18 @@ One click on **Research this section** can involve several model requests. Brief
 
 These revisions are automatic and limited. An administrator can switch off each of these steps for a group, under **Writing rules** in Group Settings › Brief (see [User Administration](../admin/user-administration.md#writing-rules)). The description above is what happens with every rule on. The writing review also runs when the group’s optional citation checker is off. By default, sections describe findings directly. To discuss what a study did not measure, ask for evidence limitations in the heading or writing instructions. The writer must cite the source documenting the limitation.
 
+#### When a section is not written
+
+A section can finish its research with nothing to show. The page then says which step left it empty:
+
+| Message | What happened | What to check |
+| --- | --- | --- |
+| “Nothing was written: the search found no passages for this section.” | No passage in the library matched the searches. | The brief’s sources and search settings under **Filters and settings**: they may leave nothing to find. |
+| “Nothing was written: the search found 78 passages, and none fit this section’s instructions.” | The searches found passages, but none passed the check against the heading and its guidance, so the writer was not asked for a draft. | The section’s guidance. A common cause is guidance copied from another brief, for example a template that names one country in a brief about another. |
+| “Nothing was written: the search found 78 passages and the writer used 12, but no sentence of its draft passed the Brief’s checks.” | A draft was written, and every sentence was removed because it had no supporting passage or failed the review. | The **Writing rules** your administrator set, and whether the guidance asks for something the evidence doesn’t contain. |
+
+The numbers are the ones for your section. Administrators can find the same counts in the API log, on a line that starts “Brief section not written”.
+
 #### Section length
 
 Use **Section length** to set the word target. Use the prompt to explain what deserves the space. For example, a 350-word section might ask the writer to explain an observed change, compare two settings, and describe the conditions under which the change occurred.

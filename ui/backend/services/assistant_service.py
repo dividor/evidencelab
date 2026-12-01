@@ -186,11 +186,13 @@ def _brief_done_fields(
     brief_rules: BriefRules,
     source_filters: Optional[PreparedSourceFilters],
     search_settings: Optional[Dict[str, Any]],
+    unwritten_reason: Optional[str] = None,
 ) -> Dict[str, Any]:
     """What a Brief section's ``done`` event adds. The Brief stores the rules
     that were off, the sources (search filters) and the search settings with
     the section's run, so it is known later what the section was written
-    under."""
+    under. A section that ended with no text also says why, when the writer
+    knows (``section_unwritten_reason``, a sentence the page shows)."""
     fields: Dict[str, Any] = {
         "section_written": section_written,
         "briefRulesOff": sorted(brief_rules.off),
@@ -198,6 +200,8 @@ def _brief_done_fields(
     }
     if search_settings is not None:
         fields["briefSearchSettings"] = search_settings
+    if unwritten_reason and not section_written:
+        fields["section_unwritten_reason"] = unwritten_reason
     return fields
 
 
@@ -271,6 +275,7 @@ async def stream_research_response(
         numbered_sources: Optional[list[dict]] = None
         last_answer = ""
         section_written = True
+        unwritten_reason: Optional[str] = None
         async for event in graph.astream(
             {
                 "query": remap_citations(query, evidence_numbers(latest_answer)),
@@ -295,6 +300,7 @@ async def stream_research_response(
         ):
             if event["type"] == "brief_section_unwritten":
                 section_written = False
+                unwritten_reason = event.get("reason")
                 continue
             if event["type"] == "token":
                 last_answer = event["token"]
@@ -323,7 +329,11 @@ async def stream_research_response(
         if brief_section is not None:
             done.update(
                 _brief_done_fields(
-                    section_written, brief_rules, source_filters, brief_search_settings
+                    section_written,
+                    brief_rules,
+                    source_filters,
+                    brief_search_settings,
+                    unwritten_reason,
                 )
             )
         yield done

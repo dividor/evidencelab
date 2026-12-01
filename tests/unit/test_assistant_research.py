@@ -1819,6 +1819,63 @@ async def test_brief_with_unverified_prose_completes_without_a_draft_or_sources(
     )
     assert events[-1]["type"] == "done"
     assert events[-1]["section_written"] is False
+    assert events[-1]["section_unwritten_reason"] == (
+        "Nothing was written: the search found 1 passage and the writer used 1, "
+        "but no sentence of its draft passed the Brief's checks."
+    )
+
+
+@pytest.mark.asyncio
+async def test_brief_section_when_no_passage_fits_then_the_page_and_the_log_say_why(
+    caplog,
+):
+    with caplog.at_level("WARNING", logger="ui.backend.services.assistant_research"):
+        events, _, _ = await run_research(
+            ['{"queries":[]}'],
+            [
+                [
+                    point(1, "The Kenya programme reached 4,000 pupils."),
+                    point(2, "Funding for the Kenya programme fell in 2022."),
+                ]
+            ],
+            initial_query="School meals",
+            brief_section_prompt="Describe the evidence for this section.",
+            brief_section=BriefSectionPrompt(
+                outline=[{"title": "School meals"}], current=0
+            ),
+            select_evidence=lambda prompt, labels: [],
+        )
+
+    done = events[-1]
+    assert done["type"] == "done" and done["section_written"] is False
+    assert done["section_unwritten_reason"] == (
+        "Nothing was written: the search found 2 passages, and none fit this "
+        "section's instructions. Check that the section's guidance matches the "
+        "brief's topic and sources."
+    )
+    assert (
+        "Brief section not written (School meals): passages found=2, kept=0, "
+        "drafts=0." in caplog.text
+    )
+    # The log names the step and the counts, never the brief's text.
+    assert "4,000 pupils" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_brief_section_when_written_then_the_done_event_gives_no_reason():
+    events, _, _ = await run_research(
+        [
+            '{"queries":[]}',
+            _brief_draft(("Meals were reviewed", 1, "reviewed school meals")),
+        ],
+        [[point(1, "The evaluation reviewed school meals.")]],
+        initial_query="School meals",
+        brief_section_prompt="Describe the evidence for this section.",
+        brief_section=BriefSectionPrompt(outline=[{"title": "Enrolment"}], current=0),
+    )
+
+    assert events[-1]["section_written"] is True
+    assert "section_unwritten_reason" not in events[-1]
 
 
 @pytest.mark.asyncio

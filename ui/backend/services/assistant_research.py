@@ -63,6 +63,7 @@ from ui.backend.services.brief_rules import (
     applying_brief_rules,
     brief_rule_on,
 )
+from ui.backend.services.brief_section_outcome import SectionWriting
 from ui.backend.services.brief_section_prompt import (
     BRIEF_SECTION_SCOPE,
     BriefSectionScope,
@@ -141,6 +142,8 @@ class ResearchState(TypedDict, total=False):
     verified_draft: str
     answer_evidence: dict[int, Passage]
     brief_focus: str | None
+    # Why a Brief section ended with no text, as the page shows it.
+    unwritten_reason: str
 
 
 _Plan = TypeVar("_Plan")
@@ -518,13 +521,21 @@ class ResearchWorkflow:
                 for f in findings
                 for p in reversed(f["leading_passages"])
             }
+            writing = SectionWriting()
             section = await self._write_brief_section(
                 state,
                 config,
                 {**leading, **evidence},
                 self.brief_section,
+                writing,
             )
-            return {"draft": section or _NO_EVIDENCE, "structured_brief": True}
+            if section:
+                return {"draft": section, "structured_brief": True}
+            return {
+                "draft": _NO_EVIDENCE,
+                "structured_brief": True,
+                "unwritten_reason": writing.unwritten_reason(),
+            }
         draft = (
             await self._write(
                 state,
@@ -543,6 +554,7 @@ class ResearchWorkflow:
         config: RunnableConfig,
         evidence: dict[int, Passage],
         section: BriefSectionPrompt,
+        writing: SectionWriting,
     ) -> str:
         target = state.get("brief_target_words")
         write = partial(
@@ -556,6 +568,7 @@ class ResearchWorkflow:
             section=section,
             review_scope=self._request_json,
             target_words=target,
+            writing=writing,
         )
         prose_issues = partial(
             review_brief_prose,
@@ -591,6 +604,18 @@ class ResearchWorkflow:
             len(strip_citation_markers(result).split()),
             ", ".join(sorted(self.brief_rules.off)) or "none",
         )
+        if not result:
+            # No text of the brief is logged: the heading and the counts say
+            # which step to look at.
+            logger.warning(
+                "Brief section not written (%s): passages found=%d, kept=%d, "
+                "drafts=%d. %s",
+                section.outline[section.current].title,
+                len(writing.offered),
+                len(writing.picked),
+                writing.drafts,
+                writing.unwritten_reason(),
+            )
         return result
 
     async def _reviewed_brief_draft(
@@ -697,7 +722,12 @@ class ResearchWorkflow:
         if answer == _NO_EVIDENCE and state.get("verified_draft"):
             answer = state["verified_draft"]
         if self.brief_section is not None and answer == _NO_EVIDENCE:
-            get_stream_writer()({"type": "brief_section_unwritten"})
+            get_stream_writer()(
+                {
+                    "type": "brief_section_unwritten",
+                    "reason": state.get("unwritten_reason"),
+                }
+            )
         else:
             get_stream_writer()({"type": "token", "token": answer})
         return {"answer": answer}
