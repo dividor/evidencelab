@@ -233,7 +233,7 @@ def record_run(
     """Store a run's original output, map it and renumber the brief.
 
     ``run``: ``{mode, content, sources?, basedOn?, runId?, question?, instruction?,
-    note?, review?, restoredFrom?}``. ``sources`` omitted means the text was
+    note?, review?, restoredFrom?, rulesOff?}``. ``sources`` omitted means the text was
     written against the section's display numbering (an AI edit, a condense
     pass, a manual edit): the run's sources are then the display sources,
     numbered as shown, and ``basedOn`` (display number -> source id, as the
@@ -265,7 +265,9 @@ def record_run(
         "unresolved": unresolved_markers(run_body(run), mapping, rejected),
         "status": RUN_CURRENT,
     }
-    for key in ("runId", "question", "instruction", "restoredFrom"):
+    # rulesOff: the Brief writing rules that were switched off for this run,
+    # kept so it stays known which rules a section was written under.
+    for key in ("runId", "question", "instruction", "restoredFrom", "rulesOff"):
         if run.get(key):
             stored[key] = run[key]
     if previous is not None:

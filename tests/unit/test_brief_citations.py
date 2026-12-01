@@ -682,3 +682,26 @@ class TestAgentReferenceList:
         trimmed = bc.find_section(brief, "a")["runs"][0]
         assert trimmed["sourcesRetained"] == bc.SOURCES_TRIMMED
         assert [s["index"] for s in trimmed["sources"]] == [1]
+
+
+class TestRulesOffKept:
+    def test_record_run_when_rules_were_off_then_stored_with_the_run(self):
+        from ui.backend.auth.schemas import BriefRunCreate
+
+        brief = empty_brief("a")
+        body = BriefRunCreate(
+            mode="generate",
+            content="A claim [1].",
+            sources=[src(1, "c1")],
+            run_id="run-1",
+            rules_off=["dropUncited", "editorialReview"],
+        )
+        bc.record_run(brief, "a", body.to_run(), now_ms=1)
+        stored = bc.find_section(brief, "a")["runs"][0]
+        assert stored["rulesOff"] == ["dropUncited", "editorialReview"]
+        assert stored["runId"] == "run-1"
+
+    def test_record_run_when_no_rules_off_then_no_key(self):
+        brief = empty_brief("a")
+        bc.record_run(brief, "a", run("A claim [1].", [src(1, "c1")]), now_ms=1)
+        assert "rulesOff" not in bc.find_section(brief, "a")["runs"][0]
