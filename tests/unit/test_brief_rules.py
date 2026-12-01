@@ -561,6 +561,58 @@ async def write_section(raw: str):
     return text, reply.ainvoke.await_count
 
 
+async def write_counted(selection, raw=CITED):
+    """Write a section and return its text with the writer's own counts."""
+    from ui.backend.services.brief_section_outcome import SectionWriting
+
+    writing = SectionWriting()
+    reply = SimpleNamespace(ainvoke=AsyncMock(return_value=AIMessage(content=raw)))
+    section = BriefSectionPrompt(outline=[{"title": "Findings"}], current=0)
+    with (
+        patch.object(
+            writer, "select_brief_evidence", AsyncMock(return_value=selection)
+        ),
+        patch.object(
+            writer, "cite_missing_excerpts", AsyncMock(side_effect=lambda r, *a: r)
+        ),
+        patch.object(writer, "get_stream_writer", lambda: no_stream),
+    ):
+        text = await writer.write_grounded_brief(
+            "Findings",
+            "Findings",
+            "",
+            EVIDENCE,
+            {},
+            reply,
+            None,
+            section,
+            review_scope=AsyncMock(),
+            writing=writing,
+        )
+    return text, writing, reply.ainvoke.await_count
+
+
+@pytest.mark.asyncio
+async def test_write_grounded_brief_when_no_passage_is_kept_then_counts_say_so():
+    text, writing, calls = await write_counted(({}, ("", {}), "Meals"))
+
+    assert text == ""
+    assert writing.offered == set(EVIDENCE)
+    assert writing.picked == set()
+    assert (writing.drafts, calls) == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_write_grounded_brief_when_a_draft_is_written_then_counts_the_passages_used():
+    text, writing, calls = await write_counted(
+        (EVIDENCE, ("Source 7: ...", QUOTES), "Meals")
+    )
+
+    assert text
+    assert writing.picked == set(EVIDENCE)
+    assert writing.drafts == calls >= 1
+
+
 @pytest.mark.asyncio
 async def test_write_grounded_brief_when_every_rule_is_on_then_uncited_sentence_is_dropped():
     raw = f"### 1. Findings\n\n{CITED} Teachers were pleased."

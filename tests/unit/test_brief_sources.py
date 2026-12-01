@@ -245,6 +245,18 @@ class TestRunAndDone:
         }
         assert _brief_done_fields(False, ALL_ON, None, None)["briefSourceFilters"] == []
 
+    def test_done_when_section_not_written_then_reason_reported(self):
+        reason = "Nothing was written: the search found no passages for this section."
+        done = _brief_done_fields(False, ALL_ON, None, None, reason)
+        assert done["section_unwritten_reason"] == reason
+        # A written section, or one whose reason isn't known, carries none.
+        assert "section_unwritten_reason" not in _brief_done_fields(
+            True, ALL_ON, None, None, reason
+        )
+        assert "section_unwritten_reason" not in _brief_done_fields(
+            False, ALL_ON, None, None
+        )
+
     def test_saved_run_when_written_with_the_brief_sources_then_not_flagged(self):
         labels = ["Country: Benin"]
         content = {
