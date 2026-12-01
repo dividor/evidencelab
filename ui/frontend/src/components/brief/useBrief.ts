@@ -158,6 +158,8 @@ const remoteCitationOp = (serverId: string, op: CitationOp): Promise<RemoteBrief
   }
 };
 
+const SAVE_FAILED = 'Could not save the brief.';
+
 /**
  * A new section from a template heading: its prompt becomes the section's
  * research guidance, and its voice and length override the brief defaults.
@@ -931,6 +933,23 @@ export const useBrief = ({
     });
   }, [remote, withBriefLock, snapshotSaved]);
 
+  /** Save the open brief now and wait for the save. Section research reads
+   *  the brief's sources and settings from the saved brief, so a run that
+   *  changes them must not start before they are stored. False when the save
+   *  failed; the error is shown. A brief kept in this browser only has
+   *  nothing to save here. */
+  const saveBriefNow = useCallback(async (): Promise<boolean> => {
+    const briefId = briefIdRef.current;
+    if (!remote || !briefId) return true;
+    try {
+      await withBriefLock(() => saveRemoteOnceRef.current(snapshotSaved(briefId)));
+      return true;
+    } catch (e) {
+      setError(errorText(e, SAVE_FAILED));
+      return false;
+    }
+  }, [remote, withBriefLock, snapshotSaved]);
+
   /** One stored original of the open brief, for the Log. */
   const getSectionRunDetail = useCallback(
     async (sectionId: string, runId: string): Promise<SectionRunDetail> => {
@@ -963,7 +982,7 @@ export const useBrief = ({
       const run = () => {
         remoteSaveBusyRef.current = true;
         drain()
-          .catch((e) => setError(errorText(e, 'Could not save the brief.')))
+          .catch((e) => setError(errorText(e, SAVE_FAILED)))
           .finally(() => {
             remoteSaveBusyRef.current = false;
             // A save parked after the loop's last check (or while a save
@@ -1002,7 +1021,7 @@ export const useBrief = ({
       .then((read) => {
         if (briefIdRef.current === id) applyRead(read);
       })
-      .catch((e) => setError(errorText(e, 'Could not save the brief.')));
+      .catch((e) => setError(errorText(e, SAVE_FAILED)));
   }, [remote, pushRemoteSave, snapshotSaved, citationsCall, applyRead]);
 
   // A new brief starts with no citation state of its own.
@@ -1538,7 +1557,13 @@ export const useBrief = ({
       voiceId?: string | null;
       targetWords?: number | null;
       sectionIds?: readonly string[];
+      // The brief's filters and search settings, when the run changes them.
+      sourceFilters?: BriefSourceFilters | null;
+      briefSettings?: BriefSearchSettings | null;
     }) => {
+      const sourcesChanged = overrides?.sourceFilters !== undefined || overrides?.briefSettings !== undefined;
+      if (overrides?.sourceFilters !== undefined) setSourceFilters(overrides.sourceFilters);
+      if (overrides?.briefSettings !== undefined) setBriefSettings(overrides.briefSettings);
       if (overrides?.instructions !== undefined) {
         instructionsRef.current = overrides.instructions;
         setInstructions(overrides.instructions);
@@ -1554,6 +1579,8 @@ export const useBrief = ({
       if (!ids.length) return;
       const regeneratedText = new Map<string, string | undefined>(ids.map((id) => [id, undefined]));
       setError(null);
+      // The API researches with the filters and settings stored in the brief.
+      if (sourcesChanged && !(await saveBriefNow())) return;
       const total = ids.length;
       let processed = 0;
       const failedIds: string[] = [];
@@ -1578,7 +1605,7 @@ export const useBrief = ({
         saveCurrent();
       }
     },
-    [researchOne, saveCurrent, setTargetWords],
+    [researchOne, saveBriefNow, saveCurrent, setBriefSettings, setSourceFilters, setTargetWords],
   );
 
   const retryFailedSections = useCallback(() => {
