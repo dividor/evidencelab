@@ -222,6 +222,16 @@ The panel has two sections:
 
 > New users are automatically added to the default group on registration.
 
+A signed-in user can use only the datasets that at least one of their groups has under **Dataset Access**. Every part of Evidence Lab applies this: search and filters, documents with their images and PDFs, statistics, the Research Assistant, Brief, and the MCP and A2A tools. Asking for any other dataset gets the message "You don't have access to this data source" (HTTP status 403). This also applies when a request names no dataset and the site falls back to its only one. A user whose groups have no datasets can't use any.
+
+These users are not limited by groups:
+
+- superusers, who can use every dataset;
+- visitors who haven't signed in, on a site where signing in is optional (`USER_MODULE=on_passive`);
+- programs that call the API with an API key and no signed-in session.
+
+A change to a group's datasets or members applies from the user's next request.
+
 ---
 
 ### Group Settings

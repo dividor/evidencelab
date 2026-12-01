@@ -29,9 +29,13 @@ def server_error(exc: Exception, what: str, log: logging.Logger) -> HTTPExceptio
     """Log EXC under WHAT and return the HTTPException a route raises for it.
 
     A request that waited too long for a database connection gets 503, so the
-    client can tell "busy, try again" from a fault. Anything else gets 500.
-    The traceback goes to the log, never to the client.
+    client can tell "busy, try again" from a fault. An HTTPException is a
+    deliberate answer (a data source the user may not use is 403) and is kept
+    as it is. Anything else gets 500. The traceback goes to the log, never to
+    the client.
     """
+    if isinstance(exc, HTTPException):
+        return exc
     if isinstance(exc, PostgresPoolTimeout):
         log.warning("%s: %s", what, exc)
         return HTTPException(status_code=503, detail=BUSY_DETAIL)
