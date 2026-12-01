@@ -8,6 +8,10 @@ profiles live in routes/brief_library.py.
 Administrators (superusers) can list every brief, open any brief read-only and
 copy any brief into their own. Opening or copying a brief they neither own nor
 were sent is recorded in the audit log.
+
+A brief's voice & tone profiles go with it: sharing a brief shares the ones its
+owner owns, and a copy replaces any the new owner cannot use with one of their
+own (see services/brief_voices.py).
 """
 
 import copy
@@ -72,7 +76,9 @@ from ui.backend.services.brief_search_settings import (
     validate_saved_search_settings,
 )
 from ui.backend.services.brief_sharing import (
+    ShareTarget,
     add_share,
+    item_share_targets,
     owner_name,
     remove_share,
     share_targets,
@@ -93,6 +99,13 @@ from ui.backend.services.brief_version_store import (
     record_version,
 )
 from ui.backend.services.brief_versions import KIND_COPIED, KIND_CREATED
+from ui.backend.services.brief_voices import (
+    brief_voice_ids,
+    relink_brief_content,
+    relinked,
+    share_owned_voices,
+    voices_for_owner,
+)
 from ui.backend.services.group_settings import user_effective_settings
 from ui.backend.utils.app_limits import get_rate_limits, limiter
 from ui.backend.utils.app_state import validate_data_source
@@ -784,6 +797,7 @@ async def copy_brief(
     That is their own brief, one shared with them (directly or through a
     group), or, for administrators, any brief. The copy starts private: shares
     and comments stay with the original, and it gets its own activity record.
+    Its voices come with it: one the user cannot use is replaced by their own.
     """
     source, _ = await _get_viewable_brief(session, brief_id, user)
     try:
@@ -791,7 +805,8 @@ async def copy_brief(
     except bc.BriefCitationError as exc:
         raise citation_http_error(exc)
     title = f"{source.title}{_COPY_SUFFIX}"[:_TITLE_MAX]
-    content = copy.deepcopy(source.content or {})
+    voices = await voices_for_owner(session, user, _voices_of(source))
+    content = relink_brief_content(source.content or {}, voices)
     content.pop("activityId", None)
     content["title"] = title
     brief = Brief(
@@ -799,7 +814,7 @@ async def copy_brief(
         title=title,
         query=source.query,
         data_source=source.data_source,
-        voice_profile_id=source.voice_profile_id,
+        voice_profile_id=relinked(source.voice_profile_id, voices),
         content=content,
     )
     session.add(brief)
@@ -856,6 +871,11 @@ async def update_brief(
         except bc.BriefCitationError as exc:
             raise citation_http_error(exc)
     await store_brief_content(session, brief, content, user)
+    # A voice added to an already-shared brief reaches its readers too.
+    readers = await item_share_targets(
+        session, BriefShare, BriefShare.brief_id, brief.id
+    )
+    await _share_brief_voices(session, brief, user, readers)
     return await _to_brief_read(session, brief, can_edit=True)
 
 
@@ -876,6 +896,22 @@ async def delete_brief(
 # ---------------------------------------------------------------------------
 
 
+async def _share_brief_voices(
+    session: AsyncSession, brief: Brief, owner: User, targets: list[ShareTarget]
+) -> None:
+    """Share the voices a brief uses, that its owner owns, with ``targets``."""
+    await share_owned_voices(session, owner, _voices_of(brief), targets)
+    await session.commit()
+
+
+def _voices_of(brief: Brief) -> set[uuid.UUID]:
+    """Every voice & tone profile a brief names, for itself or a section."""
+    named = brief_voice_ids(brief.content or {})
+    if brief.voice_profile_id:
+        named.add(brief.voice_profile_id)
+    return named
+
+
 @router.post("/briefs/{brief_id}/shares", response_model=BriefRead, tags=["briefs"])
 async def add_brief_share(
     brief_id: uuid.UUID,
@@ -883,11 +919,15 @@ async def add_brief_share(
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_async_session),
 ):
-    """Grant viewer access to a user (by email) or group (by name)."""
+    """Grant viewer access to a user (by email) or group (by name).
+
+    The voices the brief uses that its owner owns are shared with them too.
+    """
     brief = await _get_owned_brief(session, brief_id, user)
-    await add_share(
+    target = await add_share(
         session, BriefShare, BriefShare.brief_id, brief.id, user, body.target, "brief"
     )
+    await _share_brief_voices(session, brief, user, [target])
     await session.refresh(brief)
     return await _to_brief_read(session, brief, can_edit=True)
 

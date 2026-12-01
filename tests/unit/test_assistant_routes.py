@@ -812,7 +812,6 @@ class TestStreamAssistantChatBriefSection:
         "mode": "update",
         "topic": "school meals",
         "draft": "Attendance rose [1]. " * 400,
-        "voice_instructions": "Plain English.",
     }
 
     async def _run(self, body):
@@ -860,6 +859,36 @@ class TestStreamAssistantChatBriefSection:
         )
         # The Activity row is labelled with the heading, not the prompt.
         assert mock_usage.call_args[1]["query"] == "Findings"
+
+    @pytest.mark.asyncio
+    @patch("ui.backend.routes.assistant.stream_research_response")
+    async def test_stream_when_page_sends_voice_text_then_refused(self, mock_stream):
+        section = {**self._SECTION, "voice_instructions": "Plain English."}
+        body = AssistantChatRequest(
+            query="Findings", deep_research=True, brief_section=section
+        )
+
+        with pytest.raises(HTTPException) as err:
+            await self._run(body)
+
+        assert err.value.status_code == 400
+        assert "Reload" in err.value.detail
+        mock_stream.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("ui.backend.routes.assistant.stream_research_response")
+    async def test_stream_when_voice_profile_signed_out_then_refused(self, mock_stream):
+        section = {**self._SECTION, "voice_profile_id": str(uuid.uuid4())}
+        body = AssistantChatRequest(
+            query="Findings", deep_research=True, brief_section=section
+        )
+
+        with pytest.raises(HTTPException) as err:
+            await self._run(body)
+
+        assert err.value.status_code == 400
+        assert "Sign in" in err.value.detail
+        mock_stream.assert_not_called()
 
     @pytest.mark.asyncio
     @patch("ui.backend.routes.assistant.schedule_llm_usage_recording")

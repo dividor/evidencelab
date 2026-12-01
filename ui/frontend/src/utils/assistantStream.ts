@@ -88,7 +88,8 @@ export interface BriefSectionPrompt {
   draft?: string;
   instruction?: string;
   published_after?: string;
-  voice_instructions?: string;
+  // The voice & tone profile; the API looks it up and refuses one the user cannot use.
+  voice_profile_id?: string;
 }
 
 // The survey run before a brief's outline; the API writes its prompt.

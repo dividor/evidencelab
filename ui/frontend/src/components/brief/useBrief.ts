@@ -498,8 +498,6 @@ export const useBrief = ({
   searchSettingsRef.current = searchSettings;
   const briefVoiceIdRef = useRef(briefVoiceId);
   briefVoiceIdRef.current = briefVoiceId;
-  const voicesRef = useRef(voices);
-  voicesRef.current = voices;
   const canEditRef = useRef(canEdit);
   canEditRef.current = canEdit;
   // True once the current brief exists as a server row (remote mode).
@@ -518,14 +516,12 @@ export const useBrief = ({
     if (stage === 'seed') setTargetWords(groupTargetWords ?? null);
   }, [stage, groupTargetWords, setTargetWords]);
 
-  // Resolve the style instructions for a section: its own profile wins, else
-  // the brief default; null when neither is set (or the profile was deleted).
-  const voiceInstructionsFor = useCallback((sectionVoiceId?: string | null): string | null => {
-    const id = sectionVoiceId ?? briefVoiceIdRef.current;
-    if (!id) return null;
-    const profile = (voicesRef.current || []).find((v) => v.id === id);
-    return profile ? profile.instructions : null;
-  }, []);
+  // The voice & tone profile a section is written with: its own wins, else
+  // the brief default. The API looks it up and refuses one the user cannot use.
+  const voiceProfileFor = useCallback(
+    (sectionVoiceId?: string | null): string | null => sectionVoiceId ?? briefVoiceIdRef.current ?? null,
+    [],
+  );
 
   const refreshRemoteHistory = useCallback(async () => {
     const items = await listMyBriefs();
@@ -1254,7 +1250,7 @@ export const useBrief = ({
           dataSource,
           content: priorContent,
           instruction,
-          voiceInstructions: voiceInstructionsFor(section.voiceId),
+          voiceProfileId: voiceProfileFor(section.voiceId),
           documentInstructions: instructionsRef.current,
           sectionInstructions: section.guidance,
           targetWords: sectionTargetWords(section.targetWords, introChildTitles(sectionsRef.current, id), targetWordsRef.current),
@@ -1302,7 +1298,7 @@ export const useBrief = ({
       dataSource,
       updateSection,
       pushActivity,
-      voiceInstructionsFor,
+      voiceProfileFor,
       enrichSectionHighlights,
       citationsCall,
       applyRead,
@@ -1386,7 +1382,7 @@ export const useBrief = ({
         existingContent: isRevise ? priorContent : null,
         instruction,
         publishedAfterIso,
-        voiceInstructions: voiceInstructionsFor(section.voiceId),
+        voiceProfileId: voiceProfileFor(section.voiceId),
         targetWords: sectionTarget,
         introducesSubSections: subSections.length ? subSections : null,
         signal,
@@ -1517,7 +1513,7 @@ export const useBrief = ({
       assistantModelConfig,
       updateSection,
       pushActivity,
-      voiceInstructionsFor,
+      voiceProfileFor,
       enrichSectionHighlights,
       condenseSection,
       citationsCall,
@@ -1677,7 +1673,7 @@ export const useBrief = ({
           dataSource,
           content: priorContent,
           instruction: instruction.trim(),
-          voiceInstructions: voiceInstructionsFor(section.voiceId),
+          voiceProfileId: voiceProfileFor(section.voiceId),
           documentInstructions: instructionsRef.current,
           sectionInstructions: section.guidance,
           targetWords: sectionTargetWords(section.targetWords, introChildTitles(sectionsRef.current, id), targetWordsRef.current),
@@ -1732,7 +1728,7 @@ export const useBrief = ({
       apiBaseUrl,
       dataSource,
       updateSection,
-      voiceInstructionsFor,
+      voiceProfileFor,
       enrichSectionHighlights,
       citationsCall,
       applyRead,

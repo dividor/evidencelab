@@ -1,3 +1,4 @@
+import uuid
 from typing import Annotated, Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, StringConstraints
@@ -266,7 +267,10 @@ class BriefReviseRequest(BaseModel):
     instruction: str
     data_source: str
     model: Optional[str] = None
-    # Optional voice & tone profile instructions applied to the rewritten text.
+    # The voice & tone profile applied to the rewritten text. The API looks it
+    # up and refuses one the writer cannot use (services/brief_voices.py).
+    voice_profile_id: Optional[uuid.UUID] = None
+    # Sent by pages from before the API looked profiles up; refused.
     voice_instructions: Optional[str] = None
     # Set when the section is a top-level heading's introduction to these
     # sub-sections: the revision keeps it an introduction (no headings, none

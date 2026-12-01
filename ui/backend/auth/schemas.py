@@ -1129,6 +1129,10 @@ class BriefSectionPrompt(BaseModel):
     draft: Optional[str] = Field(None, max_length=BRIEF_RUN_CONTENT_MAX_CHARS)
     instruction: Optional[str] = Field(None, max_length=BRIEF_PROMPT_MAX_CHARS)
     published_after: Optional[str] = Field(None, max_length=40)
+    # The voice & tone profile the section is written with. The API looks it
+    # up and fills in ``voice_instructions``, refusing a profile the writer
+    # cannot use (services/brief_voices.py). The page never sends the text.
+    voice_profile_id: Optional[uuid.UUID] = None
     voice_instructions: Optional[str] = Field(
         None, max_length=VOICE_INSTRUCTIONS_MAX_CHARS
     )

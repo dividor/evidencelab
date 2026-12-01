@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from ui.backend.auth.db import DATABASE_URL
 from ui.backend.auth.models import (
     Brief,
+    BriefShare,
     BriefTemplate,
     BriefTemplateShare,
     User,
@@ -33,11 +34,13 @@ from ui.backend.auth.schemas import (
     BriefTemplateCreate,
     BriefTemplateHeading,
     BriefTemplateUpdate,
+    BriefUpdate,
     VoiceProfileCreate,
     VoiceProfileUpdate,
 )
 from ui.backend.routes import brief_central, brief_library
 from ui.backend.services.brief_citations_convert import convert_legacy
+from ui.backend.services.brief_voices import voice_for_writing
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -307,14 +310,22 @@ async def test_template_may_only_name_voices_the_author_can_use(session):
     assert created.headings[0].voice_profile_id == shared_voice.id
 
 
-async def test_copy_keeps_a_voice_the_copier_cannot_see_and_stays_editable(session):
+async def test_copying_a_template_brings_a_voice_the_copier_cannot_use(session):
     owner, reader = await _user(session, "owner"), await _user(session, "reader")
     # A third person's voice, shared with the owner only: sharing the template
-    # cannot pass it on, so the reader never sees it.
+    # cannot pass it on, so the copy brings the reader their own copy of it.
     third = await _user(session, "third")
     voice = await _voice(session, third, "Third person's voice")
     await _share_voice(session, third, voice.id, owner.email)
-    template = await _template(session, owner, voice_profile_id=voice.id)
+    template = await brief_library.create_template(
+        body=BriefTemplateCreate(
+            name="Uses their voice",
+            headings=[_heading("Findings", voice_profile_id=voice.id)],
+            voice_profile_id=voice.id,
+        ),
+        user=owner,
+        session=session,
+    )
     await _share_template(session, owner, template.id, reader.email)
 
     copied = await brief_library.copy_template(
@@ -327,9 +338,14 @@ async def test_copy_keeps_a_voice_the_copier_cannot_see_and_stays_editable(sessi
         session=session,
     )
 
-    assert renamed.voice_profile_id == voice.id
-    voices = await brief_library.list_voice_profiles(user=reader, session=session)
-    assert voice.id not in [v.id for v in voices]
+    [own] = [
+        v
+        for v in await brief_library.list_voice_profiles(user=reader, session=session)
+        if v.can_edit
+    ]
+    assert (own.name, own.instructions) == (voice.name, voice.instructions)
+    assert renamed.voice_profile_id == own.id
+    assert renamed.headings[0].voice_profile_id == own.id
 
 
 async def _voice_ids_of(session, user):
@@ -577,6 +593,203 @@ async def test_brief_shared_with_a_group_is_viewable_by_members(session):
             brief_id=brief.id, request=NO_REQUEST, user=member, session=session
         )
     )
+
+
+async def _brief_with_voices(session, owner, brief_voice, section_voice):
+    """A saved brief naming one voice for itself and one for its section."""
+    content = convert_legacy(
+        {"sections": [{"id": "a", "title": "Findings", "level": 1}]}
+    )[0]
+    content["voiceId"] = str(brief_voice.id)
+    content["sections"][0]["voiceId"] = str(section_voice.id)
+    brief = Brief(
+        user_id=owner.id,
+        title="Cash",
+        voice_profile_id=brief_voice.id,
+        content=content,
+    )
+    session.add(brief)
+    await session.flush()
+    return brief
+
+
+async def _share_brief(session, owner, brief_id, target):
+    return await brief_central.add_brief_share(
+        brief_id=brief_id,
+        body=BriefShareCreate(target=target),
+        user=owner,
+        session=session,
+    )
+
+
+async def _copy_brief(session, brief_id, user):
+    return await brief_central.copy_brief(
+        brief_id=brief_id, request=NO_REQUEST, user=user, session=session
+    )
+
+
+async def _own_voices(session, user):
+    voices = await brief_library.list_voice_profiles(user=user, session=session)
+    return [v for v in voices if v.can_edit]
+
+
+async def test_sharing_a_brief_shares_the_owners_voices_it_uses(session):
+    owner, member = await _user(session, "owner"), await _user(session, "member")
+    group = await _group(session, member)
+    third = await _user(session, "third")
+    mine = await _voice(session, owner, "Board register")
+    theirs = await _voice(session, third, "Third person's voice")
+    await _share_voice(session, third, theirs.id, owner.email)
+    brief = await _brief_with_voices(session, owner, mine, theirs)
+
+    await _share_brief(session, owner, brief.id, group.name)
+
+    # The owner's voice reaches the group; someone else's is not passed on.
+    assert await _voice_ids_of(session, member) == {mine.id}
+
+
+async def test_copying_a_brief_brings_its_voices(session):
+    owner, reader = await _user(session, "owner"), await _user(session, "reader")
+    third = await _user(session, "third")
+    mine = await _voice(session, owner, "Board register")
+    theirs = await _voice(session, third, "Third person's voice")
+    await _share_voice(session, third, theirs.id, owner.email)
+    brief = await _brief_with_voices(session, owner, mine, theirs)
+    await _share_brief(session, owner, brief.id, reader.email)
+
+    copied = await _copy_brief(session, brief.id, reader)
+
+    # The owner's voice was shared with the reader, so the copy keeps it. The
+    # third person's voice becomes the reader's own copy.
+    [own] = await _own_voices(session, reader)
+    assert (own.name, own.instructions) == (theirs.name, theirs.instructions)
+    assert copied.content["voiceId"] == str(mine.id)
+    assert copied.content["sections"][0]["voiceId"] == str(own.id)
+    stored = await session.get(Brief, copied.id)
+    assert stored.voice_profile_id == mine.id
+
+
+async def test_copying_a_brief_again_reuses_the_copied_voice(session):
+    owner, admin = await _user(session, "owner"), await _user(session, "admin")
+    # An administrator can copy any brief, including one whose voice is private.
+    admin.is_superuser = True
+    private = await _voice(session, owner, "Owner's private voice")
+    brief = await _brief_with_voices(session, owner, private, private)
+    await session.flush()
+
+    first = await _copy_brief(session, brief.id, admin)
+    second = await _copy_brief(session, brief.id, admin)
+
+    [own] = await _own_voices(session, admin)
+    assert first.content["voiceId"] == second.content["voiceId"] == str(own.id)
+    assert first.content["sections"][0]["voiceId"] == str(own.id)
+
+
+async def test_a_voice_added_to_a_shared_brief_reaches_its_readers(session):
+    owner, reader = await _user(session, "owner"), await _user(session, "reader")
+    first, later = await _voice(session, owner, "First"), await _voice(
+        session, owner, "Added later"
+    )
+    brief = await _brief_with_voices(session, owner, first, first)
+    await _share_brief(session, owner, brief.id, reader.email)
+
+    await brief_central.update_brief(
+        brief_id=brief.id,
+        body=BriefUpdate(
+            content={
+                "citationsVersion": 2,
+                "voiceId": str(first.id),
+                "sections": [
+                    {
+                        "id": "a",
+                        "title": "Findings",
+                        "level": 1,
+                        "voiceId": str(later.id),
+                    }
+                ],
+            }
+        ),
+        user=owner,
+        session=session,
+    )
+
+    assert await _voice_ids_of(session, reader) == {first.id, later.id}
+
+
+async def test_writing_with_a_voice_needs_access_to_it(session):
+    owner, member = await _user(session, "owner"), await _user(session, "member")
+    group = await _group(session, member)
+    voice = await _voice(session, owner, "Board register")
+
+    with pytest.raises(HTTPException) as refused:
+        await voice_for_writing(session, member, voice.id)
+    assert refused.value.status_code == 400
+    assert "“Board register”, is not shared with you" in refused.value.detail
+
+    await _share_voice(session, owner, voice.id, group.name)
+    assert await voice_for_writing(session, member, voice.id) == voice.instructions
+
+
+def _bring_voices_script():
+    import importlib.util
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "scripts"
+        / "fixes"
+        / "bring_brief_voices.py"
+    )
+    spec = importlib.util.spec_from_file_location("bring_brief_voices", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_fix_script_gives_only_the_named_owner_their_voices(session):
+    script = _bring_voices_script()
+    alex, named, other = (
+        await _user(session, "alex"),
+        await _user(session, "named"),
+        await _user(session, "other"),
+    )
+    reader = await _user(session, "reader")
+    alex_voice = await _voice(session, alex, "Country Evidence Briefs")
+    # Briefs copied before voices went with them still name Alex's voice.
+    old_copy = await _brief_with_voices(session, named, alex_voice, alex_voice)
+    untouched = await _brief_with_voices(session, other, alex_voice, alex_voice)
+    own = await _voice(session, named, "Their own voice")
+    shared = await _brief_with_voices(session, named, own, own)
+    session.add(BriefShare(brief_id=shared.id, shared_user_id=reader.id))
+    template = BriefTemplate(
+        user_id=named.id,
+        name="Copied template",
+        headings=[{"title": "Findings", "voice_profile_id": str(alex_voice.id)}],
+        voice_profile_id=alex_voice.id,
+    )
+    session.add(template)
+    await session.flush()
+
+    report = await script.fix_owner(session, named.email)
+
+    [mine] = [v for v in await _own_voices(session, named) if v.id != own.id]
+    assert (mine.name, mine.instructions) == (alex_voice.name, alex_voice.instructions)
+    await session.refresh(old_copy)
+    assert old_copy.voice_profile_id == mine.id
+    assert old_copy.content["voiceId"] == str(mine.id)
+    assert old_copy.content["sections"][0]["voiceId"] == str(mine.id)
+    await session.refresh(template)
+    assert template.voice_profile_id == mine.id
+    assert template.headings[0]["voice_profile_id"] == str(mine.id)
+    # A reader of the shared brief can now use the owner's voice it names.
+    assert await _voice_ids_of(session, reader) == {own.id}
+    # Someone not named keeps what they had.
+    await session.refresh(untouched)
+    assert untouched.voice_profile_id == alex_voice.id
+    assert await _own_voices(session, other) == []
+    assert len(report) == 3
+    # A second run finds nothing more to do.
+    assert await script.fix_owner(session, named.email) == []
 
 
 async def test_evaluation_admin_edits_original_and_keeps_owner_voice_permissions(

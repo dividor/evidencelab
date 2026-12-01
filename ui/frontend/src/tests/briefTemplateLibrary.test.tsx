@@ -210,8 +210,8 @@ describe('the voice picker', () => {
   });
 
   test('the Research panel hint says an unavailable voice is not applied', () => {
-    expect(voiceHint('v-gone', null, null, null)).toMatch(/written without one/);
-    expect(voiceHint(null, null, 'v-gone', null)).toMatch(/written without one/);
+    expect(voiceHint('v-gone', null, null, null)).toMatch(/Pick another profile before you write this section/);
+    expect(voiceHint(null, null, 'v-gone', null)).toMatch(/Pick another profile before you write this section/);
     expect(voiceHint(null, null, 'v-mine', MINE)).toBe(`Inherits the brief profile — ${MINE.instructions}`);
     expect(voiceHint(null, null, null, null)).toBe('No voice profile applied');
     expect(briefDefaultSuffix('v-gone', null)).toBe(' — unavailable');
