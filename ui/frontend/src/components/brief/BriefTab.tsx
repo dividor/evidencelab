@@ -590,7 +590,17 @@ export const BriefTab: React.FC<BriefTabProps> = ({
           instructions={brief.instructions}
           targetWords={brief.targetWords}
           hasSectionVoices={brief.sections.some((s) => !!s.voiceId)}
-          onSubmit={({ instructions, voiceId, targetWords, applyVoiceToAllSections }) => {
+          sourcesDataSource={brief.remote ? brief.sourcesDataSource : null}
+          sourceFilters={brief.sourceFilters}
+          sourceFilterInfo={brief.sourceFilterInfo}
+          onSubmit={({
+            instructions,
+            voiceId,
+            targetWords,
+            applyVoiceToAllSections,
+            sourceFilters,
+            searchSettings,
+          }) => {
             if (applyVoiceToAllSections) {
               brief.sections.forEach((s) => {
                 if (s.voiceId) brief.setSectionVoiceId(s.id, null);
@@ -599,7 +609,15 @@ export const BriefTab: React.FC<BriefTabProps> = ({
             setWorkspaceModal(null);
             // Passed explicitly: the research loop reads refs, which React
             // would not have updated from the setters by the time it starts.
-            void brief.startResearch({ instructions, voiceId, targetWords });
+            // Changed filters and settings are saved with the brief before
+            // the first section is researched: the API reads them from there.
+            void brief.startResearch({
+              instructions,
+              voiceId,
+              targetWords,
+              sourceFilters,
+              briefSettings: searchSettings,
+            });
           }}
           onClose={() => setWorkspaceModal(null)}
         />

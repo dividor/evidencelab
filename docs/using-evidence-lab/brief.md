@@ -56,6 +56,8 @@ Click **Apply** to keep your choices. The box then shows the filters, and any se
 
 **Later**, the bar under the brief's title shows the same: the filters, or "All reports", then the settings that differ from your group's defaults. Click the bar, or **Edit filters**, to change them. Sections already written keep their text. Each section written with different filters or settings says so under its heading, until you research it again. Changing them never starts research by itself.
 
+**When you regenerate every section**, the **Regenerate All** dialog shows the same **Filters** box, filled in with the brief's current filters and settings. Change them there to write the whole brief again from different reports in one step. Your changes are saved to the brief when you click **Regenerate all sections**, before the first section is researched, and the bar under the title then shows them. If you click **Cancel**, the brief keeps the filters and settings it had.
+
 A brief created before briefs had their own settings uses your group's default settings, the ones the Search page starts from, until you apply settings in the dialog.
 
 - **Years** are ticked one by one, as on the Search page. Consecutive years show as a span, such as "Year Published: 2022–2026". A filter field that holds numbers can take a from–to range instead.
@@ -119,7 +121,7 @@ After any of these actions, the section shows its changes like tracked changes i
 
 The change waits for you to keep or reject it, even if you reload the page or come back later; doing anything else to the section accepts it. When you come back to it, the section shows just the new text; to keep or reject it then, click its row, marked *awaiting review*, in the Section History. A rejected change stays in the section's Section History, marked *rejected*, so it can still be viewed or restored.
 
-The brief toolbar keeps its actions on one row. When the toolbar is narrow, open **Ask AI** for whole-document AI actions and **More Actions** for sharing, saving a template, downloading the Word document, and viewing document history. **Regenerate All** runs the research for every section again, with the option to change the instructions, voice or length. **Get Updates for All Sections** updates every researched section. Review these changes in [Document History](#document-history).
+The brief toolbar keeps its actions on one row. When the toolbar is narrow, open **Ask AI** for whole-document AI actions and **More Actions** for sharing, saving a template, downloading the Word document, and viewing document history. **Regenerate All** runs the research for every section again, with the option to change the instructions, voice or length, and, for a signed-in brief, its [filters and settings](#filters-and-settings). **Get Updates for All Sections** updates every researched section. Review these changes in [Document History](#document-history).
 
 Each researched section shows its word count next to its heading, and the line under the brief title shows the total.
 
@@ -141,6 +143,18 @@ One click on **Research this section** can involve several model requests. Brief
 | The prose is unclear or repeats another section | Brief checks the section in context. The writer can repair a dangling reference or unclear opening. To remove a repeated finding, the reviewer must identify earlier wording that already conveys it. |
 
 These revisions are automatic and limited. An administrator can switch off each of these steps for a group, under **Writing rules** in Group Settings › Brief (see [User Administration](../admin/user-administration.md#writing-rules)). The description above is what happens with every rule on. The writing review also runs when the group’s optional citation checker is off. By default, sections describe findings directly. To discuss what a study did not measure, ask for evidence limitations in the heading or writing instructions. The writer must cite the source documenting the limitation.
+
+#### When a section is not written
+
+A section can finish its research with nothing to show. The page then says which step left it empty:
+
+| Message | What happened | What to check |
+| --- | --- | --- |
+| “Nothing was written: the search found no passages for this section.” | No passage in the library matched the searches. | The brief’s sources and search settings under **Filters and settings**: they may leave nothing to find. |
+| “Nothing was written: the search found 78 passages, and none fit this section’s instructions.” | The searches found passages, but none passed the check against the heading and its guidance, so the writer was not asked for a draft. | The section’s guidance. A common cause is guidance copied from another brief, for example a template that names one country in a brief about another. |
+| “Nothing was written: the search found 78 passages and the writer used 12, but no sentence of its draft passed the Brief’s checks.” | A draft was written, and every sentence was removed because it had no supporting passage or failed the review. | The **Writing rules** your administrator set, and whether the guidance asks for something the evidence doesn’t contain. |
+
+The numbers are the ones for your section. Administrators can find the same counts in the API log, on a line that starts “Brief section not written”.
 
 #### Section length
 
@@ -196,6 +210,17 @@ Administrators see one more tab in Brief Central, **All Briefs (Admin)**, listin
 - **Copy** puts a copy in your own **Saved Briefs**, titled "… (copy)". The copy is private and yours to edit; the original's shares and comments stay with the original.
 
 Opening or copying a brief you neither own nor were sent is recorded in the audit log (see [User Administration](../admin/user-administration.md)).
+
+#### All Templates and All Voice & Tone (administrators)
+
+Administrators see two more tabs, **All Templates (Admin)** and **All Voice & Tone (Admin)**. Each lists every user's templates or voice & tone profiles with the owner's name and email. The search box filters the cards by name or by user.
+
+- A template card shows its numbered headings, which of them have a prompt, and how often it has been used. It does not show the headings' text or prompts.
+- A voice & tone card shows the start of the profile's style instructions.
+- **Copy** puts a copy in your own **Templates** or **Voice & tone** profiles, named "Copy of …". The copy is private and yours to edit, share and use.
+- A copied template may name voice & tone profiles that belong to its owner. Copies of those profiles are added to your own, and your copy of the template uses them, so the template works for you as it does for its owner.
+
+You cannot edit, share or delete someone else's template or profile. Copying one you neither own nor were given is recorded in the audit log (see [User Administration](../admin/user-administration.md)).
 
 ---
 

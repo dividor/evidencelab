@@ -52,6 +52,7 @@ from ui.backend.services.brief_rules import (
     SECOND_ATTEMPT,
     brief_rule_on,
 )
+from ui.backend.services.brief_section_outcome import SectionWriting
 from ui.backend.services.brief_section_prompt import brief_introduction_headings
 from ui.backend.services.citation_fidelity import (
     match_key,
@@ -448,8 +449,15 @@ async def write_grounded_brief(
     earlier_text: str = "",
     continuation: str = "",
     editorial_issues: list[str] | None = None,
+    writing: SectionWriting | None = None,
 ) -> str:
-    """Write independently sourced findings and optionally check their support."""
+    """Write independently sourced findings and optionally check their support.
+
+    ``writing`` counts the passages offered, the passages kept and the drafts
+    returned, so a section that ends with no text can say why.
+    """
+    writing = SectionWriting() if writing is None else writing
+    writing.offered.update(evidence)
     if not evidence:
         return earlier_text
     focus = {
@@ -466,6 +474,7 @@ async def write_grounded_brief(
         earlier_text,
         focus=focus,
     )
+    writing.picked.update(evidence)
     if not evidence:
         return earlier_text
     template = assistant_prompt_templates.get_template("brief_evidence_draft.j2")
@@ -521,6 +530,7 @@ async def write_grounded_brief(
             ),
         ]
         reply = await writer.ainvoke(messages, config=config)
+        writing.drafts += 1
         prose, labels = extract_section_labels(message_text(reply))
         raw, retry_citations = await _match_draft_citations(
             prose,

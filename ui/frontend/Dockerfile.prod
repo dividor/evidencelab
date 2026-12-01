@@ -3,9 +3,10 @@
 #
 # The built files (HTML, JavaScript, CSS) are the same on every platform, so
 # the build stage runs on the build machine's own platform ($BUILDPLATFORM).
-# Only the nginx stage is built for the image's platform, and it runs no
+# Only the nginx stages are built for the image's platform, and they run no
 # commands, so building an arm64 image on an amd64 machine (or the reverse)
-# needs no emulation.
+# needs no emulation. The one command that changes the nginx image's files
+# (the openssl upgrade) also runs on the build machine's platform.
 
 # Stage 1: Build
 FROM --platform=$BUILDPLATFORM node:18-alpine AS builder
@@ -90,12 +91,32 @@ ENV INLINE_RUNTIME_CHUNK=false
 
 RUN npm run build
 
-# Stage 2: Production server with nginx
+# Stage 2: the nginx image, for the image's platform
 # alpine-slim is plain nginx without the xslt, njs, image-filter, geoip and acme
 # modules, which this config never loads. Those modules are what bring libxml2
 # and libxslt into nginx:alpine, so leaving them out keeps their advisories out
 # of the image.
+FROM nginx:alpine-slim AS nginx-base
+
+# Stage 3: the nginx image's files with Alpine's current openssl
+# nginx:alpine-slim is rebuilt only from time to time, so it can be behind
+# Alpine's security fixes. On 1 December 2026 it still had openssl 3.5.9-r1,
+# which has a high-severity advisory (CVE-2026-124709, fixed in 3.5.9-r2) and
+# fails the web image's container scan.
+# This stage runs on the build machine's platform. apk upgrades the copy of the
+# nginx image under /target, whichever platform that copy is for, so it needs
+# no emulation. --no-scripts, because a package's install script would be a
+# program for the image's platform; libcrypto3 and libssl3 have none.
+FROM --platform=$BUILDPLATFORM nginx:alpine-slim AS nginx-updated
+COPY --from=nginx-base / /target
+RUN apk --root /target --no-cache --no-scripts add --upgrade libcrypto3 libssl3
+
+# Stage 4: Production server with nginx
 FROM nginx:alpine-slim AS production
+
+# The nginx image's files again, with the upgraded openssl in place of the
+# base's.
+COPY --from=nginx-updated /target/ /
 
 # Copy nginx config as a template; the entrypoint fills in the api and mcp
 # addresses (see render-nginx-conf.sh)
