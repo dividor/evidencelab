@@ -18,7 +18,9 @@ const Chips: React.FC<{ chips: string[]; problem?: (chip: string) => boolean }> 
   </>
 );
 
-/** New brief dialog: which reports every section may use. */
+/** New brief dialog: the filters that limit which reports every section searches.
+ *  It is a full-width box like the dialog's other fields: the current filters
+ *  (or "All reports") on the left, "Edit filters" on the right. */
 export const BriefSourcesField: React.FC<{
   dataSource: string;
   value: BriefSourceFilters | null;
@@ -30,22 +32,23 @@ export const BriefSourcesField: React.FC<{
   const [dialogFrom, setDialogFrom] = useState<SourceSelection | null>(null);
   return (
     <div className="bc-field brief-sources-field">
-      <div className="brief-sources-field-head">
-        <span className="brief-label brief-label-spaced" id="bc-new-sources-label">
-          Sources <span className="brief-label-hint">(optional — which reports every section may use)</span>
+      <span className="brief-label brief-label-spaced" id="bc-new-filters-label">
+        Filters <span className="brief-label-hint">(optional — limits the reports every section searches)</span>
+      </span>
+      <button
+        type="button"
+        className="bc-select bc-filter-picker"
+        aria-label="Edit filters"
+        aria-describedby="bc-new-filters-label bc-new-filters-value"
+        onClick={() => setDialogFrom(toSelection(value))}
+      >
+        <span className="bc-filter-picker-value" id="bc-new-filters-value" aria-live="polite">
+          {chips.length ? <Chips chips={chips} /> : 'All reports'}
         </span>
-        <button
-          type="button"
-          className="brief-btn brief-btn-secondary brief-btn-sm"
-          aria-describedby="bc-new-sources-label"
-          onClick={() => setDialogFrom(toSelection(value))}
-        >
-          Choose sources
-        </button>
-      </div>
-      <div className="brief-sources-chips" aria-live="polite">
-        {chips.length ? <Chips chips={chips} /> : <span className="bc-hint">All reports in this library.</span>}
-      </div>
+        <span className="bc-filter-picker-action" aria-hidden="true">
+          Edit filters
+        </span>
+      </button>
       {hasSelection(searchSelection) && (
         <button
           type="button"
@@ -70,7 +73,7 @@ export const BriefSourcesField: React.FC<{
   );
 };
 
-/** The brief page: the sources under the title, and what to fix in them. */
+/** The brief page: the brief's filters under the title, and what to fix in them. */
 export const BriefSourcesLine: React.FC<{
   dataSource: string | null;
   filters: BriefSourceFilters | null;
@@ -84,7 +87,7 @@ export const BriefSourcesLine: React.FC<{
   const isProblem = (chip: string) => [...problemFields].some((field) => field && chip.startsWith(`${field}:`));
   return (
     <div className="brief-sources-line">
-      <span className="brief-sources-line-label">Sources:</span>
+      <span className="brief-sources-line-label">Filters:</span>
       {info.labels.length ? (
         <Chips chips={info.labels} problem={isProblem} />
       ) : (
@@ -92,7 +95,7 @@ export const BriefSourcesLine: React.FC<{
       )}
       {canEdit && (
         <button type="button" className="clear-filters-link" onClick={() => setOpen(true)}>
-          Edit sources
+          Edit filters
         </button>
       )}
       {info.problems.length > 0 && (

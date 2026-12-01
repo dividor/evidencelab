@@ -307,7 +307,7 @@ export const briefWordExportOptions = (
   documentTitle: 'AI-generated Research Brief',
   summaryHeading: brief.briefTitle || DEFAULT_BRIEF_TITLE,
   infoBox: BRIEF_DISCLAIMER,
-  sources: brief.sourceFilterInfo.labels,
+  briefFilters: brief.sourceFilterInfo.labels,
   tableOfContents: true,
   resultsSectionTitle: 'References',
   // The document mirrors the on-screen References section: inline [n]

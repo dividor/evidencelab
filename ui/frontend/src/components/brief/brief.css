@@ -2253,6 +2253,47 @@
   flex-wrap: wrap;
 }
 
+/* A dialog whose buttons stay in view: the header and the buttons are fixed,
+   and only the form between them scrolls. */
+.bc-modal.bc-modal-pinned {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bc-modal-pinned .bc-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.bc-modal-pinned .bc-modal-footer {
+  flex-shrink: 0;
+  margin-top: 0;
+  padding: 14px 22px;
+  border-top: 1px solid var(--brand-border-light);
+  background: var(--brand-surface);
+}
+
+/* On a phone the dialog may use nearly the whole screen height, and the two
+   buttons share one line, so the form keeps most of the room. */
+@media (max-width: 480px) {
+  .bc-modal.bc-modal-pinned {
+    max-height: calc(100vh - 48px);
+  }
+
+  .bc-modal-pinned .bc-modal-footer {
+    flex-wrap: nowrap;
+    gap: 10px;
+    padding: 12px 16px;
+  }
+
+  .bc-modal-pinned .bc-modal-footer .brief-btn {
+    flex: 1 1 auto;
+    padding: 12px 14px;
+  }
+}
+
 .bc-inline-panel {
   margin-top: 14px;
   background: var(--brand-bg);
@@ -4219,22 +4260,47 @@ button.citation-unmatched { cursor: pointer; }
   color: var(--brand-text-secondary);
 }
 
-.brief-sources-field-head {
+/* New brief: the filters box. It takes the look of the dialog's other fields
+   (.bc-select gives the border, padding and font): the current filters on the
+   left, "Edit filters" on the right. */
+.bc-filter-picker {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+  /* The height of the dialog's dropdowns. */
+  min-height: 43px;
+  text-align: left;
+  cursor: pointer;
 }
 
-.brief-sources-chips {
+.bc-filter-picker:hover {
+  border-color: var(--brand-primary);
+}
+
+.bc-filter-picker:focus-visible {
+  border-color: var(--brand-primary);
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+}
+
+.bc-filter-picker-value {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 6px;
+  min-width: 0;
+}
+
+.bc-filter-picker-action {
+  flex-shrink: 0;
+  color: var(--color-link);
+  font-family: var(--font-heading);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .brief-sources-from-search {
-  margin-top: 6px;
+  margin-top: 8px;
   min-height: 24px;
 }
 
@@ -4249,14 +4315,23 @@ button.citation-unmatched { cursor: pointer; }
   z-index: 160;
 }
 
-/* Header, a scrolling list of filters, and a footer that stays in view. */
+/* Header, a scrolling list of filters, and a footer that stays in view. The
+   height is fixed, so the dialog is the same size while it loads as after. */
 .brief-sources-dialog {
   max-width: 640px;
   width: 100%;
-  max-height: 80vh;
+  height: min(80vh, 760px);
+  max-height: none;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.brief-sources-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
 }
 
 .brief-sources-body {
@@ -4265,12 +4340,22 @@ button.citation-unmatched { cursor: pointer; }
   overflow-y: auto;
 }
 
+/* The chosen filters with "Clear all" on the same line. The Search page's
+   chip list brings its own spacing and rule; here the row carries them. */
 .brief-sources-selected {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 8px 12px;
   margin-bottom: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--brand-border-light);
+}
+
+.brief-sources-selected .selected-filters {
+  margin: 0;
+  padding: 0;
+  border: none;
 }
 
 .brief-sources-actions {
@@ -4282,10 +4367,25 @@ button.citation-unmatched { cursor: pointer; }
   background: var(--brand-surface);
 }
 
-/* On a phone the count takes its own line, with both buttons below it. */
+/* On a phone the dialog is as tall as the New brief dialog it covers, the
+   count takes its own line, and the two buttons share the line below it. */
 @media (max-width: 480px) {
+  .brief-sources-dialog {
+    height: calc(100vh - 48px);
+  }
+
+  .brief-sources-actions {
+    gap: 10px;
+    padding: 12px 16px;
+  }
+
   .brief-sources-count {
     flex-basis: 100%;
+  }
+
+  .brief-sources-actions .brief-btn {
+    flex: 1 1 0;
+    padding: 12px 14px;
   }
 }
 

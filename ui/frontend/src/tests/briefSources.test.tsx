@@ -2,7 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
 import { BriefSourcesDialog } from '../components/brief/BriefSourcesDialog';
-import { BriefSourcesField, BriefSourcesLine } from '../components/brief/BriefSourcesControls';
+import { BriefSourcesLine } from '../components/brief/BriefSourcesControls';
 import {
   EMPTY_SELECTION,
   fetchSourceFacets,
@@ -12,6 +12,13 @@ import {
   withoutField,
 } from '../components/brief/briefSources';
 import { BriefNewModal } from '../components/brief/BriefCentralModals';
+
+// What the dialog, its buttons and the Benin filter are called on screen.
+const FILTERS_DIALOG = 'Filters for this brief';
+const APPLY_FILTERS = 'Apply filters';
+const EDIT_FILTERS = 'Edit filters';
+const BENIN_LABEL = 'Country: Benin';
+const ALL_MATCH = '333 of 333 reports match';
 
 jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
@@ -85,7 +92,7 @@ describe('brief sources: saved shape', () => {
   });
 });
 
-describe('brief sources dialog', () => {
+describe('brief filters dialog', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     serveFacets();
@@ -94,28 +101,40 @@ describe('brief sources dialog', () => {
   test('lists the library filters except the title search, and counts matching reports', async () => {
     const onApply = jest.fn();
     render(<BriefSourcesDialog dataSource="wfp" initial={EMPTY_SELECTION} onApply={onApply} onClose={jest.fn()} />);
-    const dialog = await screen.findByRole('dialog', { name: 'Sources for this brief' });
-    expect(await within(dialog).findByText('333 of 333 reports match')).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    expect(await within(dialog).findByText(ALL_MATCH)).toBeInTheDocument();
     expect(within(dialog).queryByText('Document Title')).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByText('Country'));
     fireEvent.click(within(dialog).getByRole('checkbox', { name: /Benin/ }));
     expect(await within(dialog).findByText('14 of 333 reports match')).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Use these sources' }));
-    expect(onApply).toHaveBeenCalledWith(BENIN, ['Country: Benin']);
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY_FILTERS }));
+    expect(onApply).toHaveBeenCalledWith(BENIN, [BENIN_LABEL]);
   });
 
-  test('Clear all empties the choice, which saves as no sources', async () => {
+  test('Escape closes the dialog without applying', async () => {
+    const onApply = jest.fn();
+    const onClose = jest.fn();
+    render(<BriefSourcesDialog dataSource="wfp" initial={EMPTY_SELECTION} onApply={onApply} onClose={onClose} />);
+    expect(await screen.findByText(ALL_MATCH)).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  test('Clear all empties the choice, which saves as no filters', async () => {
     const onApply = jest.fn();
     render(
       <BriefSourcesDialog dataSource="wfp" initial={toSelection(BENIN)} onApply={onApply} onClose={jest.fn()} />,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Clear all' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Use these sources' }));
+    // Clearing asks for the count again; wait for it before applying.
+    expect(await screen.findByText(ALL_MATCH)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: APPLY_FILTERS }));
     expect(onApply).toHaveBeenCalledWith(null, []);
   });
 });
 
-describe('brief sources on the brief page', () => {
+describe('brief filters on the brief page', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     serveFacets();
@@ -127,14 +146,17 @@ describe('brief sources on the brief page', () => {
       <BriefSourcesLine
         dataSource="wfp"
         filters={BENIN}
-        info={{ labels: ['Country: Benin'], problems: [], otherSources: [] }}
+        info={{ labels: [BENIN_LABEL], problems: [], otherSources: [] }}
         canEdit
         onChange={onChange}
       />,
     );
-    expect(screen.getByText('Country: Benin')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit sources' }));
-    expect(await screen.findByRole('dialog', { name: 'Sources for this brief' })).toBeInTheDocument();
+    expect(screen.getByText(BENIN_LABEL)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: EDIT_FILTERS }));
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    // Apply is enabled once the library's filters have loaded.
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: APPLY_FILTERS })).toBeEnabled());
+    expect(within(dialog).getByRole('checkbox', { name: /Benin/ })).toBeChecked();
   });
 
   test('a field the library dropped is flagged and can be removed', () => {
@@ -145,7 +167,7 @@ describe('brief sources on the brief page', () => {
         dataSource="wfp"
         filters={filters}
         info={{
-          labels: ['Country: Benin', 'region: West'],
+          labels: [BENIN_LABEL, 'region: West'],
           problems: [{ field: 'region', message: '"region" is no longer a filter in this library.' }],
           otherSources: [],
         }}
@@ -158,7 +180,7 @@ describe('brief sources on the brief page', () => {
     expect(onChange).toHaveBeenCalledWith(BENIN);
   });
 
-  test('a brief without sources says it uses all reports; a viewer gets no edit button', () => {
+  test('a brief without filters says it uses all reports; a viewer gets no edit button', () => {
     render(
       <BriefSourcesLine
         dataSource="wfp"
@@ -169,11 +191,11 @@ describe('brief sources on the brief page', () => {
       />,
     );
     expect(screen.getByText('All reports')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Edit sources' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: EDIT_FILTERS })).not.toBeInTheDocument();
   });
 });
 
-describe('new brief: sources', () => {
+describe('new brief: filters', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     serveFacets();
@@ -191,12 +213,13 @@ describe('new brief: sources', () => {
         onClose={jest.fn()}
       />,
     );
-    expect(screen.getByText('All reports in this library.')).toBeInTheDocument();
+    const picker = screen.getByRole('button', { name: EDIT_FILTERS });
+    expect(picker).toHaveTextContent('All reports');
     fireEvent.click(screen.getByRole('button', { name: 'Use my current Search filters' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Sources for this brief' });
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
     await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /Benin/ })).toBeChecked());
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Use these sources' }));
-    expect(screen.getByText('Country: Benin')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY_FILTERS }));
+    expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent(BENIN_LABEL);
     fireEvent.change(screen.getByPlaceholderText('Enter your brief title here'), {
       target: { value: 'Benin brief' },
     });
@@ -206,6 +229,6 @@ describe('new brief: sources', () => {
 
   test('without a library (a brief kept in this browser) the field is not offered', () => {
     render(<BriefNewModal templates={[]} voices={[]} onSubmit={jest.fn()} onClose={jest.fn()} />);
-    expect(screen.queryByRole('button', { name: 'Choose sources' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: EDIT_FILTERS })).not.toBeInTheDocument();
   });
 });

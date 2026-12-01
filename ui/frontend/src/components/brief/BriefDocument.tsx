@@ -1001,7 +1001,7 @@ const OtherSourcesNote: React.FC<{ done: boolean; sectionId: string; otherSource
 }) =>
   done && otherSources.includes(sectionId) ? (
     <p className="brief-section-other-sources">
-      Written with different sources from the brief&apos;s current ones.
+      Written with different filters from the brief&apos;s current ones.
     </p>
   ) : null;
 

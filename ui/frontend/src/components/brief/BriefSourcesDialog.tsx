@@ -61,6 +61,15 @@ export const BriefSourcesDialog: React.FC<{
       });
   }, [dataSource, selection]);
 
+  // Escape closes this dialog only; the New brief dialog under it stays open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const chips = useMemo(() => selectionChips(facets, selection), [facets, selection]);
   const matching = facets?.matching_documents;
   const total = facets?.total_documents;
@@ -84,7 +93,7 @@ export const BriefSourcesDialog: React.FC<{
         <div className="brief-modal-head">
           <div>
             <div className="brief-modal-title" id="brief-sources-title">
-              Sources for this brief
+              Filters for this brief
             </div>
             <div className="brief-modal-sub">
               {libraryName ? `${libraryName}. ` : ''}Every section searches only the reports that
@@ -97,16 +106,20 @@ export const BriefSourcesDialog: React.FC<{
         </div>
         <div className="bc-modal-body brief-sources-body">
           {error && <p role="alert" className="brief-sources-error">{error}</p>}
-          {!facets && !error && <WanderingSpinner compact label="Loading the filters for this library" />}
+          {!facets && !error && (
+            <div className="brief-sources-loading">
+              <WanderingSpinner compact label="Loading the filters for this library" />
+            </div>
+          )}
           {facets && (
             <>
-              <div className="brief-sources-selected">
-                <SelectedFiltersDisplay
-                  facets={facets}
-                  selectedFilters={selection.selected}
-                  onRemove={removeValue}
-                />
-                {chips.length > 0 && (
+              {chips.length > 0 && (
+                <div className="brief-sources-selected">
+                  <SelectedFiltersDisplay
+                    facets={facets}
+                    selectedFilters={selection.selected}
+                    onRemove={removeValue}
+                  />
                   <button
                     type="button"
                     className="clear-filters-link"
@@ -114,8 +127,8 @@ export const BriefSourcesDialog: React.FC<{
                   >
                     Clear all
                   </button>
-                )}
-              </div>
+                </div>
+              )}
               <FilterSections
                 facets={facets}
                 selectedFilters={selection.selected}
@@ -152,7 +165,7 @@ export const BriefSourcesDialog: React.FC<{
             onClick={() => onApply(toSourceFilters(selection), chips)}
             disabled={!facets}
           >
-            Use these sources
+            Apply filters
           </button>
         </div>
       </div>

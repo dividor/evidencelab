@@ -129,7 +129,7 @@ def parse_source_filters(raw: Any) -> Optional[SourceFilters]:
         reasons = "; ".join(
             err["msg"].removeprefix("Value error, ") for err in exc.errors()
         )
-        raise ValueError(f"Sources are not valid: {reasons}") from exc
+        raise ValueError(f"Filters are not valid: {reasons}") from exc
     return None if parsed.is_empty() else parsed
 
 

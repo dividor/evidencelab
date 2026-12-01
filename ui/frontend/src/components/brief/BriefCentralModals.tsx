@@ -128,7 +128,7 @@ export const BriefNewModal: React.FC<{
 
   return (
     <div className="brief-modal-overlay" onClick={onClose}>
-      <div className="brief-modal bc-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="brief-modal bc-modal bc-modal-pinned" onClick={(e) => e.stopPropagation()}>
         <div className="brief-modal-head">
           <div>
             <div className="brief-modal-title">New brief</div>
@@ -298,15 +298,15 @@ export const BriefNewModal: React.FC<{
               About this many words per section. Sections that run long are condensed automatically.
             </div>
           </div>
-          <div className="bc-modal-actions">
-            <button className="brief-btn brief-btn-primary" onClick={submit} disabled={!title.trim() && mode === 'ai'}>
-              {mode === 'ai' ? <IconSparkle size={15} /> : <IconPlus />}
-              {mode === 'ai' ? 'Generate outline' : 'Create brief'}
-            </button>
-            <button className="brief-btn brief-btn-secondary" onClick={onClose}>
-              Cancel
-            </button>
-          </div>
+        </div>
+        <div className="bc-modal-actions bc-modal-footer">
+          <button className="brief-btn brief-btn-primary" onClick={submit} disabled={!title.trim() && mode === 'ai'}>
+            {mode === 'ai' ? <IconSparkle size={15} /> : <IconPlus />}
+            {mode === 'ai' ? 'Generate outline' : 'Create brief'}
+          </button>
+          <button className="brief-btn brief-btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
         </div>
       </div>
     </div>
