@@ -48,6 +48,7 @@ class BriefCase(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     query: str = Field(min_length=1, max_length=BRIEF_TOPIC_MAX_CHARS)
     heading: str = Field(min_length=1, max_length=BRIEF_HEADING_MAX_CHARS)
+    instructions: str = Field("", max_length=BRIEF_PROMPT_MAX_CHARS)
     guidance: str = Field("", max_length=BRIEF_PROMPT_MAX_CHARS)
     voice: str = Field("", max_length=VOICE_INSTRUCTIONS_MAX_CHARS)
     voice_profile: BriefCaseVoice | None = None

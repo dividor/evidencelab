@@ -9,12 +9,12 @@ from pipeline.db import UI_MODEL_COMBOS, get_default_model_combo
 from ui.backend.routes.search import (
     DOCSEARCH_DEFAULT_LIMIT,
     _format_document_result,
-    _resolve_chunk_search_filters,
     _run_search_chunks,
     find_document_points,
     prepare_chunk_results,
 )
 from ui.backend.schemas import SearchResult
+from ui.backend.services.filter_resolution import resolve_chunk_search_filters
 from ui.backend.services.heatmap_axes import facet_selection
 from ui.backend.services.search_defaults import (
     SYSTEM_SEARCH_DEFAULTS,
@@ -115,7 +115,7 @@ def document_details(source: str, points: list[Any]) -> list[HeatmapHit]:
 def query_context(source: str, cell: CellSearch):
     db, pg = get_db_for_source(source), get_pg_for_source(source)
     filters = core_filters(cell)
-    _resolve_chunk_search_filters(filters, db, pg, source)
+    resolve_chunk_search_filters(filters, db, pg, source)
     return db, pg, filters
 
 

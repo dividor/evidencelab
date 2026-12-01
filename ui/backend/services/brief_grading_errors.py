@@ -28,6 +28,27 @@ def grading_error_reason(exc):
     return "The check ended before it could return a grade."
 
 
+# Longest error detail kept with a result; a judge reply quoted in a
+# validation error can be very long.
+_DETAIL_LIMIT = 4000
+
+
+def grading_error_detail(exc):
+    """The error behind a check that could not be graded, for whoever looks
+    into it: each exception's type and message, from the one raised back to
+    its cause. Never a traceback."""
+    lines, seen = [], set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        text = str(exc).strip()
+        lines.append(f"{type(exc).__name__}: {text}" if text else type(exc).__name__)
+        exc = exc.__cause__ or exc.__context__
+    detail = "\n".join(lines)
+    if len(detail) > _DETAIL_LIMIT:
+        return detail[:_DETAIL_LIMIT] + " …"
+    return detail
+
+
 def _check_name(check):
     return check.get("label") or _CHECK_NAMES.get(check["type"], check["type"])
 

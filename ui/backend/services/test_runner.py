@@ -489,6 +489,7 @@ async def _apply_group(session, config: Dict[str, Any]) -> Dict[str, Any]:
             "briefCitationCheck": "brief_citation_check",
             "briefSectionPrompt": "brief_prompt",
             "citationCheckModel": "citation_model",
+            "briefRules": "brief_rules",
         }.items():
             if settings.get(field) is not None:
                 config[key] = settings[field]
@@ -693,7 +694,10 @@ async def _judge_call(
     from langchain_core.callbacks import UsageMetadataCallbackHandler
     from langchain_core.messages import HumanMessage, SystemMessage
 
-    from ui.backend.services.llm_service import summarize_usage_metadata
+    from ui.backend.services.llm_service import (
+        _strip_code_fences,
+        summarize_usage_metadata,
+    )
     from utils.llm_factory import get_llm, message_text
 
     llm = get_llm(model=model_key, temperature=0.0, max_tokens=max_tokens)
@@ -705,7 +709,9 @@ async def _judge_call(
         ],
         config={"callbacks": [usage_handler]},
     )
-    return message_text(response), summarize_usage_metadata(usage_handler, model_key)
+    return _strip_code_fences(message_text(response).strip()), summarize_usage_metadata(
+        usage_handler, model_key
+    )
 
 
 def make_judge_factory(config: Dict[str, Any]) -> JudgeFactory:

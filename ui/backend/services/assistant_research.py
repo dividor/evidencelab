@@ -53,11 +53,22 @@ from ui.backend.services.assistant_structured_response import (
     request_structured_response,
 )
 from ui.backend.services.brief_citation_model import cited_numbers_in_order
+from ui.backend.services.brief_rules import (
+    ALL_ON,
+    EDITORIAL_REVIEW,
+    LENGTHEN_SHORT,
+    TRIM_LISTED_SENTENCES,
+    WITHHOLD_FAILED,
+    BriefRules,
+    applying_brief_rules,
+    brief_rule_on,
+)
 from ui.backend.services.brief_section_prompt import (
     BRIEF_SECTION_SCOPE,
     BriefSectionScope,
     apply_brief_section_scope,
     brief_child_headings,
+    brief_introduction_headings,
     brief_section_research_focus,
     brief_section_scope_request,
     build_section_prompt,
@@ -81,7 +92,9 @@ class ResearchLimits:
     """Bound the number of searches and the evidence handed to the writer."""
 
     searches: int
-    initial_passages: int = 12
+    # None: every passage the first search returned (Brief rule "Start with 12
+    # passages" switched off).
+    initial_passages: int | None = 12
     follow_up_passages: int = 6
     previous_passages: int = 6
     searches_per_stream: int = 2
@@ -128,14 +141,13 @@ class ResearchState(TypedDict, total=False):
     verified_draft: str
     answer_evidence: dict[int, Passage]
     brief_focus: str | None
-    brief_section_instructions: str | None
 
 
 _Plan = TypeVar("_Plan")
 
 
 def _admit_passages(
-    results: list[Passage], existing: list[Passage], limit: int
+    results: list[Passage], existing: list[Passage], limit: int | None
 ) -> list[Passage]:
     """Prefer distinct reports, and retain each admitted passage across rounds."""
     seen = {p["global_index"] for p in existing}
@@ -168,6 +180,7 @@ class ResearchWorkflow:
         brief_section: BriefSectionPrompt | None,
         check_citations: bool,
         citation_llm,
+        brief_rules: BriefRules = ALL_ON,
     ):
         if limits.searches < 1 or limits.searches_per_stream < 1:
             raise ValueError("Assistant search budgets must be at least one")
@@ -180,7 +193,11 @@ class ResearchWorkflow:
         self.child_headings = (
             brief_child_headings(brief_section) if brief_section else []
         )
+        self.introduction_headings = (
+            brief_introduction_headings(brief_section) if brief_section else []
+        )
         self.check_citations = check_citations
+        self.brief_rules = brief_rules
         self.citation_request: ReviewRequest = partial(
             self._request_json, llm=citation_llm
         )
@@ -254,9 +271,8 @@ class ResearchWorkflow:
         started: ResearchState = {"evidence": evidence, "searches": [query]}
         if self.brief_section is not None:
             section = await self._scope_brief(self.brief_section, config)
-            started["query"] = build_section_prompt(section)
+            started["query"] = build_section_prompt(self.brief_section)
             started["brief_focus"] = brief_section_research_focus(section)
-            started["brief_section_instructions"] = section.instructions
         return started
 
     async def _scope_brief(
@@ -292,6 +308,7 @@ class ResearchWorkflow:
             evidence=render_evidence(initial),
             brief_section=self.brief_section,
             child_headings=self.child_headings,
+            introduces=bool(self.introduction_headings),
             brief_focus=brief_focus,
             target_words=target_words,
             require_deep_plan=require_deep_plan,
@@ -418,6 +435,7 @@ class ResearchWorkflow:
             topic=task["topic"],
             brief_section=self.brief_section,
             child_headings=self.child_headings,
+            introduces=bool(self.introduction_headings),
             geographic_scope=task["geographic_scope"],
             remaining=remaining,
             searches=history,
@@ -491,9 +509,7 @@ class ResearchWorkflow:
                 state,
                 config,
                 {**leading, **evidence},
-                self.brief_section.model_copy(
-                    update={"instructions": state["brief_section_instructions"]}
-                ),
+                self.brief_section,
             )
             return {"draft": section or _NO_EVIDENCE, "structured_brief": True}
         draft = (
@@ -519,7 +535,7 @@ class ResearchWorkflow:
         write = partial(
             write_grounded_brief,
             state["query"],
-            state["searches"][0],
+            state.get("brief_focus") or state["searches"][0],
             self.writer,
             config=config,
             writer=self.llm,
@@ -533,28 +549,34 @@ class ResearchWorkflow:
             assignment={
                 "heading": section.outline[section.current].title,
                 "topic": section.topic,
-                "author_guidance": brief_section_research_focus(section),
+                "document_instructions": section.instructions,
+                "section_instructions": section.focus,
+                "target_words": target,
                 "writing_guidance": self.writer,
                 "voice": section.voice_instructions,
-                "introduces": brief_child_headings(section),
+                "introduces": brief_introduction_headings(section),
             },
             config=config,
             request=self._request_json,
         )
-        draft = await self._reviewed_brief_draft(write, prose_issues, evidence, target)
-        result = await develop_short_brief(
-            draft,
-            target,
-            evidence,
-            write,
-            prose_issues,
-            retrieved=self.tracker.all_results,
-        )
+        with applying_brief_rules(self.brief_rules):
+            draft = await self._reviewed_brief_draft(
+                write, prose_issues, evidence, target
+            )
+            result = await develop_short_brief(
+                draft,
+                target,
+                evidence,
+                write,
+                prose_issues,
+                retrieved=self.tracker.all_results,
+            )
         logger.info(
-            "Brief section words: target=%s reviewed=%d final=%d",
+            "Brief section words: target=%s reviewed=%d final=%d rules off=%s",
             target,
             len(strip_citation_markers(draft).split()),
             len(strip_citation_markers(result).split()),
+            ", ".join(sorted(self.brief_rules.off)) or "none",
         )
         return result
 
@@ -562,9 +584,12 @@ class ResearchWorkflow:
         self, write, prose_issues, evidence, target: int | None
     ) -> str:
         draft = await write(evidence=evidence)
-        editorial_issues = await prose_issues(draft)
+        reviewed = brief_rule_on(EDITORIAL_REVIEW)
+        editorial_issues = await prose_issues(draft) if reviewed else []
         enough_words = (
-            not target or len(strip_citation_markers(draft).split()) >= 0.85 * target
+            not target
+            or not brief_rule_on(LENGTHEN_SHORT)
+            or len(strip_citation_markers(draft).split()) >= 0.85 * target
         )
         if enough_words and not editorial_issues:
             return draft
@@ -589,6 +614,16 @@ class ResearchWorkflow:
         )
         if revision == draft and not editorial_issues:
             return draft
+        if not reviewed:
+            return revision or draft
+        return await self._final_brief_review(
+            draft, revision, editorial_issues, prose_issues
+        )
+
+    @staticmethod
+    async def _final_brief_review(draft, revision, editorial_issues, prose_issues):
+        """Publish the rewrite if it passes; otherwise edit or withhold it, as the
+        Brief rules say."""
         removable: set[int] = set()
         final_issues = await prose_issues(revision, final=True, removable=removable)
         if revision and not final_issues:
@@ -596,13 +631,21 @@ class ResearchWorkflow:
         if draft and not editorial_issues:
             return draft
         if not revision:
-            return ""
-        edited = await review_remaining_prose(revision, removable, prose_issues)
-        if edited:
-            return edited
-        logger.info("Brief editorial review requested changes: %s", final_issues)
+            return draft
+        if brief_rule_on(TRIM_LISTED_SENTENCES):
+            edited = await review_remaining_prose(revision, removable, prose_issues)
+            if edited:
+                return edited
+        withhold = brief_rule_on(WITHHOLD_FAILED)
+        logger.info(
+            "Brief editorial review requested changes (sentences it named: %s; "
+            "section %s): %s",
+            sorted(removable),
+            "withheld" if withhold else "kept, its rule is off",
+            final_issues,
+        )
         get_stream_writer()({"type": "brief_editorial_review", "issues": final_issues})
-        return ""
+        return "" if withhold else revision
 
     async def check_answer(
         self, state: ResearchState, config: RunnableConfig
@@ -716,6 +759,7 @@ def build_research_workflow(
     brief_section: BriefSectionPrompt | None = None,
     check_citations: bool = True,
     citation_llm=None,
+    brief_rules: BriefRules = ALL_ON,
 ):
     workflow = ResearchWorkflow(
         llm,
@@ -728,6 +772,7 @@ def build_research_workflow(
         brief_section,
         check_citations,
         citation_llm,
+        brief_rules,
     )
     graph = StateGraph(ResearchState)
     graph.add_node("start", workflow.start)

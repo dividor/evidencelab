@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../config';
@@ -423,7 +424,7 @@ const LlmUsageManager: React.FC = () => {
       )}
 
       {loading ? (
-        <div className="admin-loading">Loading usage...</div>
+        <WanderingSpinner label="Loading usage" />
       ) : (
         <div style={{ overflowX: 'auto' }}>
           <table className="admin-table">

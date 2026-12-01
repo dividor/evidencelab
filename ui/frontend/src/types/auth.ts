@@ -119,6 +119,8 @@ export interface UserGroup {
     assistant?: AssistantGroupSettings;
     briefSectionPrompt?: string;
     briefCitationCheck?: boolean;
+    // Group Settings > Brief: the writing rules an administrator switched, by rule key.
+    briefRules?: Record<string, boolean>;
   }) | null;
   summary_prompt?: string | null;
 }

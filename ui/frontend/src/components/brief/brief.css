@@ -502,10 +502,7 @@
   gap: 10px 16px;
 }
 .brief-doc-header-actions {
-  flex: 0 1 max-content;
-  max-width: 100%;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -3447,16 +3444,6 @@
   color: #991b1b;
 }
 
-.brief-unmatched-log {
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  text-decoration: underline;
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-
 /* An introduction that kept headings of its own after its re-runs. */
 .brief-section-warning {
   margin: 8px 0 12px;
@@ -4091,19 +4078,25 @@
 }
 .brief-doc-header-actions > button, .brief-more-actions { min-height: 44px; border-radius: .35rem; }
 .brief-doc-header-actions > .brief-action-menu:last-child { margin-left: 0; }
-.brief-doc-header-actions > .brief-action-menu:last-child .brief-ai-options,
 .brief-doc-section-tools > .brief-action-menu:last-child .brief-ai-options { left: auto; right: 0; }
+@media (min-width: 601px) {
+  .brief-doc-header-actions > .brief-action-menu:last-child .brief-ai-options { left: auto; right: 0; }
+}
 .brief-doc-section-tools { align-items: center; }
 .brief-doc-section-tools > button, .brief-section-more { min-height: 40px; border-radius: .35rem; }
 .brief-doc-section-tools > .brief-action-menu:last-child { margin-left: 0; }
 .brief-ai-option:disabled { opacity: .5; cursor: default; }
 @media (max-width: 600px) {
-  .brief-doc-header-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
-  .brief-doc-header-actions > .brief-action-menu > button,
-  .brief-doc-header-actions > button { width: 100%; justify-content: center; }
-  .brief-doc-header-actions > .brief-action-menu:last-child { grid-column: 1 / -1; margin-left: 0; }
-  .brief-doc-header-actions > .brief-action-menu:last-child > button { width: auto; }
-  .brief-doc-header-actions > .brief-action-menu:last-child .brief-ai-options { left: 0; right: auto; }
+  .brief-doc-header-actions { position: relative; gap: 4px; }
+  .brief-doc-header-actions > .brief-action-menu { position: static; }
+  .brief-doc-header-actions > .brief-action-menu > button { padding-inline: 6px; gap: 4px; }
+  .brief-doc-header-actions > .brief-action-menu > button svg:not(:last-child) { display: none; }
+  .brief-doc-header-actions > .brief-action-menu > .brief-ai-options {
+    inset-inline: 18px;
+    inline-size: auto;
+    min-inline-size: 0;
+    max-inline-size: none;
+  }
   .brief-doc-section-tools { gap: .5rem; }
 }
 
@@ -4126,7 +4119,12 @@
 .brief-doc-section-tools > button,
 .brief-doc-section-tools > .brief-action-menu > button { padding-inline: 8px; }
 @media (max-width: 768px) {
-  .brief-doc-header-actions { margin: -20px -18px 20px; padding: 12px 18px; }
+  .brief-doc-header-actions { margin: -20px -18px 20px; padding: 12px 6px; }
+}
+
+@media (max-width: 360px) {
+  .brief-doc-header-actions > .brief-action-menu > button svg:last-child { width: 12px; }
+  .brief-doc-header-actions > .brief-action-menu > button { padding-inline: 3px; gap: 2px; }
 }
 
 .brief-expanded-actions { display: contents; }
@@ -4135,7 +4133,18 @@
 .brief-doc-header-actions > .brief-action-menu > button,
 .brief-expanded-actions button { height: 44px; box-sizing: border-box; }
 
-.brief-secondary-start, .brief-secondary-end { display: flex; flex-wrap: wrap; gap: 8px; }
+.brief-secondary-start, .brief-secondary-end { display: flex; gap: 8px; }
 .brief-secondary-end { margin-left: auto; }
 
 .brief-fact-hide { color: var(--brand-accent); background: none; border: none; font: inherit; text-decoration: underline; cursor: pointer; }
+
+button.citation-unmatched { cursor: pointer; }
+.missing-citation-dialog { overflow-wrap: anywhere; }
+.missing-citation-dialog h2 { font-size: 1.2rem; margin: 0; }
+.missing-citation-search { display: grid; gap: .25rem; font-size: .875rem; }
+.missing-citation-search input { min-width: 0; padding: .55rem .7rem; font: inherit; color: inherit; background: var(--brand-surface); border: 1px solid var(--brand-border); border-radius: .3rem; }
+.missing-citation-count, .missing-citation-numbers { font-size: .875rem; }
+.missing-citation-result { padding: .65rem .85rem; }
+.missing-citation-result h4, .missing-citation-result .missing-citation-numbers { margin: 0 0 .25rem; }
+.missing-citation-result summary { cursor: pointer; color: var(--brand-accent); }
+.missing-citation-result .brief-fact-excerpt { padding: .65rem 0 0; }

@@ -18,10 +18,12 @@ from ui.backend.routes.documents import _build_document_filters
 from ui.backend.routes.search import (
     _build_docsearch_filters,
     _build_filters_response,
-    _convert_language_to_doc_ids,
-    _convert_region_to_doc_ids,
-    _convert_src_fields_to_doc_ids,
     _resolve_title_doc_ids,
+)
+from ui.backend.services.filter_resolution import (
+    convert_language_to_doc_ids,
+    convert_region_to_doc_ids,
+    convert_src_fields_to_doc_ids,
 )
 from ui.backend.services.search import _build_query_filter
 from ui.backend.utils.filter_helpers import (
@@ -171,7 +173,7 @@ class TestDocLevelFilters:
             "region": "Middle East\\, Northern Africa\\, and Eastern Europe,"
             "Asia and the Pacific"
         }
-        _convert_region_to_doc_ids(core, pg)
+        convert_region_to_doc_ids(core, pg)
         pg.fetch_doc_ids_by_region.assert_called_once_with(
             ["Middle East, Northern Africa, and Eastern Europe", "Asia and the Pacific"]
         )
@@ -185,21 +187,21 @@ class TestDocLevelFilters:
             return ["d1"]
 
         monkeypatch.setattr(
-            "ui.backend.routes.search.doc_ids_from_pg_jsonb", fake_lookup
+            "ui.backend.services.filter_resolution.doc_ids_from_pg_jsonb", fake_lookup
         )
         monkeypatch.setattr(
-            "ui.backend.routes.search.get_src_field_mapping",
+            "ui.backend.services.filter_resolution.get_src_field_mapping",
             lambda source: {"src_theme": "theme"},
         )
         core = {"src_theme": "Peace\\, Justice,Health"}
-        _convert_src_fields_to_doc_ids(core, MagicMock(), "uneg")
+        convert_src_fields_to_doc_ids(core, MagicMock(), "uneg")
         assert captured["values"] == ["Peace, Justice", "Health"]
 
     def test_language_when_several_then_each_code_looked_up(self):
         pg = MagicMock()
         pg.fetch_doc_ids_by_language.return_value = ["d1"]
         core = {"language": ["en", "fr"]}
-        _convert_language_to_doc_ids(core, pg)
+        convert_language_to_doc_ids(core, pg)
         pg.fetch_doc_ids_by_language.assert_called_once_with(["en", "fr"])
 
 

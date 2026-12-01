@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../config';
@@ -89,7 +90,7 @@ const ImpactResults: React.FC<{ period: Period }> = ({ period }) => {
   }, [period]);
 
   if (failed) return <p role="alert">Couldn’t load your environmental impact.</p>;
-  if (!summary) return <p role="status">Loading your environmental impact…</p>;
+  if (!summary) return <WanderingSpinner label="Loading your environmental impact" compact />;
 
   return (
     <div aria-live="polite">

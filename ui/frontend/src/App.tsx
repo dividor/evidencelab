@@ -69,7 +69,6 @@ import { streamAiSummary } from './utils/aiSummaryStream';
 import {
   highlightTextWithAPI,
   findSemanticMatches,
-  setHighlightSearchContext,
   TextMatch
 } from './utils/textHighlighting';
 // datasource config is now fetched dynamically
@@ -2289,9 +2288,6 @@ function App() {
         });
         activitySearchIdRef.current = searchId;
       }
-      // Semantic-highlight LLM calls made while viewing these results record
-      // their token usage against this search (server-side).
-      setHighlightSearchContext(searchId);
 
       // Reload facets to reflect search result distribution (with query)
       loadFacets({ includeQuery: true, queryValue: query });
@@ -2731,7 +2727,7 @@ function App() {
 
   const pipelineLoadingContent = (
     <div className="main-content">
-      <div style={{ padding: '2rem', textAlign: 'center' }}>Loading processing stats ...</div>
+      <WanderingSpinner label="Loading processing stats" />
     </div>
   );
 

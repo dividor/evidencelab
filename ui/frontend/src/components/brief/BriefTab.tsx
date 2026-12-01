@@ -1,6 +1,7 @@
+import { briefPath } from './briefPath';
 import { saveAs } from 'file-saver';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import API_BASE_URL, { APP_BASE_PATH, USER_MODULE } from '../../config';
+import API_BASE_URL, { USER_MODULE } from '../../config';
 import { useAuth } from '../../hooks/useAuth';
 import { SearchResult, SourceReference, SummaryModelConfig } from '../../types/api';
 import type { AssistantSearchSettings } from '../../utils/assistantStream';
@@ -41,12 +42,6 @@ import { DEFAULT_BRIEF_TITLE } from './briefTypes';
 import { useBrief, UseBriefReturn } from './useBrief';
 import { useBriefCentral } from './useBriefCentral';
 import './brief.css';
-
-// /brief/<server-uuid> deep links (share URLs). Base-path aware.
-const briefPath = (id: string | null): string => {
-  const suffix = id ? `/brief/${id}` : '/brief';
-  return `${APP_BASE_PATH || ''}${suffix}`;
-};
 
 const briefIdFromLocation = (): string | null => {
   const path = window.location.pathname;

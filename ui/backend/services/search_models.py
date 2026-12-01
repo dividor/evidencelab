@@ -823,7 +823,7 @@ def _detect_field_values_in_query(
 
 def _split_field_value(value: str | list[str]) -> List[str]:
     """Keep array entries intact and split legacy comma-separated strings."""
-    entries = value if isinstance(value, list) else value.split(",")
+    entries = value if isinstance(value, list) else re.split("[,;]", value)
     return [entry.strip() for entry in entries if entry.strip()]
 
 
@@ -880,6 +880,20 @@ def _detect_boost_fields(
         if matches:
             detected[field] = [m.lower() for m in matches]
     return detected
+
+
+def exclusive_candidate_filters(query, boost_fields, known_values):
+    """Find stored facet values matching the exclusive terms in a research query."""
+    exclusive = {field: weight for field, weight in boost_fields.items() if weight >= 1}
+    detected = _detect_boost_fields(query, exclusive, known_values)
+    return {
+        field: [
+            value
+            for value in known_values[field]
+            if any(part.lower() in matches for part in _split_field_value(value))
+        ]
+        for field, matches in detected.items()
+    }
 
 
 def _result_matches_field(result, field, detected_vals, text_patterns):

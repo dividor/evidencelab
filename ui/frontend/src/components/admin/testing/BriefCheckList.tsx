@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { WanderingSpinner } from '../../WanderingSpinner';
+import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
 import type { BriefAccess, BriefCheckCandidate, BriefCitationCheck } from '../../../types/testing';
 import { ClaimHeaders, ClaimCells } from './BriefScoreStats';
 import { formatPercent, formatElapsed, formatScore, formatTimestamp } from './testingFormat';
 import { VERDICT_LABEL } from './citationCheckFormat';
+import { pollOneAtATime } from '../../../utils/pollOneAtATime';
 
 // The "Briefs" sub-view: pick a brief and run the citation check on it. Admins
 // see every user's brief, not only their own and the ones shared with them.
@@ -49,7 +51,6 @@ const BriefCheckList: React.FC<BriefCheckListProps> = ({ modelCombo, onOpenCheck
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchBriefs = useCallback(async () => {
     try {
@@ -66,21 +67,11 @@ const BriefCheckList: React.FC<BriefCheckListProps> = ({ modelCombo, onOpenCheck
     fetchBriefs();
   }, [fetchBriefs]);
 
-  // Poll while any brief's latest check is in flight.
+  // While any brief's latest check is in flight, list the briefs again: each
+  // time only after the last answer has arrived, and not in a hidden tab.
   useEffect(() => {
-    const anyActive = briefs.some((b) => isActive(b.last_check));
-    if (anyActive && timerRef.current === null) {
-      timerRef.current = setInterval(fetchBriefs, POLL_INTERVAL_MS);
-    } else if (!anyActive && timerRef.current !== null) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    return () => {
-      if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
+    if (!briefs.some((b) => isActive(b.last_check))) return undefined;
+    return pollOneAtATime(fetchBriefs, POLL_INTERVAL_MS);
   }, [briefs, fetchBriefs]);
 
   const handleRun = async (brief: BriefCheckCandidate) => {
@@ -106,7 +97,7 @@ const BriefCheckList: React.FC<BriefCheckListProps> = ({ modelCombo, onOpenCheck
       (!needle || b.title.toLowerCase().includes(needle)),
   );
 
-  if (loading) return <div className="admin-loading">Loading...</div>;
+  if (loading) return <WanderingSpinner label="Loading saved briefs" />;
 
   return (
     <div className="admin-section testing-section">

@@ -14,11 +14,8 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 from qdrant_client.http import models as qmodels
 
-from ui.backend.routes.search import (
-    _NO_MATCH_DOC_ID,
-    _handle_title_filter,
-    _resolve_title_doc_ids,
-)
+from ui.backend.routes.search import _handle_title_filter, _resolve_title_doc_ids
+from ui.backend.services.filter_resolution import NO_MATCH_DOC_ID
 from ui.backend.utils.filter_helpers import (
     _is_expandable_filter,
     expand_multivalue_filters,
@@ -199,7 +196,7 @@ class TestHandleTitleFilter:
             "ui.backend.routes.search._resolve_title_doc_ids", return_value=["d9"]
         ):
             _handle_title_filter(MagicMock(), core, "q")
-        assert core["doc_id"] == _NO_MATCH_DOC_ID
+        assert core["doc_id"] == NO_MATCH_DOC_ID
 
     def test_title_when_no_match_then_empty_response(self):
         core = {"title": "Nope"}

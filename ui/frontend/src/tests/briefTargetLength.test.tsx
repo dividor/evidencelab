@@ -169,7 +169,7 @@ describe('Brief section length target', () => {
     expect(section.querySelector(SECTION_CONTENT)?.textContent).toEqual(originalText);
     expect(section.querySelector('.brief-researching')).toBeNull();
     fireEvent.click(within(section).getByRole('button', { name: /^Ask AI for / }));
-    fireEvent.click(within(section).getByRole('button', { name: 'AI Research Settings' }));
+    fireEvent.click(within(section).getByRole('button', { name: 'AI Generate' }));
     expect(within(section).getByRole('button', { name: 'Re-research section' })).toBeInTheDocument();
     fireEvent.click(within(section).getByRole('button', { name: 'Cancel' }));
     mockResearchSection.mockClear();

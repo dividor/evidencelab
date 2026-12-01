@@ -128,7 +128,7 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | embedding | ECS service on Fargate (arm64), `michaelf34/infinity:0.0.70` | 1 task, 1 vCPU and 4 GB, always running |
 | migrate | ECS task on Fargate, run by the deploy script before the services start | 0.5 vCPU, 1 GB |
 | pipeline | ECS task on Fargate, run when you ingest documents | 4 vCPU, 16 GB |
-| Postgres | Amazon RDS for PostgreSQL 17 (`db_engine_version`), Multi-AZ and encrypted. RDS keeps the password in Secrets Manager. | db.t4g.medium, 50 GB storage, 7 days of backups |
+| Postgres | Amazon RDS for PostgreSQL 17 (`db_engine_version`), Multi-AZ and encrypted, with its own parameter group (see [Database size, settings and alerts](#database-size-settings-and-alerts)). RDS keeps the password in Secrets Manager. | db.t4g.medium (4 GB of memory; db.t4g.small, 2 GB, is the smallest accepted), 50 GB storage, 7 days of backups |
 | Qdrant | Qdrant 1.18.3 on an EC2 instance in a private subnet, or your Qdrant Cloud cluster if you set `qdrant_url` | t4g.medium, 30 GB disk |
 | Redis | Amazon ElastiCache (Valkey, compatible with Redis), encrypted in transit | cache.t4g.micro |
 | Documents and page images | Amazon EFS, mounted at `/app/data` | Elastic throughput |
@@ -169,6 +169,43 @@ The api, mcp and embedding services register their addresses in a private DNS na
 | api, mcp, pipeline, migrate | `AWS_REGION` | The deployment's region, used for Amazon Bedrock calls |
 
 `config.json` is too large for a container setting. It travels compressed, and each container writes it to `/app/config.json` when it starts.
+
+### Database size, settings and alerts
+
+**Size.** The database needs at least 2 GB of memory. `db_instance_class` is `db.t4g.medium` (4 GB) by default. The template refuses the micro and nano classes, which have 1 GB or less: Terraform stops with an error that names `db.t4g.small` (2 GB) as the smallest size it accepts. A database with 1 GB ran out of memory, used its disk as memory (swap), and then refused new connections, so the site stopped working until the database was restarted.
+
+**Connections nobody uses.** The database has its own parameter group, named `<name>-` and a number, with these settings:
+
+| Setting | Value | What it does |
+|---|---|---|
+| `tcp_keepalives_idle`, `tcp_keepalives_interval`, `tcp_keepalives_count` | 60 seconds, 10 seconds, 6 | The server checks a connection that has been silent for a minute, every 10 seconds, and closes it after 6 checks go unanswered. A connection left by a container that stopped or lost its network is closed within about 2 minutes, and its memory freed. |
+| `idle_in_transaction_session_timeout` | 10 minutes (`db_idle_in_transaction_timeout_minutes`) | Ends a session that opened a transaction and then sent nothing for that long, so a stuck client can't hold a connection for good. The research assistant keeps a transaction open while it writes an answer, and saves the conversation at the end, so a much shorter limit would lose long answers from the conversation history. `0` turns the limit off. |
+
+`max_connections` is left to RDS, which sets it from the instance's memory. There is no limit on how long one statement may run (`statement_timeout`), because migrations and restores run long statements.
+
+**One restart after upgrading.** A new deployment's database starts with the parameter group. An existing database moves to it on the next deploy, but AWS applies a newly attached group's settings only after the database restarts ([AWS: Associating a DB parameter group](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithParamGroups.Associating.html)). Until then the group shows as `pending-reboot`. Restart the database once, at a quiet time. The site can't reach the database while it restarts.
+
+```bash
+aws rds reboot-db-instance --region <region> --db-instance-identifier <name>
+aws rds describe-db-instances --region <region> --db-instance-identifier <name> \
+  --query 'DBInstances[0].DBParameterGroups'
+```
+
+The second command should then show `in-sync`. Later changes to `db_idle_in_transaction_timeout_minutes` apply without a restart, because all four settings are dynamic ([AWS: RDS for PostgreSQL parameters](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Parameters.html)).
+
+**After a major version upgrade** of an existing database (for example from 17 to 18 in the AWS console), set `db_engine_version` to the new version before the next deploy. A parameter group is made for one major version, so the deploy makes a new one for the new version, moves the database to it and deletes the old one. Then restart the database once more, as above.
+
+**Email alerts.** With `alert_emails` set (see [Limiting and watching AI use](#limiting-and-watching-ai-use)), three CloudWatch alarms watch the database and email the same addresses:
+
+| Alarm | Sends an email when | Setting (default) |
+|---|---|---|
+| `<name> database low on memory` | Free memory (`FreeableMemory`) stays below the level for 15 minutes | `db_alarm_free_memory_mb` (512 MB) |
+| `<name> database using swap` | Swap, disk used as memory (`SwapUsage`), stays above the level for 15 minutes | `db_alarm_swap_mb` (256 MB) |
+| `<name> database connections near the limit` | The number of connections (`DatabaseConnections`) stays above the level for 5 minutes | `db_alarm_connections` (150) |
+
+- **Why these levels.** AWS suggests keeping a quarter of a database's memory free, and 512 MB is a quarter of db.t4g.small's 2 GB. The 1 GB database above had 70 MB free and 1 GB of swap the day before it stopped, past both levels.
+- **The connections level depends on the size.** Postgres refuses new connections beyond `max_connections`. RDS sets it to the instance's memory in bytes divided by 9,531,392: at most 225 on db.t4g.small and 450 on db.t4g.medium, and a little less in practice, because RDS keeps some memory for itself. On a bigger instance, set `db_alarm_connections` to about 90% of what `SHOW max_connections` returns.
+- **What to do.** The email names the setting that holds its level. Look in `pg_stat_activity` for heavy or long queries and for clients holding many connections, or choose a bigger `db_instance_class`.
 
 ### Deploying the AWS demo
 
@@ -224,6 +261,8 @@ If your AWS account is on the Free plan, check you removed the `#` from the `qdr
 ```
 db_backup_retention_days = 1
 ```
+
+AWS's Free plan lists only the micro database sizes as free, and the template refuses those as too small (see [Database size, settings and alerts](#database-size-settings-and-alerts)). If the Free plan refuses `db.t4g.small`, upgrade the account to the Paid plan.
 
 **5. Check the Bedrock models.** The demo uses the **AWS Bedrock** models in `config.json`: Titan Text Embeddings V2, Amazon Nova 2 Lite and Amazon Rerank 1.0. No model keys are needed, because the containers call Bedrock with their task role. Check your region offers the first two:
 
@@ -474,7 +513,7 @@ bedrock_alarms = {
 
 | Setting | Default | What it does |
 |---|---|---|
-| `alert_emails` | `[]` | Addresses subscribed to an SNS topic named `<name>-alerts`, made in the deployment's region and in any other region an alarm watches. Each address must confirm AWS's email for each topic within 48 hours, or no alert reaches it: see [Confirming the alert emails](#confirming-the-alert-emails). |
+| `alert_emails` | `[]` | Addresses subscribed to an SNS topic named `<name>-alerts`, made in the deployment's region and in any other region an alarm watches. Each address must confirm AWS's email for each topic within 48 hours, or no alert reaches it: see [Confirming the alert emails](#confirming-the-alert-emails). The same addresses get the database alarms (see [Database size, settings and alerts](#database-size-settings-and-alerts)). |
 | `bedrock_alarms` | `{}` | One CloudWatch alarm per model and level: `input_tokens_per_hour`, `output_tokens_per_hour` and `invocations_per_hour` (requests). Set at least one. `region` is where the model is called, when that isn't the deployment's region; rerank models are offered in only some regions. Needs `alert_emails`. |
 
 - **The key is the `ModelId` CloudWatch records.** A call through an inference profile is recorded under the profile's ID. List the IDs your deployment has used with `aws cloudwatch list-metrics --namespace AWS/Bedrock --region <region>`.
@@ -533,7 +572,7 @@ AWS delivers alerts only to an address that has confirmed it wants them. Terrafo
    aws cloudwatch set-alarm-state --region <region> --alarm-name "<name> AI daily limit reached" --state-value ALARM --state-reason "Test of the alert email"
    ```
 
-   Without one, use any alarm from `aws cloudwatch describe-alarms --region <region> --alarm-name-prefix "<name> Bedrock" --query 'MetricAlarms[].AlarmName'`.
+   Without one, use the alarm `<name> database low on memory`, which every deployment with `alert_emails` has.
 
 - **Each region is one more email.** An alarm in another region (`region` in `bedrock_alarms`) gets a topic of its own there, and each address confirms that one too.
 - **Missed the 48 hours?** AWS deletes an unconfirmed subscription; the next deploy subscribes the address again and a new email arrives.
@@ -546,6 +585,8 @@ AWS delivers alerts only to an address that has confirmed it wants them. Terrafo
 3. Run `deploy/aws/scripts/deploy.sh` again, with `--demo 2` if the deployment is the demo.
 
 The script applies any changes, rebuilds the web app image, runs the migrations and then replaces the services' tasks.
+
+The first deploy of a release that gives the database its own parameter group needs one database restart afterwards: see [Database size, settings and alerts](#database-size-settings-and-alerts). A database with less than 2 GB of memory needs a bigger `db_instance_class` in `terraform.tfvars`, such as `db.t4g.small`, because the template refuses the smaller ones. The deploy then resizes the database, which takes it offline for a while. Afterwards, check the parameter group as described there, and restart once more if it still shows `pending-reboot`.
 
 ## Example: Azure
 

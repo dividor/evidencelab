@@ -23,10 +23,15 @@ pytestmark = pytest.mark.unit
 
 
 def claim_rows(draft, checks, section_id):
-    from ui.backend.services.brief_claim_records import bind_claims, claim_passages
+    from ui.backend.services.brief_claim_records import (
+        attach_quote_checks,
+        bind_claims,
+        claim_passages,
+    )
 
-    section = saved.section_result(draft, deepcopy(checks), section_id, False)
+    section = saved.section_result(draft, deepcopy(checks), section_id)
     bind_claims(section, uuid4(), 0)
+    attach_quote_checks(section)
     return [row for _, _, row in claim_passages([section])]
 
 
@@ -68,7 +73,7 @@ def test_saved_snapshot_uses_section_overrides_children_and_complete_outline():
         "Meter",
         "Limitations",
     ]
-    assert intro["assignment"]["target_words"] == saved.introduction_word_target()
+    assert intro["assignment"]["target_words"] == 350
     assert child["assignment"]["target_words"] == 200 and missing
     assert child["assignment"]["instructions"] == "Use SI units."
     assert child["siblings"][0]["content"] == intro["summary"]
@@ -126,7 +131,7 @@ async def test_factual_prompt_and_grade_match_experiment_and_marks_include_uncit
     assert call.await_args_list[0] == call.await_args_list[1]
     assert len(rows) == 2 and rows[0]["quotes_verified"] == "1/1"
     assert rows[1]["verdict"] == "unsupported" and not rows[1]["citations"]
-    assert saved.section_result(draft, checks, sid, False)["status"] == "fail"
+    assert saved.section_result(draft, checks, sid)["status"] == "fail"
     content["sections"] = [content["sections"][1]]
     pairs = judged_passages(
         content, [SimpleNamespace(**r) for r in rows], include_uncited=True
@@ -176,8 +181,9 @@ async def test_saved_and_experiment_distinguish_failed_evidence_from_a_judge_tim
     checks = await saved.grade_saved_section(draft, 0, False, "model")
     [passage] = claim_rows(draft, checks, sid)
     assert checks == [experiment]
-    section = saved.section_result(draft, checks, sid, False)
+    section = saved.section_result(draft, checks, sid)
     if timeout:
+        assert call.await_count == 4  # Two attempts per evaluation.
         assert section["status"] == "error" and checks[0]["error"]
         assert "timed out" in checks[0]["message"]
         assert passage["verdict"] == "cannot_assess"
@@ -188,12 +194,16 @@ async def test_saved_and_experiment_distinguish_failed_evidence_from_a_judge_tim
 
 
 @pytest.mark.asyncio
-async def test_missing_draft_has_nine_ungraded_results_and_no_passages():
+async def test_missing_draft_has_all_ungraded_results_and_no_passages():
     empty, sid, _ = list(saved.section_inputs(brief_content(), {}))[2]
     checks = await saved.grade_saved_section(empty, 2, False, None)
     rows = claim_rows(empty, checks, sid)
-    assert not rows and len(checks) == 9 and all(c["not_run"] for c in checks)
-    assert saved.section_result(empty, checks, sid, False)["status"] == "error"
+    assert (
+        not rows
+        and len(checks) == len(saved.DEFAULT_BRIEF_EXPECTATIONS)
+        and all(c["not_run"] for c in checks if c["type"] != "brief_structure")
+    )
+    assert saved.section_result(empty, checks, sid)["status"] == "fail"
 
 
 def test_changed_evidence_cannot_keep_a_saved_quality_verdict_for_unchanged_words():
@@ -207,7 +217,11 @@ def test_changed_evidence_cannot_keep_a_saved_quality_verdict_for_unchanged_word
 
 
 def test_same_words_and_shuffled_grades_keep_their_own_reference_and_identity():
-    from ui.backend.services.brief_claim_records import bind_claims, claim_passages
+    from ui.backend.services.brief_claim_records import (
+        attach_quote_checks,
+        bind_claims,
+        claim_passages,
+    )
 
     draft, sid, _ = next(saved.section_inputs(brief_content(), {}))
     draft.update(
@@ -227,10 +241,11 @@ def test_same_words_and_shuffled_grades_keep_their_own_reference_and_identity():
         for n in [2, 1]
     ]
     section = saved.section_result(
-        draft, [dict(type="brief_factual", claim_grades=grades)], sid, False
+        draft, [dict(type="brief_factual", claim_grades=grades)], sid
     )
     version = uuid4()
     bind_claims(section, version, 7)
+    attach_quote_checks(section)
     first, second = [r for _, _, r in claim_passages([section])]
     assert [first["passage"], second["passage"]] == ["Output rose."] * 2
     assert first["id"] != second["id"]

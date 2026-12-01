@@ -32,6 +32,8 @@ export interface RunPayload {
   sources?: SourceReference[];
   basedOn?: Record<string, string>;
   runId?: string;
+  // The Brief writing rules that were off for this run.
+  rulesOff?: string[];
   question?: string;
   instruction?: string;
   note?: string;
@@ -45,6 +47,7 @@ const runBody = (run: RunPayload) => ({
   sources: run.sources ?? null,
   based_on: run.basedOn ?? null,
   run_id: run.runId ?? null,
+  rules_off: run.rulesOff ?? null,
   question: run.question ?? null,
   instruction: run.instruction ?? null,
   note: run.note ?? null,

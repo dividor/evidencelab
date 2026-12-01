@@ -695,7 +695,7 @@ async def test_template_experiment_records_each_section_and_reloads_current_temp
         "Maintenance",
         "Separate review",
     ]
-    assert [a["target_words"] for a in observed] == [120, 80, None]
+    assert [a["target_words"] for a in observed] == [first.target_words, 80, None]
     assert observed[0]["introduces_sub_sections"] == ["Costs"]
     assert (
         observed[1]["brief_section"].outline[0].content == "Evidence for Overview [1]."

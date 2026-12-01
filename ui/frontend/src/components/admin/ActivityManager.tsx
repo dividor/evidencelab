@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import axios from 'axios';
@@ -643,7 +644,6 @@ const STATIC_FILTER_OPTIONS: Record<string, string[]> = {
     'assistant-basic',
     'assistant-deep-research',
     'brief',
-    'highlight',
     'evaluation',
     'mcp-assistant',
     'a2a-assistant',
@@ -878,7 +878,7 @@ const ActivityManager: React.FC = () => {
       </p>
 
       {loading ? (
-        <div className="admin-loading">Loading activity...</div>
+        <WanderingSpinner label="Loading activity" />
       ) : (
         <>
           <div style={{ overflowX: 'auto' }}>

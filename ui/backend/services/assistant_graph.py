@@ -1,6 +1,7 @@
 """Search, citation tracking and workflow setup for the Research Assistant."""
 
 import logging
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
@@ -16,7 +17,11 @@ from ui.backend.services.assistant_settings import (
     assistant_prompt_templates,
     assistant_search_defaults,
 )
-from ui.backend.services.brief_section_prompt import brief_section_prompt_default
+from ui.backend.services.brief_rules import ALL_ON, FIRST_TWELVE_PASSAGES, BriefRules
+from ui.backend.services.brief_section_prompt import (
+    brief_introduction_headings,
+    brief_section_prompt_default,
+)
 from ui.backend.services.search import map_field_to_storage, search_chunks
 
 logger = logging.getLogger(__name__)
@@ -172,9 +177,13 @@ class SearchTracker:
                     if rv is None or rv == "":
                         continue
                     s = str(rv)
-                    parts = [p.strip() for p in s.split(",")] if "," in s else [s]
-                    vals.extend(p for p in parts if p)
-                self._known_values[field] = vals
+                    vals.append(s)
+                    vals.extend(
+                        p.strip()
+                        for p in s.replace(";", ",").split(",")
+                        if p.strip() != s
+                    )
+                self._known_values[field] = list(dict.fromkeys(vals))
             logger.info(
                 "Resolved field boost known values for %d fields",
                 len(self._known_values),
@@ -300,25 +309,44 @@ class SearchTracker:
     def search(self, query: str) -> List[Dict[str, Any]]:
         """Search the configured collection and keep stable result numbers."""
         kwargs = self._build_search_kwargs()
-        points = search_chunks(
-            query=query,
-            limit=self.RESULTS_PER_SEARCH,
-            data_source=self.data_source,
-            rerank=bool(self.reranker_model),
-            rerank_model=self.reranker_model,
-            **kwargs,
-        )
+
+        def candidates(filters=None):
+            return search_chunks(
+                query=query,
+                limit=self.RESULTS_PER_SEARCH,
+                data_source=self.data_source,
+                rerank=bool(self.reranker_model),
+                rerank_model=self.reranker_model,
+                **({"filters": filters} if filters else {}),
+                **kwargs,
+            )
+
+        points = candidates()
+        filters = {}
+        if self._field_boost_enabled and any(
+            w >= 1 for w in (self._field_boost_fields or {}).values()
+        ):
+            from ui.backend.services.search_models import exclusive_candidate_filters
+
+            filters = exclusive_candidate_filters(
+                query, self._field_boost_fields, self._resolve_known_values()
+            )
+            if filters:
+                # Include metadata matches in the ranked pool alongside matches in titles or text.
+                points = list(
+                    {p.id: p for p in [*candidates(filters), *points]}.values()
+                )
+        points = self._apply_field_boost(points, query)
         if kwargs.get("wide_search"):
             points = _spread_across_documents(points, self.RESULTS_PER_SEARCH)
+        elif filters:
+            points = points[: self.RESULTS_PER_SEARCH]
         fields = {
             map_field_to_storage(key): label
             for key, label in get_default_filter_fields(self.data_source or "").items()
             if key != "title"
         }
-        formatted = [
-            _format_search_result(r, fields)
-            for r in self._apply_field_boost(points, query)
-        ]
+        formatted = [_format_search_result(r, fields) for r in points]
         self._enrich_from_postgres(formatted, self.data_source)
         self._enrich_doc_links(formatted, self.data_source)
 
@@ -406,6 +434,7 @@ def build_research_agent(
     brief_section: Optional[BriefSectionPrompt] = None,
     check_citations: bool = True,
     citation_llm=None,
+    brief_rules: BriefRules = ALL_ON,
 ) -> tuple:
     """Build the same evidence workflow with the selected research budget."""
     default_searches, default_per_stream = assistant_search_defaults(deep_research)
@@ -431,13 +460,19 @@ def build_research_agent(
         group_instructions=settings.planningPrompt,
         instructions=settings.planningInstructions,
     )
+    if brief_section is not None:
+        brief_section_prompt = brief_section_prompt or brief_section_prompt_default()
     if brief_section and brief_section.mode == "generate":
         writer = brief_section_prompt or brief_section_prompt_default()
     else:
         writer = assistant_prompt_templates.get_template("assistant_system.j2").render(
             data_source=data_source,
             target_words=target_words,
-            intro_sub_sections=introduces_sub_sections,
+            intro_sub_sections=(
+                brief_introduction_headings(brief_section)
+                if brief_section is not None
+                else introduces_sub_sections
+            ),
             group_instructions=(
                 (settings.answerPrompt or system_prompt_override)
                 if not settings.answerInstructions and brief_section_prompt is None
@@ -451,6 +486,8 @@ def build_research_agent(
         searches=max_queries,
         searches_per_stream=per_stream or default_per_stream,
     )
+    if brief_section is not None and not brief_rules.on(FIRST_TWELVE_PASSAGES):
+        limits = replace(limits, initial_passages=None)
     agent = build_research_workflow(
         llm,
         tracker,
@@ -462,5 +499,6 @@ def build_research_agent(
         brief_section=brief_section,
         check_citations=check_citations,
         citation_llm=citation_llm,
+        brief_rules=brief_rules,
     )
     return agent, tracker, max_queries

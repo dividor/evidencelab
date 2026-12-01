@@ -1,9 +1,15 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import { AuthGate } from './AuthGate';
 import { AuthContext } from '../../hooks/useAuth';
-import { pauseAutoSignIn, pickAccountNextTime } from '../../utils/oauthSignIn';
+import { SIGN_IN_FAILED_MESSAGE } from './LoginModal';
+import {
+  autoSignInPaused,
+  pauseAutoSignIn,
+  pickAccountNextTime,
+  pickAccountWhenBack,
+} from '../../utils/oauthSignIn';
 import type { AuthContextValue } from '../../types/auth';
 
 // babel-jest hoists these above the imports.
@@ -62,6 +68,7 @@ describe('AuthGate with Microsoft as the only way to sign in', () => {
     (window as unknown as { location: Partial<Location> }).location = {
       pathname: '/',
       search: '',
+      hash: '',
       get href() {
         return assignedHref;
       },
@@ -104,13 +111,28 @@ describe('AuthGate with Microsoft as the only way to sign in', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  it('goes to Microsoft\'s account picker after a session times out', async () => {
-    pickAccountNextTime();
+  it('waits for the person after a session times out, then goes to Microsoft\'s account picker', async () => {
+    pickAccountWhenBack();
     renderGate(signedOut({ sessionExpired: true }));
+
+    expect(await screen.findByText(/Your session has expired/)).toBeInTheDocument();
+    expect(screen.getByText(/Sign in with Microsoft/)).toBeInTheDocument();
+    expect(global.fetch).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window);
 
     await waitFor(() => expect(assignedHref).toBe(PROVIDER_PAGE));
     expect(authorizeUrl()).toContain('&prompt=select_account');
-    expect(screen.queryByText(/Sign in with Microsoft/)).not.toBeInTheDocument();
+  });
+
+  it('goes as soon as the person switches back to the tab', async () => {
+    pickAccountWhenBack();
+    renderGate(signedOut({ sessionExpired: true }));
+    await screen.findByText(/Sign in with Microsoft/);
+
+    fireEvent(document, new Event('visibilitychange'));
+
+    await waitFor(() => expect(assignedHref).toBe(PROVIDER_PAGE));
   });
 
   it('goes to Microsoft\'s account picker after someone signs out', async () => {
@@ -146,6 +168,30 @@ describe('AuthGate with Microsoft as the only way to sign in', () => {
 
     expect(await screen.findByText(/Sign in with Microsoft/)).toBeInTheDocument();
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('says the sign-in could not be finished, and shows the button, when the server gave up', async () => {
+    setSearch('?q=meals&sign_in=failed');
+    const replaceState = jest.spyOn(window.history, 'replaceState').mockImplementation(() => {});
+    renderGate(signedOut());
+
+    expect(await screen.findByText(SIGN_IN_FAILED_MESSAGE)).toBeInTheDocument();
+    expect(screen.getByText(/Sign in with Microsoft/)).toBeInTheDocument();
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(replaceState.mock.calls.map((call) => call[2])).toEqual(['/?q=meals']);
+    expect(autoSignInPaused()).toBe(true);
+    replaceState.mockRestore();
+  });
+
+  it('says so too while approving an MCP client', async () => {
+    setSearch('?mcp_auth=pending-123&sign_in=failed');
+    const replaceState = jest.spyOn(window.history, 'replaceState').mockImplementation(() => {});
+    renderGate(signedOut());
+
+    expect(await screen.findByText(SIGN_IN_FAILED_MESSAGE)).toBeInTheDocument();
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(replaceState.mock.calls.map((call) => call[2])).toEqual(['/?mcp_auth=pending-123']);
+    replaceState.mockRestore();
   });
 
   it('shows the app to someone signed in', () => {

@@ -22,6 +22,7 @@ from ui.backend.services.assistant_graph import SearchTracker, build_research_ag
 from ui.backend.services.assistant_grounding import InvalidAssistantResponse
 from ui.backend.services.assistant_settings import AssistantSettings
 from ui.backend.services.brief_citation_model import cited_numbers_in_order
+from ui.backend.services.brief_rules import ALL_ON, BriefRules
 from ui.backend.services.llm_service import summarize_usage_metadata
 from ui.backend.utils.llm_request_limits import max_output_tokens
 from utils.llm_factory import get_llm
@@ -200,6 +201,7 @@ async def stream_research_response(
     survey_only: bool = False,
     check_citations: bool = True,
     citation_model_key: Optional[str] = None,
+    brief_rules: BriefRules = ALL_ON,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """Stream progress and the final cited answer for either research mode."""
     from ui.backend.utils.app_state import validate_data_source
@@ -237,6 +239,7 @@ async def stream_research_response(
             brief_section=brief_section,
             check_citations=check_citations,
             citation_llm=reviewer,
+            brief_rules=brief_rules,
         )
         yield {"type": "phase", "phase": "planning"}
         numbered_sources: Optional[list[dict]] = None
@@ -293,6 +296,9 @@ async def stream_research_response(
         )
         if brief_section is not None:
             done["section_written"] = section_written
+            # The Brief stores these with the section's run, so it is known
+            # later which writing rules the section was written under.
+            done["briefRulesOff"] = sorted(brief_rules.off)
         yield done
     except Exception as exc:
         logger.exception("Assistant research failed (run_id=%s)", run_id)

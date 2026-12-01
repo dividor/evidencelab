@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../../WanderingSpinner';
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
@@ -154,7 +155,7 @@ const DatasetList: React.FC<DatasetListProps> = ({ onOpen }) => {
     }
   };
 
-  if (loading) return <div className="admin-loading">Loading...</div>;
+  if (loading) return <WanderingSpinner label="Loading datasets" />;
 
   return (
     <div className="admin-section testing-section">

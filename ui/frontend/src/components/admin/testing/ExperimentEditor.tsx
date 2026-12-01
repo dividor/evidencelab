@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../../WanderingSpinner';
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
@@ -342,7 +343,7 @@ const ExperimentEditor: React.FC<ExperimentEditorProps> = ({
     if (id) onSaved(id);
   };
 
-  if (loading) return <div className="admin-loading">Loading...</div>;
+  if (loading) return <WanderingSpinner label="Loading experiment" />;
 
   return (
     <div className="admin-section testing-section">
@@ -408,7 +409,7 @@ const ExperimentEditor: React.FC<ExperimentEditorProps> = ({
           <p className="text-muted">Select a dataset to define expectations for its cases.</p>
         )}
         {selectedDataset && casesLoading && (
-          <div className="admin-loading">Loading cases...</div>
+          <WanderingSpinner label="Loading cases" compact />
         )}
         {selectedDataset && !casesLoading && (
           <AssertionMatrix
