@@ -241,6 +241,69 @@ export interface SavedBrief {
   // Brief-wide research instructions ("Brief prompt"), applied to every
   // section alongside the section's own guidance. Absent = none.
   instructions?: string;
+  // The brief's sources: search filters every section's research is limited
+  // to, keyed by the library's filter field names. Absent/null = the whole
+  // library.
+  sourceFilters?: BriefSourceFilters | null;
+  // The brief's own search and content settings. Absent: its owner's group
+  // defaults, which the API fills in.
+  searchSettings?: BriefSearchSettings;
+}
+
+/** Every search and content setting a brief's research uses, named as the
+ *  Search page and Group Settings name them. */
+export interface BriefSearchSettingsValues {
+  denseWeight: number;
+  keywordBoostShortQueries: boolean;
+  rerank: boolean;
+  recencyBoost: boolean;
+  recencyWeight: number;
+  recencyScaleDays: number;
+  fieldBoost: boolean;
+  fieldBoostFields: Record<string, number>;
+  wideSearch: boolean;
+  wideGroupSize: number;
+  wideLimit: number;
+  minChunkSize: number;
+  // Empty: every section type.
+  sectionTypes: string[];
+}
+
+/** A brief's settings as saved (see ui/backend/services/brief_search_settings.py). */
+export interface BriefSearchSettings extends BriefSearchSettingsValues {
+  version: 1;
+}
+
+/** A numeric range on a filter field Search shows as a range. */
+export interface BriefSourceRange {
+  min?: number | null;
+  max?: number | null;
+}
+
+/** A brief's sources as saved (see ui/backend/services/brief_sources.py). */
+export interface BriefSourceFilters {
+  version: 1;
+  values: Record<string, string[]>;
+  ranges: Record<string, BriefSourceRange>;
+}
+
+/** A saved filter field the library no longer has. */
+export interface BriefSourceFilterProblem {
+  field: string;
+  message: string;
+}
+
+/** What the API says about a brief's sources and settings, ready to show. */
+export interface BriefSourceFilterInfo {
+  labels: string[];
+  problems: BriefSourceFilterProblem[];
+  // Sections whose text was written with other sources or settings than the
+  // current ones.
+  otherSources: string[];
+  // The settings research uses (the brief's own over its owner's group
+  // defaults), and the ones that differ from those defaults, in plain words.
+  searchSettings: BriefSearchSettingsValues | null;
+  settingLabels: string[];
 }
 
 // The longest research prompt a brief takes: its instructions, a section's
@@ -342,6 +405,8 @@ export interface BriefContentRead extends Omit<SavedBrief, 'sections'> {
   renumberedAt?: number;
   // Whole-brief versions the API holds (signed-in briefs only).
   versionCount?: number;
+  // The API's view of the brief's sources (signed-in briefs only).
+  sourceFilterInfo?: BriefSourceFilterInfo;
 }
 
 // The current citation format; a saved brief carries it, and the API converts
@@ -361,6 +426,11 @@ export interface RemoteBrief {
   can_edit: boolean;
   shared_with: BriefShareTarget[];
   version_count: number;
+  source_filter_labels?: string[];
+  source_filter_problems?: BriefSourceFilterProblem[];
+  sections_with_other_sources?: string[];
+  search_settings?: BriefSearchSettingsValues;
+  search_setting_labels?: string[];
   created_at: string;
   updated_at: string;
 }

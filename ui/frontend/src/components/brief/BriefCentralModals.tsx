@@ -1,7 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import { BriefLengthControl } from './BriefLengthControl';
 import { IconPlus, IconSparkle } from './BriefIcons';
-import { BriefTemplate, BriefTemplateHeading, PROMPT_MAX_CHARS, VoiceProfile } from './briefTypes';
+import {
+  BriefSearchSettings,
+  BriefSearchSettingsValues,
+  BriefSourceFilters,
+  BriefTemplate,
+  BriefTemplateHeading,
+  PROMPT_MAX_CHARS,
+  VoiceProfile,
+} from './briefTypes';
+import { NewBriefFiltersField, useNewBriefFilters } from './BriefSourcesControls';
+import { SourceSelection } from './briefSources';
 import { BriefVoiceSelect } from './BriefVoiceSelect';
 import { AutoGrowTextarea } from '../AutoGrowTextarea';
 
@@ -47,6 +57,11 @@ export interface NewBriefSubmit {
   // Section length target in words; null = no target.
   targetWords: number | null;
   template: BriefTemplate | null;
+  // Search filters every section's research is limited to; null = the whole library.
+  sourceFilters: BriefSourceFilters | null;
+  // The new brief's search and content settings; null = a brief kept in this
+  // browser only, which researches with the Search page's.
+  searchSettings: BriefSearchSettings | null;
 }
 
 export const BriefNewModal: React.FC<{
@@ -55,9 +70,26 @@ export const BriefNewModal: React.FC<{
   initialTemplateId?: string | null;
   // The group's default section length, if the team set one.
   defaultTargetWords?: number | null;
+  // The library the new brief's sources filter; absent = sources aren't
+  // offered (a brief kept in this browser only can't apply them).
+  sourcesDataSource?: string | null;
+  // The filters set on the Search page, offered as a starting point.
+  searchSelection?: SourceSelection | null;
+  // The Search page's settings: a new brief starts from them.
+  searchPageSettings?: BriefSearchSettingsValues | null;
   onSubmit: (args: NewBriefSubmit) => void;
   onClose: () => void;
-}> = ({ templates, voices, initialTemplateId, defaultTargetWords, onSubmit, onClose }) => {
+}> = ({
+  templates,
+  voices,
+  initialTemplateId,
+  defaultTargetWords,
+  sourcesDataSource,
+  searchSelection,
+  searchPageSettings,
+  onSubmit,
+  onClose,
+}) => {
   // A template brings its brief-wide prompt, voice and length with it; the
   // user can still change them here before creating the brief.
   const initialTemplate = templates.find((t) => t.id === initialTemplateId) || null;
@@ -70,6 +102,7 @@ export const BriefNewModal: React.FC<{
     initialTemplate?.target_words ?? defaultTargetWords ?? null,
   );
   const [templateId, setTemplateId] = useState<string>(initialTemplateId || '');
+  const filters = useNewBriefFilters(searchPageSettings);
 
   const template = templates.find((t) => t.id === templateId) || null;
   const voice = voices.find((v) => v.id === voiceId) || null;
@@ -96,12 +129,14 @@ export const BriefNewModal: React.FC<{
       numHeadings,
       targetWords,
       template,
+      sourceFilters: filters.filters,
+      searchSettings: filters.savedSettings,
     });
   };
 
   return (
     <div className="brief-modal-overlay" onClick={onClose}>
-      <div className="brief-modal bc-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="brief-modal bc-modal bc-modal-pinned" onClick={(e) => e.stopPropagation()}>
         <div className="brief-modal-head">
           <div>
             <div className="brief-modal-title">New brief</div>
@@ -250,6 +285,11 @@ export const BriefNewModal: React.FC<{
             </>
           )}
 
+          <NewBriefFiltersField
+            dataSource={sourcesDataSource}
+            searchSelection={searchSelection}
+            state={filters}
+          />
           <div className="bc-field">
             <label className="brief-label brief-label-spaced" htmlFor="bc-new-length">
               Section length
@@ -259,15 +299,15 @@ export const BriefNewModal: React.FC<{
               About this many words per section. Sections that run long are condensed automatically.
             </div>
           </div>
-          <div className="bc-modal-actions">
-            <button className="brief-btn brief-btn-primary" onClick={submit} disabled={!title.trim() && mode === 'ai'}>
-              {mode === 'ai' ? <IconSparkle size={15} /> : <IconPlus />}
-              {mode === 'ai' ? 'Generate outline' : 'Create brief'}
-            </button>
-            <button className="brief-btn brief-btn-secondary" onClick={onClose}>
-              Cancel
-            </button>
-          </div>
+        </div>
+        <div className="bc-modal-actions bc-modal-footer">
+          <button className="brief-btn brief-btn-primary" onClick={submit} disabled={!title.trim() && mode === 'ai'}>
+            {mode === 'ai' ? <IconSparkle size={15} /> : <IconPlus />}
+            {mode === 'ai' ? 'Generate outline' : 'Create brief'}
+          </button>
+          <button className="brief-btn brief-btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
         </div>
       </div>
     </div>

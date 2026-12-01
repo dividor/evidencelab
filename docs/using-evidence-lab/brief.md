@@ -37,6 +37,38 @@ When an outline is generated, the brief name and headings are capitalised automa
 
 To see what the survey searched for, click **Outline analysis** under the title — it lists the queries run and the sources read. Use the **×** to close it.
 
+#### Filters and settings
+
+A signed-in brief keeps its own **filters** and its own **search and content settings**. The outline survey and every section's research use them.
+
+- **Filters** limit which reports can be found. They are the same filters as on the Search page, such as Country, Year Published, Document Type or Organization.
+- **Search settings** decide how the reports are searched. They are the Search page's settings that change what research finds: **Search Mode**, **Keyword Boost Short Queries**, **Enable Reranker**, **Boost Recent Reports**, **Wide Search** and **Field Level Boosting**.
+- **Content settings** decide which parts of the reports are read: **Min Chunk Size** and the **Section Type** list, such as Executive Summary, Findings or Conclusions.
+
+The Search page settings that only change how Search shows its results are not part of a brief: Semantic Highlighting, Min Score, Deduplicate, Group by document and the AI Summary settings.
+
+**When you create a brief**, the **Filters** box in the **New brief** dialog shows "All reports". Click it to open the **Filters and settings for this brief** dialog. It has three tabs:
+
+- **Filters** shows the library's filters with their counts, and how many reports match, for example "4 of 332 reports match". If you have filters set on the Search page, **Use my current Search filters** opens the dialog with those already ticked.
+- **Search settings** and **Content settings** start from your current Search page settings, and use the same controls.
+
+Click **Apply** to keep your choices. The box then shows the filters, and any setting that differs from your group's defaults, such as "Reranker: on" or "Sections: Findings". A new brief always saves its settings, even if you never open the dialog.
+
+**Later**, the bar under the brief's title shows the same: the filters, or "All reports", then the settings that differ from your group's defaults. Click the bar, or **Edit filters**, to change them. Sections already written keep their text. Each section written with different filters or settings says so under its heading, until you research it again. Changing them never starts research by itself.
+
+A brief created before briefs had their own settings uses your group's default settings, the ones the Search page starts from, until you apply settings in the dialog.
+
+- **Years** are ticked one by one, as on the Search page. Consecutive years show as a span, such as "Year Published: 2022–2026". A filter field that holds numbers can take a from–to range instead.
+- **Section types:** leaving every type unticked searches all sections, as on the Search page.
+
+Filters decide which reports can be found, not what is relevant. A country filter also includes reports that cover several countries, as long as one of them is that country. So keep relevance in the section prompts, for example "only evidence directly relevant to Benin".
+
+Filters use the library's filter fields as they are when research runs. If the library stops offering a field a brief uses, the bar under the title marks it in red. Research doesn't run until you click **Remove** or choose another field, so a brief is never researched over the whole library without you knowing.
+
+The free-text **Document title** search isn't offered as a filter. A brief kept only in your browser (signed out) has no filters and no settings of its own.
+
+The Word export lists a brief's filters on its cover.
+
 ---
 
 ### 2. Build and edit the outline (Contents)
@@ -62,7 +94,7 @@ Each heading starts un-researched. To fill one in, open it and click **Research 
 
 ![Researching a heading with optional guidance](../images/brief/brief-research-section.png)
 
-Evidence Lab runs deep research scoped to that heading — its searches take into account the brief topic, the heading's parent section (for sub-headings), the brief prompt and the section's own guidance — then writes cited prose for the section. When a heading introduces subheadings, the research planner sees their titles in its initial search plan and its follow-up decisions. It looks for evidence that explains their shared subject. The brief prompt and each section's guidance are saved with the brief, so they still apply when you reopen it later. The research uses your Search settings, including **Wide Search**: with it on, each search spreads across documents (best excerpt of each first) instead of drawing many excerpts from one report. You can research sections one at a time, or click **Start deep research** to research the whole outline in sequence. **■ Stop** halts a run in progress.
+Evidence Lab runs deep research scoped to that heading — its searches take into account the brief topic, the heading's parent section (for sub-headings), the brief prompt and the section's own guidance — then writes cited prose for the section. When a heading introduces subheadings, the research planner sees their titles in its initial search plan and its follow-up decisions. It looks for evidence that explains their shared subject. The brief prompt and each section's guidance are saved with the brief, so they still apply when you reopen it later. A signed-in brief uses its own search and content settings, saved with it (see [Filters and settings](#filters-and-settings)). A brief kept only in your browser uses your Search page settings. With **Wide Search** on, each search spreads across documents (best excerpt of each first) instead of drawing many excerpts from one report. You can research sections one at a time, or click **Start deep research** to research the whole outline in sequence. **■ Stop** halts a run in progress.
 
 When a section finishes, it shows the written text with inline citations.
 

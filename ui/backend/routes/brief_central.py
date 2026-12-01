@@ -13,6 +13,7 @@ were sent is recorded in the audit log.
 import copy
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -32,7 +33,10 @@ from ui.backend.auth.schemas import (
     BriefCreate,
     BriefListItem,
     BriefRead,
+    BriefSearchSettingsDescribe,
+    BriefSearchSettingsDescription,
     BriefShareCreate,
+    BriefSourceFilterProblem,
     BriefUpdate,
 )
 from ui.backend.auth.testing_models import BriefCitationCheck
@@ -58,6 +62,15 @@ from ui.backend.services.brief_fact_check import (
     fact_check,
     fact_check_evidence,
 )
+from ui.backend.services.brief_search_settings import (
+    SEARCH_SETTINGS_KEY,
+    effective_settings,
+    group_defaults,
+    parse_search_settings,
+    sections_with_other_settings,
+    setting_labels,
+    validate_saved_search_settings,
+)
 from ui.backend.services.brief_sharing import (
     add_share,
     owner_name,
@@ -66,12 +79,21 @@ from ui.backend.services.brief_sharing import (
     shared_with,
     user_group_ids,
 )
+from ui.backend.services.brief_sources import (
+    SOURCE_FILTERS_KEY,
+    SourceFiltersCheck,
+    check_source_filters,
+    parse_source_filters,
+    sections_with_other_sources,
+    validate_saved_source_filters,
+)
 from ui.backend.services.brief_version_store import (
     VersionChange,
     count_versions,
     record_version,
 )
 from ui.backend.services.brief_versions import KIND_COPIED, KIND_CREATED
+from ui.backend.services.group_settings import user_effective_settings
 from ui.backend.utils.app_limits import get_rate_limits, limiter
 from ui.backend.utils.app_state import validate_data_source
 
@@ -253,6 +275,8 @@ async def _to_brief_read(
 ) -> BriefRead:
     """Build the full read model, including owner name and share targets."""
     owner = await session.get(User, brief.user_id)
+    sources = _source_filters_check(brief)
+    settings = await _search_settings_check(session, brief, sources)
     return BriefRead(
         id=brief.id,
         user_id=brief.user_id,
@@ -269,9 +293,67 @@ async def _to_brief_read(
             else []
         ),
         version_count=await count_versions(session, brief.id),
+        source_filter_labels=sources.labels,
+        source_filter_problems=[
+            BriefSourceFilterProblem(**problem) for problem in sources.problems
+        ],
+        sections_with_other_sources=_in_brief_order(
+            brief.content or {},
+            set(sections_with_other_sources(brief.content or {}, sources.labels))
+            | set(settings.other_sections),
+        ),
+        search_settings=settings.effective,
+        search_setting_labels=settings.labels,
         created_at=brief.created_at,
         updated_at=brief.updated_at,
     )
+
+
+@dataclass
+class _SettingsCheck:
+    effective: dict
+    labels: list
+    other_sections: list
+
+
+async def _search_settings_check(
+    session: AsyncSession, brief: Brief, sources: SourceFiltersCheck
+) -> _SettingsCheck:
+    """The settings research uses for this brief, the ones that differ from
+    its owner's group defaults, and the sections written with other settings.
+
+    Saved settings that are no longer valid are reported with the filters'
+    problems, so research refuses to run until they are saved again.
+    """
+    defaults = group_defaults(await user_effective_settings(session, brief.user_id))
+    content = brief.content or {}
+    try:
+        saved = parse_search_settings(content.get(SEARCH_SETTINGS_KEY))
+    except ValueError as exc:
+        sources.problems.append({"field": "", "message": str(exc)})
+        return _SettingsCheck(defaults, [], [])
+    effective = effective_settings(saved, defaults)
+    return _SettingsCheck(
+        effective,
+        setting_labels(effective, defaults, brief.data_source or ""),
+        sections_with_other_settings(content, effective),
+    )
+
+
+def _in_brief_order(content: dict, section_ids: set) -> list:
+    return [
+        s["id"] for s in content.get("sections") or [] if s.get("id") in section_ids
+    ]
+
+
+def _source_filters_check(brief: Brief) -> SourceFiltersCheck:
+    """The brief's sources as labels, and the fields this library no longer has."""
+    raw = (brief.content or {}).get(SOURCE_FILTERS_KEY)
+    try:
+        filters = parse_source_filters(raw)
+    except ValueError as exc:
+        return SourceFiltersCheck(problems=[{"field": "", "message": str(exc)}])
+    return check_source_filters(filters, brief.data_source or "")
 
 
 def _list_columns() -> tuple:
@@ -352,11 +434,16 @@ async def create_brief(
     session: AsyncSession = Depends(get_async_session),
 ):
     """Save a new brief; its citations are computed and stored here."""
+    data_source = await run_in_threadpool(validate_data_source, body.data_source)
+    validate_saved_source_filters(
+        body.content.get(SOURCE_FILTERS_KEY), None, data_source
+    )
+    validate_saved_search_settings(body.content.get(SEARCH_SETTINGS_KEY))
     brief = Brief(
         user_id=user.id,
         title=body.title,
         query=body.query,
-        data_source=await run_in_threadpool(validate_data_source, body.data_source),
+        data_source=data_source,
         voice_profile_id=body.voice_profile_id,
         content=new_brief_content(body.content, body.convert),
     )
@@ -371,6 +458,33 @@ async def create_brief(
         created=True,
     )
     return await _to_brief_read(session, brief, can_edit=True)
+
+
+@router.post(
+    "/briefs/search-settings/describe",
+    response_model=BriefSearchSettingsDescription,
+    tags=["briefs"],
+)
+@limiter.limit(_RL_DEFAULT)
+async def describe_search_settings(
+    body: BriefSearchSettingsDescribe,
+    request: Request,
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_async_session),
+) -> BriefSearchSettingsDescription:
+    """The settings of a brief not saved yet that differ from the user's group
+    defaults, in the words the brief page uses once it is saved."""
+    data_source = await run_in_threadpool(validate_data_source, body.data_source)
+    try:
+        saved = parse_search_settings(body.search_settings)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    defaults = group_defaults(await user_effective_settings(session, user.id))
+    await session.close()
+    effective = effective_settings(saved, defaults)
+    return BriefSearchSettingsDescription(
+        labels=setting_labels(effective, defaults, data_source)
+    )
 
 
 @router.get("/briefs/", tags=["briefs"])
@@ -723,6 +837,19 @@ async def update_brief(
     if body.voice_profile_id is not None:
         brief.voice_profile_id = body.voice_profile_id
     content = copy.deepcopy(brief.content or {})
+    if body.content is not None and not body.content.get(SOURCE_FILTERS_KEY):
+        # "No sources" on a brief that never had any changes nothing; don't
+        # record it as a setting change.
+        if SOURCE_FILTERS_KEY not in content:
+            body.content.pop(SOURCE_FILTERS_KEY, None)
+    if body.content is not None and SOURCE_FILTERS_KEY in body.content:
+        validate_saved_source_filters(
+            body.content[SOURCE_FILTERS_KEY],
+            content.get(SOURCE_FILTERS_KEY),
+            brief.data_source or "",
+        )
+    if body.content is not None and SEARCH_SETTINGS_KEY in body.content:
+        validate_saved_search_settings(body.content[SEARCH_SETTINGS_KEY])
     if body.content is not None:
         try:
             content = bc.apply_structure(content, body.content)
