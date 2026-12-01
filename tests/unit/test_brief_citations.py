@@ -382,6 +382,31 @@ class TestStability:
 
 
 class TestRunsAndRetention:
+    def test_record_run_when_rules_off_and_sources_given_then_run_keeps_both(self):
+        brief = empty_brief("a")
+        labels = ["Country: Benin", "Year Published: 2022–2026"]
+        bc.record_run(
+            brief,
+            "a",
+            run(
+                "Draft [1].",
+                [src(1, "c1")],
+                rulesOff=["cutToTarget"],
+                sourceFilters=labels,
+            ),
+            now_ms=1,
+        )
+        stored = bc.find_section(brief, "a")["runs"][0]
+        assert stored["rulesOff"] == ["cutToTarget"]
+        assert stored["sourceFilters"] == labels
+
+    def test_record_run_without_rules_or_sources_then_run_has_neither(self):
+        brief = empty_brief("a")
+        bc.record_run(brief, "a", run("Draft [1].", [src(1, "c1")]), now_ms=1)
+        stored = bc.find_section(brief, "a")["runs"][0]
+        assert "rulesOff" not in stored
+        assert "sourceFilters" not in stored
+
     def test_edit_inherits_sources_and_records_before_after(self):
         brief = empty_brief("a")
         bc.record_run(brief, "a", run("Draft [1].", [src(1, "c1")]), now_ms=1)

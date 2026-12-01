@@ -515,8 +515,10 @@ async def test_get_facets(monkeypatch):
         language=None,
         data_source=None,
         q=None,
+        count_documents=False,
     )
     assert result.facets["organization"][0].value == "OrgA"
+    assert result.matching_documents is None
 
 
 @pytest.mark.asyncio

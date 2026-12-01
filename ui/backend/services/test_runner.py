@@ -40,7 +40,11 @@ from ui.backend.auth.testing_models import (
     TestResult,
     TestRun,
 )
-from ui.backend.services.brief_grading_errors import brief_grading_error
+from ui.backend.services.brief_grading_errors import (
+    brief_grading_error,
+    section_outcome,
+)
+from ui.backend.services.brief_missing_section import missing_brief_result
 from ui.backend.services.brief_template_evaluation import (
     TemplateSection,
     TemplateSelectionError,
@@ -50,16 +54,14 @@ from ui.backend.services.brief_template_evaluation import (
 from ui.backend.services.citations import render_reference_lines
 from ui.backend.services.evaluation_metrics import compute_summary_stats
 from ui.backend.services.evaluation_metrics import progress_stats as _progress_stats
+from ui.backend.services.judge_reply import judge_max_tokens, leading_json
 from ui.backend.services.llm_choice import CITATION_CHECK, JUDGE, group_choice
 from ui.backend.services.search_defaults import (
     SYSTEM_SEARCH_DEFAULTS,
     default_section_types,
 )
 from ui.backend.services.search_models import search_warnings
-from ui.backend.services.test_evaluators import (
-    UnverifiedOverlapQuote,
-    evaluate_assertions,
-)
+from ui.backend.services.test_evaluators import evaluate_assertions
 from ui.backend.utils.filter_helpers import resolve_doc_level_filters
 
 logger = logging.getLogger(__name__)
@@ -683,13 +685,14 @@ async def _judge_call(
     prompt: str,
     model_key: Optional[str],
     system: str = _JUDGE_SYSTEM_PROMPT,
-    max_tokens: int = 300,
 ) -> Tuple[str, Dict[str, Any]]:
     """Raw LLM completion for judging — deliberately NOT routed through the
     AI-summary templates (which would reframe the rubric as a search query).
 
-    Returns ``(reply_text, usage)`` where ``usage`` is the token-usage payload
-    from ``summarize_usage_metadata`` so judge calls are cost-tracked.
+    Returns ``(reply_text, usage)``: the reply's JSON object (see
+    ``judge_reply.leading_json``) and the token-usage payload from
+    ``summarize_usage_metadata``, so judge calls are cost-tracked. The answer
+    may use up to ``judge_max_tokens()`` tokens.
     """
     from langchain_core.callbacks import UsageMetadataCallbackHandler
     from langchain_core.messages import HumanMessage, SystemMessage
@@ -700,7 +703,7 @@ async def _judge_call(
     )
     from utils.llm_factory import get_llm, message_text
 
-    llm = get_llm(model=model_key, temperature=0.0, max_tokens=max_tokens)
+    llm = get_llm(model=model_key, temperature=0.0, max_tokens=judge_max_tokens())
     usage_handler = UsageMetadataCallbackHandler()
     response = await llm.ainvoke(
         [
@@ -709,9 +712,8 @@ async def _judge_call(
         ],
         config={"callbacks": [usage_handler]},
     )
-    return _strip_code_fences(message_text(response).strip()), summarize_usage_metadata(
-        usage_handler, model_key
-    )
+    reply = leading_json(_strip_code_fences(message_text(response).strip()))
+    return reply, summarize_usage_metadata(usage_handler, model_key)
 
 
 def make_judge_factory(config: Dict[str, Any]) -> JudgeFactory:
@@ -818,26 +820,6 @@ def _case_usage_totals(output: Any) -> Dict[str, Any]:
         return dict(_NO_CASE_USAGE)
 
 
-def _missing_brief_result(output, expectations, started):
-    message = "No Brief section was generated."
-    return {
-        "status": RESULT_ERROR,
-        "score": None,
-        "error_message": message,
-        "actual_output": output,
-        "assertion_results": [
-            {
-                **check,
-                "not_run": True,
-                "message": "There was no generated section to grade.",
-            }
-            for check in expectations
-        ],
-        "latency_ms": int((time.time() - started) * 1000),
-        **_case_usage_totals(output),
-    }
-
-
 async def evaluate_case(
     case_input: Any,
     expectations: List[Dict[str, Any]],
@@ -852,14 +834,20 @@ async def evaluate_case(
         if output.get("capability") == CAPABILITY_BRIEF and (
             not output.get("written") or not (output.get("summary") or "").strip()
         ):
-            return _missing_brief_result(output, expectations, started)
+            return missing_brief_result(
+                output, expectations, started, _case_usage_totals(output)
+            )
         latency_ms = int((time.time() - started) * 1000)
         if isinstance(case_input, TemplateSection):
             assertion_results = await grade_template_checks(
                 output, expectations, judge_factory
             )
             passed = all(r.get("passed") for r in assertion_results)
-            score = min((r.get("score", 0.0) for r in assertion_results), default=1.0)
+            # A check the system could not grade has no score of its own.
+            score = min(
+                (r.get("score", 0.0) for r in assertion_results if not r.get("error")),
+                default=1.0,
+            )
         else:
             judge_fn = (
                 await judge_factory(output, expectations) if judge_factory else None
@@ -877,17 +865,22 @@ async def evaluate_case(
             "latency_ms": int((time.time() - started) * 1000),
             "error_message": (
                 "The evaluator could not grade this output."
-                if output is not None and not isinstance(exc, UnverifiedOverlapQuote)
+                if output is not None
                 else str(exc)[:500]
             ),
             **_case_usage_totals(output),
         }
     grading_error = brief_grading_error(assertion_results)
+    # A failed check decides the result; "error" only when nothing failed and a
+    # check could not be graded (see section_outcome).
+    status = (
+        section_outcome(assertion_results)
+        if grading_error
+        else (RESULT_PASS if passed else RESULT_FAIL)
+    )
     return {
-        "status": (
-            RESULT_ERROR if grading_error else (RESULT_PASS if passed else RESULT_FAIL)
-        ),
-        "score": None if grading_error else score,
+        "status": status,
+        "score": None if status == RESULT_ERROR else score,
         "actual_output": output,
         "assertion_results": assertion_results,
         "latency_ms": latency_ms,

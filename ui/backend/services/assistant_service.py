@@ -23,6 +23,7 @@ from ui.backend.services.assistant_grounding import InvalidAssistantResponse
 from ui.backend.services.assistant_settings import AssistantSettings
 from ui.backend.services.brief_citation_model import cited_numbers_in_order
 from ui.backend.services.brief_rules import ALL_ON, BriefRules
+from ui.backend.services.brief_sources import PreparedSourceFilters
 from ui.backend.services.llm_service import summarize_usage_metadata
 from ui.backend.utils.llm_request_limits import max_output_tokens
 from utils.llm_factory import get_llm
@@ -180,6 +181,26 @@ def _build_done_event(
     return done_event
 
 
+def _brief_done_fields(
+    section_written: bool,
+    brief_rules: BriefRules,
+    source_filters: Optional[PreparedSourceFilters],
+    search_settings: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """What a Brief section's ``done`` event adds. The Brief stores the rules
+    that were off, the sources (search filters) and the search settings with
+    the section's run, so it is known later what the section was written
+    under."""
+    fields: Dict[str, Any] = {
+        "section_written": section_written,
+        "briefRulesOff": sorted(brief_rules.off),
+        "briefSourceFilters": list(source_filters.labels) if source_filters else [],
+    }
+    if search_settings is not None:
+        fields["briefSearchSettings"] = search_settings
+    return fields
+
+
 async def stream_research_response(
     query: str,
     data_source: Optional[str] = None,
@@ -202,6 +223,8 @@ async def stream_research_response(
     check_citations: bool = True,
     citation_model_key: Optional[str] = None,
     brief_rules: BriefRules = ALL_ON,
+    source_filters: Optional[PreparedSourceFilters] = None,
+    brief_search_settings: Optional[Dict[str, Any]] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """Stream progress and the final cited answer for either research mode."""
     from ui.backend.utils.app_state import validate_data_source
@@ -240,6 +263,7 @@ async def stream_research_response(
             check_citations=check_citations,
             citation_llm=reviewer,
             brief_rules=brief_rules,
+            source_filters=source_filters,
         )
         yield {"type": "phase", "phase": "planning"}
         numbered_sources: Optional[list[dict]] = None
@@ -295,10 +319,11 @@ async def stream_research_response(
             reviewer_usage=checked_usage,
         )
         if brief_section is not None:
-            done["section_written"] = section_written
-            # The Brief stores these with the section's run, so it is known
-            # later which writing rules the section was written under.
-            done["briefRulesOff"] = sorted(brief_rules.off)
+            done.update(
+                _brief_done_fields(
+                    section_written, brief_rules, source_filters, brief_search_settings
+                )
+            )
         yield done
     except Exception as exc:
         logger.exception("Assistant research failed (run_id=%s)", run_id)

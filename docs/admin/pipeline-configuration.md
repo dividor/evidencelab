@@ -54,6 +54,7 @@ The `application` section controls global behavior:
 | `search.highlight_threshold` | float | Minimum similarity score for a phrase to be highlighted |
 | `search.page_size` | int | Default number of results per page |
 | `search.default_dense_model` | string | Fallback embedding model name if no datasource specifies one |
+| `judge.max_tokens` | int | The most output tokens one judge answer may use, in experiments and Brief checks (see [Evaluation](evaluation.md)). An answer stops when it is complete, so this only limits a judge that writes at length; one cut off by the limit is recorded as an error. Default: 4000. Any value other than a positive whole number stops the check with an error |
 
 ---
 
@@ -332,7 +333,7 @@ Each datasource is a named entry under `datasources`. The key is a human-readabl
 | `data_subdir` | string | Directory name under `data/` (e.g., `"uneg"`). Also used as the internal identifier for collections. |
 | `field_mapping` | object | Maps your metadata fields to Evidence Lab's internal fields |
 | `example_queries` | string[] | Suggested queries shown on the homepage |
-| `default_filter_fields` | object | Filters shown in the search sidebar (field name → display label) |
+| `default_filter_fields` | object | Filters shown in the search sidebar (field name → display label). A brief's filters use the same fields, plus the taxonomy filters (see [Filters and settings](../using-evidence-lab/brief.md#filters-and-settings) in the Brief guide). If you remove a field that saved briefs use, those briefs show it as no longer available, and they can't be researched until it is removed from them. |
 | `metadata_panel_fields` | object | Fields shown in the document metadata panel |
 | `pipeline` | object | Processing pipeline configuration (see below) |
 

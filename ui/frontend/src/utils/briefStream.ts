@@ -17,6 +17,7 @@ import {
   BriefSurveyPrompt,
   streamAssistantChat,
 } from './assistantStream';
+import type { BriefSearchSettingsValues } from '../components/brief/briefTypes';
 
 const getCsrfToken = (): string | null => {
   const match = document.cookie.match(/(?:^|;\s*)evidencelab_csrf=([^;]*)/);
@@ -200,6 +201,8 @@ export interface BriefSectionHandlers {
     sources: SourceReference[];
     runId?: string;
     rulesOff?: string[];
+    sourceFilters?: string[];
+    searchSettings?: BriefSearchSettingsValues;
   }) => void;
   onError: (message: string) => void;
 }
@@ -217,6 +220,8 @@ const PHASE_PROGRESS: Record<string, number> = {
 
 export interface RunDeepResearchOptions {
   apiBaseUrl: string;
+  // Section research for a saved brief: the API applies that brief's sources.
+  briefId?: string | null;
   dataSource: string;
   query: string;
   doneLabel?: string;
@@ -263,6 +268,7 @@ export const runDeepResearch = async ({
   introducesSubSections = null,
   briefSection = null,
   briefSurvey = null,
+  briefId = null,
   handlers,
   signal,
 }: RunDeepResearchOptions): Promise<void> => {
@@ -285,6 +291,7 @@ export const runDeepResearch = async ({
     introducesSubSections,
     briefSection,
     briefSurvey,
+    briefId,
     handlers: {
       onPhase: (phase) => {
         const pct = PHASE_PROGRESS[phase];
@@ -329,6 +336,8 @@ export const runDeepResearch = async ({
           sources: latestSources,
           runId: data.runId,
           rulesOff: data.briefRulesOff,
+          sourceFilters: data.briefSourceFilters,
+          searchSettings: data.briefSearchSettings,
         });
       },
       onError: (message) => handlers.onError(message),
@@ -339,6 +348,8 @@ export const runDeepResearch = async ({
 
 export interface ResearchSectionOptions {
   apiBaseUrl: string;
+  // The saved brief, so the API applies its sources (search filters).
+  briefId?: string | null;
   dataSource: string;
   heading: string;
   // The whole brief, in order, with each written section's text, and the
@@ -464,12 +475,14 @@ export const researchBriefSection = ({
   activityId,
   targetWords,
   introducesSubSections = null,
+  briefId = null,
   handlers,
   signal,
 }: ResearchSectionOptions): Promise<void> =>
   runDeepResearch({
     apiBaseUrl,
     dataSource,
+    briefId,
     query: heading,
     briefSection: sectionPromptParts({
       outline,
