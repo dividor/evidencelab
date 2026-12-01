@@ -227,12 +227,19 @@ class RelevanceVerdict(BaseModel):
         return " ".join(self.negatives or self.positives)
 
 
+UNCONFIRMED_REPETITION = (
+    "The judge reported a finding repeated from another section, but could not "
+    "quote it word for word from both sections, so the repetition could not be "
+    "confirmed. Check this section by hand."
+)
+
+
 async def _grade(output, prompt, model, system, schema=BriefVerdict):
     from ui.backend.services.test_runner import _judge_call
 
     for attempt in range(2):
         try:
-            raw, usage = await _judge_call(prompt, model, system, max_tokens=900)
+            raw, usage = await _judge_call(prompt, model, system)
         except Exception:
             if attempt:
                 raise
@@ -350,7 +357,18 @@ async def _grade_criterion(template, output, kind, assertion, model, schema):
     )
     if issue:
         return (0.0, issue, "")
-    verdict, prompt = await _grade(output, prompt, model, system, schema)
+    try:
+        verdict, prompt = await _grade(output, prompt, model, system, schema)
+    except UnverifiedOverlapQuote:
+        # The judge answered, but its quotes are not in both sections, so the
+        # repetition it reports cannot be confirmed. Like factual evidence that
+        # cannot be verified, that is a failed check, not a grading error.
+        return (
+            0.0,
+            UNCONFIRMED_REPETITION,
+            system + "\n\n" + prompt,
+            {"repetitions": []},
+        )
     decision = (verdict.score, verdict.reason, system + "\n\n" + prompt)
     if isinstance(verdict, RelevanceVerdict):
         return (
