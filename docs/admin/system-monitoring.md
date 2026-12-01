@@ -116,6 +116,8 @@ The Activity panel shows:
 
 The export includes: Date, User Email, User Name, Query, Results count, Search/Summary/Heatmap timing, AI Summary text, URL, Has Ratings flag, and Search ID.
 
+Semantic highlighting is not listed or exported. It asks a model once for every passage a person looks at, so it is not logged as activity. Its tokens and cost are still counted on the [LLM Usage](#llm-usage-admin) tab.
+
 > **Privacy note:** Activity logging works for both authenticated and anonymous users (anonymous users are tracked by session ID). All activity data is automatically anonymized when a user deletes their account.
 
 ### LLM Usage (Admin)
@@ -134,7 +136,7 @@ browser tab. Tracked activity types:
 | `search` | Search AI summaries, including drill-down summaries (accumulated onto the search's row) | The searching user / session |
 | `assistant-basic` / `assistant-deep-research` | Research assistant turns (all internal agent steps summed) | The chatting user / session |
 | `brief` | One row per brief, accumulating outline generation, per-section deep research, and section edits | The brief's author |
-| `highlight` | Semantic highlighting LLM calls, accumulated per originating search | The viewing user / session |
+| `highlight` | Semantic highlighting LLM calls, added up into one total per person per day. A highlight call is not logged as activity of its own, and these totals are not shown in the Activity tab | The viewing user / session |
 | `evaluation` | One row per evaluation run (AI-summary + LLM-judge calls, also visible per run in the Evaluation tab) | The admin who clicked **Run** |
 | `a2a-assistant` | Research assistant calls made through the A2A protocol server (the MCP server directs research to A2A; `mcp-assistant` is reserved for a future MCP research tool) | Anonymous; the caller's API identity is kept in the row's filters |
 | `translation` | Translations made with the deployment's LLM (`TRANSLATION_PROVIDER=llm`) | Anonymous |

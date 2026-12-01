@@ -1318,7 +1318,7 @@ export const useBrief = ({
           onSources: (s) => {
             if (!keepPrevious) updateSection(id, { sources: s });
           },
-          onDone: ({ content, sources, runId }) => {
+          onDone: ({ content, sources, runId, rulesOff }) => {
             receivedOutcome = true;
             if (signal.aborted) return;
             // A run that read sources but answered with process narration
@@ -1336,6 +1336,7 @@ export const useBrief = ({
               content,
               sources,
               runId,
+              rulesOff,
               question: mode === 'generate' ? section.title : undefined,
               instruction: mode === 'generate' ? context || undefined : instruction || undefined,
               review: !!opts?.review,

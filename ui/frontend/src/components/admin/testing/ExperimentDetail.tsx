@@ -1,5 +1,6 @@
 import { WanderingSpinner } from '../../WanderingSpinner';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { pollOneAtATime } from '../../../utils/pollOneAtATime';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
 import type {
@@ -233,7 +234,6 @@ const ExperimentDetail: React.FC<ExperimentDetailProps> = ({
   const [groups, setGroups] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Group id -> name, so the config can show the group name instead of a UUID.
   useEffect(() => {
@@ -292,21 +292,11 @@ const ExperimentDetail: React.FC<ExperimentDetailProps> = ({
     };
   }, [detail?.dataset_id]);
 
-  // Poll while pending/running.
+  // While the experiment is pending or running, load it again: each time only
+  // after the last answer has arrived, and not in a hidden tab.
   useEffect(() => {
-    const active = isActive(detail?.status);
-    if (active && timerRef.current === null) {
-      timerRef.current = setInterval(fetchDetail, POLL_INTERVAL_MS);
-    } else if (!active && timerRef.current !== null) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    return () => {
-      if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
+    if (!isActive(detail?.status)) return undefined;
+    return pollOneAtATime(fetchDetail, POLL_INTERVAL_MS);
   }, [detail?.status, fetchDetail]);
 
   if (loading) return <WanderingSpinner label="Loading experiment" />;

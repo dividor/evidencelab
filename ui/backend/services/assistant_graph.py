@@ -1,6 +1,7 @@
 """Search, citation tracking and workflow setup for the Research Assistant."""
 
 import logging
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
@@ -16,6 +17,7 @@ from ui.backend.services.assistant_settings import (
     assistant_prompt_templates,
     assistant_search_defaults,
 )
+from ui.backend.services.brief_rules import ALL_ON, FIRST_TWELVE_PASSAGES, BriefRules
 from ui.backend.services.brief_section_prompt import (
     brief_introduction_headings,
     brief_section_prompt_default,
@@ -432,6 +434,7 @@ def build_research_agent(
     brief_section: Optional[BriefSectionPrompt] = None,
     check_citations: bool = True,
     citation_llm=None,
+    brief_rules: BriefRules = ALL_ON,
 ) -> tuple:
     """Build the same evidence workflow with the selected research budget."""
     default_searches, default_per_stream = assistant_search_defaults(deep_research)
@@ -483,6 +486,8 @@ def build_research_agent(
         searches=max_queries,
         searches_per_stream=per_stream or default_per_stream,
     )
+    if brief_section is not None and not brief_rules.on(FIRST_TWELVE_PASSAGES):
+        limits = replace(limits, initial_passages=None)
     agent = build_research_workflow(
         llm,
         tracker,
@@ -494,5 +499,6 @@ def build_research_agent(
         brief_section=brief_section,
         check_citations=check_citations,
         citation_llm=citation_llm,
+        brief_rules=brief_rules,
     )
     return agent, tracker, max_queries

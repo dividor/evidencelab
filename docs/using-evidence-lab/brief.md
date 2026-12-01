@@ -103,12 +103,12 @@ One click on **Research this section** can involve several model requests. Brief
 
 | What the writer needs to fix | What happens during generation |
 | --- | --- |
-| A sentence has a missing or incorrect citation | Brief looks for a retrieved passage that supports the whole sentence. The writer can revise the wording to match the evidence. Unsupported findings are left out. |
-| The draft is short | The writer measures the prose left after review and looks for supporting details. If the reviewed section is still short, it can add a paragraph. It looks first at retrieved passages the section has yet to cite and can revisit a cited passage for a new detail. Brief keeps the existing paragraphs and checks the addition for repetition and flow. A section can finish short when the evidence runs out. |
+| A sentence has a missing or incorrect citation | Brief looks for a retrieved passage that supports the whole sentence. The writer can revise the wording to match the evidence. Unsupported findings are left out. A line that introduces a list, such as “The programme should:”, needs no citation of its own. Each item in the list carries one. If none of the items is supported, the line goes with them. |
+| The draft is short | The writer measures the prose left after review and looks for supporting details. If the reviewed section is still short, it can add a paragraph. It looks first at retrieved passages the section has yet to cite and can revisit a cited passage for a new detail. Brief keeps the existing paragraphs and checks the addition for repetition and flow. An added paragraph goes under the heading it continues, so that heading appears once. A section can finish short when the evidence runs out. |
 | The draft is long | The writer receives the measured word count and target so it can condense the explanation. If further trimming is needed, Brief keeps sentences in their original order and stops at a sentence boundary. |
 | The prose is unclear or repeats another section | Brief checks the section in context. The writer can repair a dangling reference or unclear opening. To remove a repeated finding, the reviewer must identify earlier wording that already conveys it. |
 
-These revisions are automatic and limited. The writing review also runs when the group’s optional citation checker is off. By default, sections describe findings directly. To discuss what a study did not measure, ask for evidence limitations in the heading or writing instructions. The writer must cite the source documenting the limitation.
+These revisions are automatic and limited. An administrator can switch off each of these steps for a group, under **Writing rules** in Group Settings › Brief (see [User Administration](../admin/user-administration.md#writing-rules)). The description above is what happens with every rule on. The writing review also runs when the group’s optional citation checker is off. By default, sections describe findings directly. To discuss what a study did not measure, ask for evidence limitations in the heading or writing instructions. The writer must cite the source documenting the limitation.
 
 #### Section length
 

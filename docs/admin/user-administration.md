@@ -301,6 +301,47 @@ Click **Save Settings** to apply the settings to the group.
 
 Use **Section prompt** to guide the writing of researched Brief sections. The section still uses its target length and the rest of the Brief outline. Select **Reset to Default** to restore the site prompt, then **Save Settings**.
 
+##### Writing rules
+
+**Writing rules** lists the rules the Brief writer follows when it researches a section, each with a switch. Above the list, six steps explain how a section is written: search, pick sentences, write (the writer is the model chosen for Brief on the LLMs tab), check, review, and fit to length. The rules are grouped in the same order. Every rule is on until an administrator switches it off for the group. The line at the top says how many are on. **Activate all** and **Deactivate all** switch every rule at once, and **Save Settings** saves them.
+
+A rule whose description says it runs only while another rule is on has no effect while that other rule is off. The automatic citation check is rule 9; it is the same setting as before. For a member of several groups, each rule comes from the first group that set it, in the same order as the other Brief settings.
+
+Switching off a rule that checks sources (rules 3, 5 and 9 especially) can let sentences into a brief that cite no source, or that their source does not support. Switching off rule 19 brings back a fault: models that number their headings ("### 1. Coverage") can get empty sections.
+
+| Rule | When it is on | When it is off |
+| --- | --- | --- |
+| **What the writer is given** | | |
+| 1. Give the writer picked sentences only | A first step picks the useful sentences from each passage, and the writer sees only those. | The writer sees every sentence of each passage the first step found relevant. Sections take longer and cost more. |
+| 2. Start with 12 passages | The first draft uses the 12 best passages from the first search, two per report at most where it can. More passages are added only for a rewrite. | Every passage the first search returned goes to the first draft. That can be 200 passages, which makes a section much slower and costlier. |
+| **What each sentence must pass** | | |
+| 3. Drop sentences that have no citation | A sentence that does not cite a passage is removed from the section. | Sentences without a citation stay in the section. Readers cannot check them against a source. |
+| 4. Try to add a missing citation first | Before a sentence without a citation is judged, a model call looks for the picked source sentence it came from and adds that citation. | Sentences are judged with the citations the writer gave them. |
+| 5. Require the supporting words to be in the passage | When the citation check accepts a sentence, the words it gives as support must be found in the cited passage, or the sentence is removed. Runs only while “Check each sentence against its passage” is on. | A sentence the citation check accepts stays, even if the words it gave as support cannot be found in the passage. |
+| 6. Drop a finding repeated inside the section | If the section states the same finding twice, the repeat is removed. A model call compares the findings. | Repeated findings stay. |
+| 7. Drop a finding already written in another section | A finding that another section of the brief already states is removed, and the writer is told which findings other sections hold. | The same finding can appear in several sections. |
+| **Checks by a second model call** | | |
+| 8. Check that each finding belongs to this section | A model call checks each finding against the section's heading and prompts. A finding that answers another question is reworded to fit, or removed. Runs only while “Check each sentence against its passage” is on. | Findings stay even if they answer another section's question. |
+| 9. Check each sentence against its passage | A model call reads each cited passage and keeps only the sentences it supports. This is the automatic citation check. | Sentences are not checked against their passages. |
+| 10. Remove sentences that name the wrong country or report stage | A sentence that names a country, or a stage such as a baseline or final evaluation, that its cited report is not about is removed. Runs only while “Check each sentence against its passage” is on. | Such sentences stay. |
+| **Editorial review** | | |
+| 11. Review the draft against the author's prompts | A model call reads the draft against the document prompt, the section prompt and the voice, and can ask the writer for one rewrite. | The draft is not reviewed or rewritten. |
+| 12. Require a cited finding as the opening sentence | The first sentence under the heading must cite a passage, or the review asks for a rewrite. Runs only while “Review the draft against the author's prompts” is on. | Any opening sentence is accepted. |
+| 13. Withhold a section that fails the final review | If the rewrite still fails the review, the section is not written and the page says so. Runs only while “Review the draft against the author's prompts” is on. | The section is written anyway. The review's complaints are written to the server log. |
+| 14. Try removing the sentences the review listed | Before a failed section is withheld, the sentences the review listed are removed and the rest is reviewed again. Runs only while “Review the draft against the author's prompts” is on. | A section that fails the final review goes straight to the rule above. |
+| **Length** | | |
+| 15. Cut the section at the word target | The section ends at the sentence nearest the word target. | The section keeps the length the writer gave it. |
+| 16. Rewrite a draft that is more than 15% over the target | A first draft more than 15% over the word target goes back to the writer once, to shorten. Runs only while “Give the writer a second attempt” is on. | Long drafts are not sent back for length. |
+| 17. Lengthen a section that is more than 15% under the target | A short section is rewritten once with more passages, and if it is still short, one paragraph is added. | Short sections stay short. |
+| 18. Give the writer a second attempt | If the first draft has a citation that cannot be placed, or is too long or too short, the writer gets one more try. | The writer gets one attempt. |
+| **Headings and lists** | | |
+| 19. Keep numbered headings whole | A heading such as "### 1. Coverage" counts as one heading. | The heading is split at "1." and its title is read as a sentence without a citation. Sections from models that number their headings can come back empty. |
+| 20. Treat a line that introduces a list as a label | A line such as "The programme should:" directly above a list is kept as a label, without a citation. | The line is treated as a finding: it gets a citation added, or it is removed. |
+| 21. Remove a list introduction left without its list | If every item of a list was removed, the line that introduced the list is removed too. Runs only while “Treat a line that introduces a list as a label” is on. | The introduction stays without its list. |
+| 22. Put an added paragraph under its own heading | A paragraph added to lengthen a section goes under the heading it continues, without repeating that heading. | The added paragraph is put at the end of the section with its headings repeated. |
+
+The server applies the rules; the browser cannot change them for a request. When a section is written, the server log records the rules that were off, and the section's saved version records them too. [Brief experiments](evaluation.md#compare-generated-brief-sections) run with the group's rules, so two groups with different rules can be compared on the same brief.
+
 #### Document Summaries
 
 ![Group Settings, Document Summaries tab](../images/admin/group-settings-document-summaries.png)

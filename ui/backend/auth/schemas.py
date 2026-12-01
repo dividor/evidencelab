@@ -744,6 +744,9 @@ class BriefRunCreate(BaseModel):
     # its text was written against.
     based_on: Optional[Dict[str, str]] = None
     run_id: Optional[str] = Field(None, max_length=100)
+    # The Brief writing rules that were off for this run, from the stream's
+    # ``done`` event (Group Settings > Brief).
+    rules_off: Optional[list[str]] = None
     question: Optional[str] = Field(None, max_length=5000)
     instruction: Optional[str] = Field(None, max_length=BRIEF_PROMPT_MAX_CHARS)
     note: Optional[str] = Field(None, max_length=2000)
@@ -756,6 +759,15 @@ class BriefRunCreate(BaseModel):
     def validate_sources(cls, v: Optional[list]) -> Optional[list]:
         return _validate_research_jsonb(v)
 
+    @field_validator("rules_off")
+    @classmethod
+    def validate_rules_off(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        from ui.backend.services.brief_rules import SWITCHABLE_KEYS
+
+        if v is not None and not set(v) <= SWITCHABLE_KEYS:
+            raise ValueError("rules_off names an unknown Brief writing rule")
+        return v
+
     def to_run(self) -> dict:
         """The run as ``brief_citations.record_run`` takes it."""
         run: dict = {
@@ -766,6 +778,7 @@ class BriefRunCreate(BaseModel):
         for key, value in (
             ("basedOn", self.based_on),
             ("runId", self.run_id),
+            ("rulesOff", self.rules_off),
             ("question", self.question),
             ("instruction", self.instruction),
             ("note", self.note),

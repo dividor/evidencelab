@@ -70,6 +70,18 @@ describe('pollOneAtATime', () => {
     stop();
   });
 
+  it('keeps asking in a hidden tab when told to (a session must stay alive)', async () => {
+    const ask = jest.fn().mockResolvedValue(undefined);
+    const stop = pollOneAtATime(ask, 2000, { whileHidden: true });
+
+    setVisibility('hidden');
+    jest.advanceTimersByTime(2000);
+    await settle();
+
+    expect(ask).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it('stops when told to, even while a request is out', async () => {
     let answer: () => void = () => {};
     const ask = jest.fn(() => new Promise<void>((resolve) => { answer = resolve; }));

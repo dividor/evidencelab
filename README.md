@@ -37,7 +37,7 @@ Some lofty, often conflicting, goals! Always a work in progress, and low-cost hi
 
 <a href="https://www.astrobagel.com/projects/evidence-lab/#walkthrough"><img src="docs/images/demo/evidence-lab-cover.jpg" alt="Watch the Evidence Lab walkthrough" width="600"></a>
 
-[▶ Watch the walkthrough](https://www.astrobagel.com/projects/evidence-lab/#walkthrough) (5 minutes) · [Chapter order and timing](docs/images/demo/chapter-index.json) · [On-screen script](docs/images/demo/on-screen-script.md)
+[▶ Watch the walkthrough](https://www.astrobagel.com/projects/evidence-lab/#walkthrough) (5 minutes)
 
 ### Document pipeline
 

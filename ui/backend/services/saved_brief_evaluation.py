@@ -12,7 +12,10 @@ from ui.backend.services.brief_experiment_claims import (
     brief_claim_evidence,
     link_assessment_claims,
 )
-from ui.backend.services.brief_grading_errors import brief_grading_error
+from ui.backend.services.brief_grading_errors import (
+    brief_grading_error,
+    section_outcome,
+)
 from ui.backend.services.brief_outline_numbers import outline_numbers
 from ui.backend.services.brief_score_metrics import section_total_score
 from ui.backend.services.brief_template_evaluation import (
@@ -165,9 +168,7 @@ def unwritten_check(assertion):
 
 
 def section_status(checks):
-    if any(c.get("error") for c in checks):
-        return "error"
-    return "fail" if any(c.get("passed") is False for c in checks) else "pass"
+    return section_outcome(checks)
 
 
 def section_result(output, checks, section_id):
@@ -195,9 +196,9 @@ def section_result(output, checks, section_id):
 def section_metrics(section):
     """Use the experiment's lowest graded score, excluding inapplicable checks."""
     checks = section["assertion_results"]
+    # A failed section still names any check the system could not grade.
+    error = brief_grading_error(checks)
     if section["status"] == "error":
-        error = brief_grading_error(checks) or next(
-            (c["message"] for c in checks if c.get("not_run")), None
-        )
+        error = error or next((c["message"] for c in checks if c.get("not_run")), None)
         return dict(score=None, error_message=error)
-    return dict(score=section_total_score(section), error_message=None)
+    return dict(score=section_total_score(section), error_message=error)
