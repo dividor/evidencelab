@@ -1,8 +1,11 @@
-"""Explain which Brief checks errored and which returned a failing grade."""
+"""Explain which Brief checks errored and which returned a failing grade.
+
+A check *fails* when it was graded and the brief did not meet it, including
+evidence that cannot be verified. A check *errors* only when the system could
+not grade it (the judge timed out, or its answer was unreadable or cut off).
+"""
 
 from pydantic import ValidationError
-
-from ui.backend.services.test_evaluators import UnverifiedOverlapQuote
 
 _CHECK_NAMES = {
     "brief_overlap": "Cross-section repetition",
@@ -18,9 +21,21 @@ _CHECK_NAMES = {
 }
 
 
+def section_outcome(checks):
+    """'fail' when any graded check failed, else 'error' when a check could not
+    be graded (the result is then unknown), else 'pass'.
+
+    A failed check decides the section: a check the system could not grade
+    cannot turn a failure into a pass, so it does not hide the failure.
+    """
+    if any(c.get("passed") is False and not c.get("error") for c in checks):
+        return "fail"
+    if any(c.get("error") for c in checks):
+        return "error"
+    return "pass"
+
+
 def grading_error_reason(exc):
-    if isinstance(exc, UnverifiedOverlapQuote):
-        return str(exc)
     if isinstance(exc, ValidationError):
         return "The judge returned a response that did not match the required grading format."
     if isinstance(exc, TimeoutError):

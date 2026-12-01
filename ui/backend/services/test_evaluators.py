@@ -28,7 +28,9 @@ JudgeFn = Callable[[str, str], Any]
 
 
 class UnverifiedOverlapQuote(ValueError):
-    """Safe to show in an evaluation result after both attempts fail."""
+    """The repetition judge's quotes could not be found in both sections after
+    two attempts. The Brief grader turns this into a failed check (the
+    repetition is unconfirmed), never a grading error."""
 
     def __init__(self):
         super().__init__(
