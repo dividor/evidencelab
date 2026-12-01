@@ -85,18 +85,33 @@ export const BriefSourcesLine: React.FC<{
   if (!dataSource) return null;
   const problemFields = new Set(info.problems.map((p) => p.field));
   const isProblem = (chip: string) => [...problemFields].some((field) => field && chip.startsWith(`${field}:`));
+  const content = (
+    <>
+      <span className="brief-filters-bar-label">Filters</span>
+      <span className="brief-filters-bar-value" id="brief-filters-value">
+        {info.labels.length ? <Chips chips={info.labels} problem={isProblem} /> : 'All reports'}
+      </span>
+    </>
+  );
+  // The same box as the New brief dialog's field: the whole bar opens the
+  // dialog for someone who can edit; for anyone else it only shows the filters.
   return (
     <div className="brief-sources-line">
-      <span className="brief-sources-line-label">Filters:</span>
-      {info.labels.length ? (
-        <Chips chips={info.labels} problem={isProblem} />
-      ) : (
-        <span className="brief-sources-all">All reports</span>
-      )}
-      {canEdit && (
-        <button type="button" className="clear-filters-link" onClick={() => setOpen(true)}>
-          Edit filters
+      {canEdit ? (
+        <button
+          type="button"
+          className="brief-filters-bar brief-filters-bar-button"
+          aria-label="Edit filters"
+          aria-describedby="brief-filters-value"
+          onClick={() => setOpen(true)}
+        >
+          {content}
+          <span className="bc-filter-picker-action" aria-hidden="true">
+            Edit filters
+          </span>
         </button>
+      ) : (
+        <div className="brief-filters-bar">{content}</div>
       )}
       {info.problems.length > 0 && (
         <div className="brief-sources-problem" role="alert">
