@@ -34,7 +34,7 @@ def _model(*responses):
     return model, invoke
 
 
-async def _request(model):
+async def _request(model, force_tool_choice=True):
     return await request_structured_response(
         model,
         "Select relevant excerpts.",
@@ -43,7 +43,100 @@ async def _request(model):
         {},
         TypeAdapter(list[int]),
         assistant_prompt_templates.get_template("assistant_research_request.j2"),
+        force_tool_choice=force_tool_choice,
     )
+
+
+_UNFORCED_INSTRUCTION = (
+    "Give the requested JSON only by calling the submit_result tool, once. "
+    "Put the JSON value in the tool's result argument. "
+    "Do not write the JSON as text."
+)
+
+
+def _result(value):
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": "submit_result", "args": {"result": value}, "id": "tool"}],
+    )
+
+
+@pytest.mark.asyncio
+async def test_request_when_model_can_be_forced_then_names_the_result_tool():
+    model, _ = _model(_result([2]))
+
+    assert await _request(model) == [2]
+    assert model.bind_tools.call_args.kwargs == {"tool_choice": "submit_result"}
+
+
+@pytest.mark.asyncio
+async def test_request_when_model_refuses_forced_tool_choice_then_none_is_sent():
+    model, invoke = _model(_result([2]))
+
+    assert await _request(model, force_tool_choice=False) == [2]
+    assert model.bind_tools.call_args.kwargs == {}
+    # The model is told to call the tool, before and after the request.
+    system, request = invoke.await_args.args[0]
+    assert system.content.endswith(_UNFORCED_INSTRUCTION)
+    assert request.content == (
+        "Select from excerpts 1 and 2.\n\n" + _UNFORCED_INSTRUCTION
+    )
+
+
+@pytest.mark.asyncio
+async def test_request_when_model_can_be_forced_then_request_is_left_as_written():
+    model, invoke = _model(_result([2]))
+
+    assert await _request(model) == [2]
+    system, request = invoke.await_args.args[0]
+    assert system.content.endswith(
+        "Call submit_result once. Put the requested JSON value in its result argument."
+    )
+    assert request.content == "Select from excerpts 1 and 2."
+
+
+@pytest.mark.asyncio
+async def test_request_when_unforced_reply_is_an_object_then_names_the_arguments():
+    from ui.backend.services.assistant_research_plan import FOLLOW_UP
+
+    reply = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "submit_result",
+                "args": {"queries": ["clinic opening hours"], "reason": "gap"},
+                "id": "tool",
+            }
+        ],
+    )
+    model, invoke = _model(reply)
+
+    plan = await request_structured_response(
+        model,
+        "Plan the next search.",
+        "Plan.",
+        [],
+        {},
+        FOLLOW_UP,
+        assistant_prompt_templates.get_template("assistant_research_request.j2"),
+        force_tool_choice=False,
+    )
+
+    assert plan.queries == ["clinic opening hours"]
+    assert (
+        "Put the JSON in the tool's arguments." in invoke.await_args.args[0][-1].content
+    )
+
+
+@pytest.mark.asyncio
+async def test_request_when_unforced_model_answers_in_text_then_asks_again():
+    model, invoke = _model(AIMessage(content="[2]"), _result([2]))
+
+    assert await _request(model, force_tool_choice=False) == [2]
+    assert invoke.await_count == 2
+    correction = invoke.await_args.args[0][-1].content
+    assert "expected_one_result_tool_call" in correction
+    assert correction.endswith(_UNFORCED_INSTRUCTION)
 
 
 @pytest.mark.asyncio

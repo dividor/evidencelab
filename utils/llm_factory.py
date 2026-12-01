@@ -244,12 +244,30 @@ def _supports_temperature(model_key: Optional[str]) -> bool:
     """False for a ``supported_llms`` entry marked ``"supports_temperature":
     false``: that model refuses a temperature, so none is sent. Models config.json
     doesn't list, and entries without the flag, take one."""
+    return _llm_flag(model_key, "supports_temperature")
+
+
+def supports_forced_tool_choice(model: Optional[str]) -> bool:
+    """False when the model a ``get_llm(model=...)`` call uses is a
+    ``supported_llms`` entry marked ``"supports_forced_tool_choice": false``.
+
+    Such a model refuses a request that names the tool it must call (on
+    Bedrock, Claude Sonnet 5.5 answers ``tool_choice: type "tool" and "any"
+    are not supported for this model``), so it is asked to call the tool
+    without being forced to. *model* is a key, a provider's model id, or None
+    for the default model. Models config.json doesn't list, and entries
+    without the flag, can be forced.
+    """
+    return _llm_flag(model or default_model_name(), "supports_forced_tool_choice")
+
+
+def _llm_flag(model_key: Optional[str], flag: str) -> bool:
     from pipeline.db import config as db_config
 
     key = supported_llm_key(model_key) if model_key else None
     if key is None:
         return True
-    return bool(db_config.SUPPORTED_LLMS[key].get("supports_temperature", True))
+    return bool(db_config.SUPPORTED_LLMS[key].get(flag, True))
 
 
 def _resolve_max_tokens(max_tokens: Optional[int], default_max_tokens: int) -> int:

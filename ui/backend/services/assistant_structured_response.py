@@ -42,6 +42,29 @@ def _result_parameters(schema: dict) -> dict:
     return parameters
 
 
+def _tool_instruction(wrapped: bool, forced: bool) -> str:
+    if forced:
+        if wrapped:
+            return (
+                "Call submit_result once. "
+                "Put the requested JSON value in its result argument."
+            )
+        return "Call submit_result once with the requested JSON as its arguments."
+    # The prompts ask for "only JSON", and a model that is not forced to call
+    # the tool sometimes writes that JSON as text instead. Measured with Claude
+    # Sonnet 5.5 on Bedrock: 3 of 48 first replies with the wording above, none
+    # of 36 with this one, given before and after the request.
+    where = (
+        "Put the JSON value in the tool's result argument. "
+        if wrapped
+        else "Put the JSON in the tool's arguments. "
+    )
+    return (
+        "Give the requested JSON only by calling the submit_result tool, once. "
+        f"{where}Do not write the JSON as text."
+    )
+
+
 def _stop_reason(response: AIMessage) -> str:
     metadata = response.response_metadata
     return str(
@@ -79,7 +102,16 @@ async def request_structured_response(
     config,
     schema: TypeAdapter[_Result],
     request_template,
+    *,
+    force_tool_choice: bool,
 ) -> _Result:
+    """MODEL's reply as SCHEMA describes it, asked for through one tool call.
+
+    ``force_tool_choice`` is false for a model that refuses a request naming
+    the tool it must call. Such a model is only told to call it, before and
+    after the request, and a reply without the call is sent back for
+    correction like any other reply that doesn't fit.
+    """
     reply_schema = schema.json_schema()
     wrapped = reply_schema.get("type") != "object"
     tool = {
@@ -87,17 +119,15 @@ async def request_structured_response(
         "description": "Return the requested structured result.",
         "parameters": _result_parameters(reply_schema) if wrapped else reply_schema,
     }
-    structured_model = model.bind_tools([tool], tool_choice=_RESULT_TOOL)
-    tool_instruction = (
-        "Call submit_result once with the requested JSON as its arguments."
+    structured_model = (
+        model.bind_tools([tool], tool_choice=_RESULT_TOOL)
+        if force_tool_choice
+        else model.bind_tools([tool])
     )
-    if wrapped:
-        tool_instruction = (
-            "Call submit_result once. "
-            "Put the requested JSON value in its result argument."
-        )
+    tool_instruction = _tool_instruction(wrapped, force_tool_choice)
     messages = [SystemMessage(content=f"{system}\n\n{tool_instruction}"), *history]
-    request = prompt
+    reminder = "" if force_tool_choice else f"\n\n{tool_instruction}"
+    request = prompt + reminder
     for _ in range(2):
         try:
             response = await structured_model.ainvoke(
@@ -129,6 +159,7 @@ async def request_structured_response(
                 validation_errors=errors[:12],
                 reply_schema=reply_schema,
             )
+            + reminder
         )
     if stop_reason in {"length", "max_tokens"}:
         raise TruncatedAssistantResponse(
