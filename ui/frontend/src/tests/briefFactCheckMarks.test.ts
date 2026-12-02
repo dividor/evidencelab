@@ -78,6 +78,14 @@ describe('paintFactMarks', () => {
     expect(el.textContent).toBe('School meals raised attendance 1. Costs rose.');
   });
 
+  it('marks unsupported prose across a missing citation and leaves the red pill clickable', () => {
+    const el = render('<p>School meals raised attendance <button class="citation-unmatched">273</button>.</p>');
+    expect(paintFactMarks(el, [mark()])).toEqual([]);
+    expect(el.querySelector('.brief-fact-mark-unsupported')).toHaveTextContent('School meals raised attendance');
+    expect(markText(el, 1)).toBe('School meals raised attendance .');
+    expect(el.querySelector('button')?.closest('.brief-fact-mark')).toBeNull();
+  });
+
   it('names the verdict on the mark so it can be read without the pointer', () => {
     const el = render(CITED);
     paintFactMarks(el, [mark({ verdict: 'partially_supported', verdict_label: 'Partially supported' })]);

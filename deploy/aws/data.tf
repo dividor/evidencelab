@@ -13,11 +13,73 @@ resource "aws_db_subnet_group" "main" {
   subnet_ids = aws_subnet.private[*].id
 }
 
+# Server settings that stop connections nobody uses from piling up.
+#
+# A container that is stopped or loses its network can leave its connections
+# open on the server, each holding memory, until the server notices. With TCP
+# keepalives the server checks a connection that has been silent for 60
+# seconds, every 10 seconds, and closes it after 6 checks go unanswered: about
+# 2 minutes after its client went away.
+#
+# idle_in_transaction_session_timeout ends a session that opened a transaction
+# and then sent nothing for db_idle_in_transaction_timeout_minutes, so a client
+# stuck part-way through can't hold a connection for good. Postgres counts the
+# time from the session's last statement, so long migrations and restores,
+# which keep sending statements, are not affected.
+#
+# max_connections is left to RDS, which sets it from the instance's memory.
+# There is no server-wide statement_timeout, because migrations and restores
+# run statements that take a long time.
+#
+# All four settings are dynamic: AWS's RDS for PostgreSQL parameter list marks
+# the keepalives Dynamic, and PostgreSQL lets any session change
+# idle_in_transaction_session_timeout, so none needs a restart when its value
+# changes. Switching a database to this group is different: AWS applies a newly
+# associated group's settings, dynamic ones included, only after the next
+# reboot. A new database starts with the group. An existing one shows the group
+# as "pending-reboot" until it is restarted once (docs/admin/cloud-deployment.md).
+# https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Parameters.html
+# https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithParamGroups.Associating.html
+#
+# The family follows db_engine_version (postgres17 for 17). After upgrading an
+# existing database to a new major version, set db_engine_version to match, so
+# the group's family matches the database. A name prefix and
+# create_before_destroy let Terraform make the new family's group and move the
+# database to it before deleting the old one.
+resource "aws_db_parameter_group" "main" {
+  name_prefix = "${var.name}-"
+  family      = data.aws_rds_engine_version.postgres.parameter_group_family
+  description = "Evidence Lab: close connections whose client has gone"
+
+  parameter {
+    name  = "tcp_keepalives_idle"
+    value = "60"
+  }
+  parameter {
+    name  = "tcp_keepalives_interval"
+    value = "10"
+  }
+  parameter {
+    name  = "tcp_keepalives_count"
+    value = "6"
+  }
+  # In milliseconds; 0 turns it off.
+  parameter {
+    name  = "idle_in_transaction_session_timeout"
+    value = tostring(var.db_idle_in_transaction_timeout_minutes * 60000)
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
 resource "aws_db_instance" "main" {
-  identifier     = var.name
-  engine         = "postgres"
-  engine_version = data.aws_rds_engine_version.postgres.version_actual
-  instance_class = var.db_instance_class
+  identifier           = var.name
+  engine               = "postgres"
+  engine_version       = data.aws_rds_engine_version.postgres.version_actual
+  instance_class       = var.db_instance_class
+  parameter_group_name = aws_db_parameter_group.main.name
 
   db_name  = "evidencelab"
   username = "evidencelab"

@@ -54,6 +54,7 @@ The `application` section controls global behavior:
 | `search.highlight_threshold` | float | Minimum similarity score for a phrase to be highlighted |
 | `search.page_size` | int | Default number of results per page |
 | `search.default_dense_model` | string | Fallback embedding model name if no datasource specifies one |
+| `judge.max_tokens` | int | The most output tokens one judge answer may use, in experiments and Brief checks (see [Evaluation](evaluation.md)). An answer stops when it is complete, so this only limits a judge that writes at length; one cut off by the limit is recorded as an error. Default: 4000. Any value other than a positive whole number stops the check with an error |
 
 ---
 
@@ -120,13 +121,14 @@ To use a model, list its key in the data source's `dense_models` before the firs
 | Field | Type | Description |
 |-------|------|-------------|
 | `model` | string | Full model identifier (e.g., `"gpt-4.1-mini"`, `"gemini-3.8-flash"`) |
-| `provider` | string | `"huggingface"`, `"azure_foundry"`, `"google_vertex"` or `"aws_bedrock"` |
+| `provider` | string | `"huggingface"`, `"azure_foundry"`, `"google_vertex"`, `"aws_bedrock"` or `"anthropic"` (Claude through Anthropic's Messages API, for example on [Microsoft Foundry](#claude-on-microsoft-foundry)) |
 | `inference_provider` | string | Hugging Face only: the provider the router must use (e.g., `"deepinfra"`, `"groq"`). Evidence Lab calls the router's OpenAI-compatible API with the model as `<model>:<provider>`. If the provider stops serving the model, calls fail with an error rather than moving to another provider. Leave it out to let Hugging Face choose. |
 | `max_tokens` | int | Maximum output tokens |
 | `price_per_million` | object | Optional. US dollars per million tokens, `{"input": 0.8, "output": 3.2}`. Used to price the model's calls instead of Evidence Lab's built-in table (`ui/backend/utils/llm_costs.py`), so you can set the prices of your region or contract. |
 | `electricity_mix_zone` | string | Optional. Where the model runs, for its [estimated footprint](system-monitoring.md#environmental-footprint): an EcoLogits zone code, usually a country's three-letter ISO code (`"IRL"` for Ireland, `"DEU"` for Germany), or `"WOR"` for the world average. Without it, EcoLogits assumes the provider's own default, which is the USA for Anthropic, OpenAI and Google. An unknown code stops the api at start-up. |
 | `ecologits` | object | Optional. The EcoLogits model to estimate this model's footprint as, `{"provider": "anthropic", "model": "claude-haiku-4-5"}`, instead of Evidence Lab's built-in table (`ui/backend/utils/llm_footprint.py`). When it is a different model rather than the same one under another name, add `"assumption"`: a sentence saying why, which the LLM Usage tab shows with an **Assumed** badge. A model EcoLogits doesn't know stops the api at start-up. |
 | `supports_temperature` | bool | Optional. `false` for a model that refuses a temperature (on Bedrock, Claude Sonnet 5.5 answers "`temperature` is deprecated for this model"): it is then called without one, and the **Response variability** setting doesn't apply to it. Default: `true`. |
+| `supports_forced_tool_choice` | bool | Optional. `false` for a model that refuses a request naming the tool it must call (Claude Sonnet 5.5 and Claude Opus 5.5 answer "`tool_choice: type "tool" and "any" are not supported for this model`"). The Assistant and the Brief writer ask for their search plans and citation checks as a tool call, which is a reply in a fixed shape that Evidence Lab can read. They tell such a model to make that call without forcing it, and send a reply that lacks the call back to the model to correct. Without this setting the Assistant and the Brief writer fail with that error. Default: `true`. |
 
 Every model a group can choose in Group Settings > LLMs, and every model a combo names, needs a price when the [daily AI limit](system-monitoring.md#daily-ai-limit) is set: a `price_per_million`, or an entry in the built-in table.
 
@@ -199,6 +201,61 @@ Model availability differs by region. Check what your region offers with `aws be
 - **Embedding:** Titan Text Embeddings V2 is offered in most regions.
 - **LLM:** Nova 2 Lite is called through an inference profile whose prefix matches your region's geography: `us.` in the United States, `eu.` in Europe, `apac.` in Asia Pacific. Other Bedrock chat models work the same way: add them to `supported_llms` with `"provider": "aws_bedrock"` and their model or inference profile ID, and give each a `price_per_million` for your region (the stock entries carry Ohio, `us-east-2`, list prices from November 2026). A model with no price shows no cost, and the daily AI limit can't count it. Anthropic models need the account's one-time Anthropic use-case form, in the Bedrock console, before the first call; until then Bedrock refuses them with "Model use case details have not been submitted for this account".
 - **Reranker:** rerank models are offered in only a few regions, so set `region` to one near you. Amazon Rerank 1.0 is offered in `us-west-2`, `ca-central-1`, `eu-central-1` and `ap-northeast-1`; Cohere Rerank 3.5 in those and `us-east-1` ([AWS's list](https://docs.aws.amazon.com/bedrock/latest/userguide/rerank-supported.html)). Amazon Rerank is Amazon's own model. Cohere Rerank is sold through AWS Marketplace, so your account must accept Cohere's terms before the first call; to use it instead, name `cohere-rerank-3.5-bedrock` as the combo's `reranker_model`.
+
+#### Google Vertex AI
+
+The stock `config.json` includes these Gemini chat models. Prices are Google's list prices per million tokens from November 2026.
+
+| Key | Model | Input / output price |
+|---|---|---|
+| `gemini-3.8-flash` | Gemini 3.8 Flash; the **Google Vertex** combo's summary, highlighting and assistant model | $0.75 / $3.75 |
+| `gemini-3.1-flash-lite` | Gemini 3.1 Flash-Lite | $0.25 / $1.50 |
+| `gemini-4-argon` | Gemini 4 Argon | $4.00 / $20.00 |
+
+Evidence Lab calls Vertex AI with Google's standard credentials: a service account key named by `GOOGLE_APPLICATION_CREDENTIALS`, or the service account the container runs as. These settings in `.env` control the calls:
+
+- **`GOOGLE_CLOUD_PROJECT`**: the project to bill. Without it, Evidence Lab uses the project of the service account key.
+- **`GOOGLE_CLOUD_LOCATION`**: where the models are called. Default: `global`, the only location that served the Gemini 3 and 4 models in testing.
+- **`VERTEX_AI_RPM`**: how many requests a minute Evidence Lab sends to each Gemini model. Default: 5. A Brief section makes dozens of model requests, so raise it as far as your project's quota allows.
+
+Some Gemini models think before they answer, and the thinking counts against the request's `max_tokens`. Evidence Lab turns thinking off for the Flash models only. In testing, Gemini 3.1 Pro Preview stopped after 17 words at 500 tokens, and Gemini 4 Hydrogen returned an empty answer at 2,000 tokens, the size the stock combos give the AI summary. That is why they are not in the stock file. Before you add another Gemini model, check that it answers in full at the smallest `max_tokens` your combos use.
+
+#### Claude on Microsoft Foundry
+
+The stock `config.json` includes three Claude models served by a Microsoft Foundry (Azure AI) resource. Foundry bills Claude at Anthropic's standard prices, shown here per million tokens from November 2026.
+
+| Key | Deployment name (`model`) | Input / output price | Temperature |
+|---|---|---|---|
+| `azure-claude-haiku-4.5` | `claude-haiku-4-5` | $1.00 / $5.00 | Sent |
+| `azure-claude-haiku-5.5` | `claude-haiku-5-5` | $0.10 / $0.50 for prompts up to 100,000 tokens; $0.50 / $2.50 above | Not sent |
+| `azure-claude-opus-5.5-fast` | `claude-opus-5-5-fast` | $8.00 / $40.00 | Not sent |
+
+To use them:
+
+1. Deploy each model on your Foundry resource, with the deployment name shown above. For example:
+
+   ```bash
+   az cognitiveservices account deployment create -g <resource-group> -n <resource> \
+     --deployment-name claude-haiku-5-5 --model-name claude-haiku-5-5 --model-version 2 \
+     --model-format Anthropic --sku-name GlobalStandard --sku-capacity 200
+   ```
+
+2. In `.env`, set the resource's Claude address and its key:
+
+   ```bash
+   ANTHROPIC_BASE_URL=https://<resource>.services.ai.azure.com/anthropic
+   ANTHROPIC_API_KEY=<the resource's key>
+   ```
+
+   This is the same key as `AZURE_FOUNDRY_KEY` when the GPT models use the same resource. On AWS, add both names to `provider_secret_names` (see [Cloud Deployment](cloud-deployment.md)).
+
+How these entries work:
+
+- **One address for all Claude entries.** Every model with `"provider": "anthropic"` is sent to `ANTHROPIC_BASE_URL`. Without it, the calls go to Anthropic's own API, where the `-fast` deployment name does not exist. So a deployment uses either Foundry or Anthropic's API for these models, not both.
+- **The deployment name is the model.** A model that isn't deployed under that name fails with HTTP 404.
+- **Temperature.** Claude Haiku 5.5 and Claude Opus 5.5 refuse a temperature ("`temperature` is deprecated for this model"), so their entries set `"supports_temperature": false`, and the **Response variability** setting doesn't apply to them.
+- **Forced tool calls.** Claude Opus 5.5 refuses a request that names the tool it must call ("`tool_choice: type "tool" and "any" are not supported for this model`"), so its entry sets `"supports_forced_tool_choice": false`. Claude Haiku 4.5 and Claude Haiku 5.5 accept such a request.
+- **Spending.** The [daily AI limit](system-monitoring.md#daily-ai-limit) counts these calls at the prices above. A Haiku 5.5 call with a prompt over 100,000 tokens costs more than the entry's price, so the limit undercounts it. Azure itself sends budget alerts but does not stop calls.
 
 ---
 
@@ -278,7 +335,7 @@ Each datasource is a named entry under `datasources`. The key is a human-readabl
 | `data_subdir` | string | Directory name under `data/` (e.g., `"uneg"`). Also used as the internal identifier for collections. |
 | `field_mapping` | object | Maps your metadata fields to Evidence Lab's internal fields |
 | `example_queries` | string[] | Suggested queries shown on the homepage |
-| `default_filter_fields` | object | Filters shown in the search sidebar (field name → display label) |
+| `default_filter_fields` | object | Filters shown in the search sidebar (field name → display label). A brief's filters use the same fields, plus the taxonomy filters (see [Filters and settings](../using-evidence-lab/brief.md#filters-and-settings) in the Brief guide). If you remove a field that saved briefs use, those briefs show it as no longer available, and they can't be researched until it is removed from them. |
 | `metadata_panel_fields` | object | Fields shown in the document metadata panel |
 | `pipeline` | object | Processing pipeline configuration (see below) |
 

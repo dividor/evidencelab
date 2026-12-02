@@ -5611,6 +5611,10 @@ li.ai-fact-active::before {
   position: relative;
 }
 
+.search-loading-compact {
+  min-height: 100px;
+}
+
 /* All dots positioned by JS — rainbow color inherited via currentColor */
 .search-loading-wandering {
   animation: rainbowCycle 3s linear infinite;
@@ -10550,6 +10554,90 @@ sup.reference-number {
   color: var(--brand-error, #b91c1c);
 }
 
+/* Group Settings > Brief: the writing rules. */
+.brief-rules {
+  margin-top: var(--spacing-lg);
+}
+
+.brief-rules-title {
+  margin: 0 0 var(--spacing-xs);
+  font-size: 1rem;
+}
+
+.brief-rules-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: var(--spacing-sm) 0 var(--spacing-md);
+  font-weight: 600;
+}
+
+.brief-rules-group {
+  border: 1px solid var(--brand-border-light);
+  border-radius: 6px;
+  margin: 0 0 var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  min-width: 0;
+}
+
+/* The group heading sits inside its box, aligned with the rules below it. */
+.brief-rules-group legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin: 0 0 var(--spacing-xs);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.brief-rules-group legend + * {
+  clear: both;
+}
+
+.brief-rules-how {
+  margin: 0 0 var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: var(--brand-background);
+  border-radius: 6px;
+  font-size: 0.85rem;
+  color: var(--brand-text-secondary);
+}
+
+.brief-rules-how-title {
+  margin: 0 0 var(--spacing-xs);
+  font-weight: 600;
+  color: var(--brand-text-primary);
+}
+
+.brief-rules-how ol {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.brief-rules-how li + li {
+  margin-top: 0.25rem;
+}
+
+.brief-rule {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) 0;
+}
+
+.brief-rule input[type='checkbox'] {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+
+.brief-rule-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
 .admin-group-settings-columns {
   display: flex;
   flex-wrap: wrap;
@@ -11454,21 +11542,6 @@ a.admin-citation-clickable:hover {
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
-}
-
-.citation-unmatched-flash {
-  animation: citationUnmatchedFlash 1.6s ease-out;
-}
-
-@keyframes citationUnmatchedFlash {
-  0%,
-  45% {
-    background: #fecaca;
-    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.35);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
-  }
 }
 
 /* Footer row: references (left) + rating stars (right) */

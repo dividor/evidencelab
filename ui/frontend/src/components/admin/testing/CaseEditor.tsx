@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../../WanderingSpinner';
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
@@ -306,7 +307,7 @@ const CaseEditor: React.FC<CaseEditorProps> = ({
   }, [config, initialCase]);
 
   if (config === null || draft === null) {
-    return <div className="testing-case-editor text-muted">Loading filter options…</div>;
+    return <WanderingSpinner label="Loading filter options" />;
   }
 
   const update = (patch: Partial<CaseDraft>) => setDraft((d) => d && { ...d, ...patch });

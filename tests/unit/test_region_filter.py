@@ -11,11 +11,11 @@ from unittest.mock import MagicMock
 import pytest
 
 from pipeline.db.postgres_client_docs import PostgresDocMixin
-from ui.backend.routes.search import (
-    _NO_MATCH_DOC_ID,
-    _convert_language_to_doc_ids,
-    _convert_region_to_doc_ids,
-    _intersect_doc_id_filter,
+from ui.backend.services.filter_resolution import (
+    NO_MATCH_DOC_ID,
+    convert_language_to_doc_ids,
+    convert_region_to_doc_ids,
+    intersect_doc_id_filter,
 )
 
 pytestmark = pytest.mark.unit
@@ -31,22 +31,22 @@ class TestConvertRegionToDocIds:
     def test_no_region_when_absent_then_filters_unchanged(self):
         core = {"organization": "WFP"}
         pg = MagicMock()
-        _convert_region_to_doc_ids(core, pg)
+        convert_region_to_doc_ids(core, pg)
         assert core == {"organization": "WFP"}
         pg.fetch_doc_ids_by_region.assert_not_called()
 
     def test_region_when_set_then_replaced_by_doc_id_filter(self):
         core = {"region": "Asia and the Pacific"}
         pg = _pg_returning(["d1", "d2"])
-        _convert_region_to_doc_ids(core, pg)
+        convert_region_to_doc_ids(core, pg)
         assert "region" not in core
         assert set(core["doc_id"].split(",")) == {"d1", "d2"}
         pg.fetch_doc_ids_by_region.assert_called_once_with("Asia and the Pacific")
 
     def test_region_when_no_docs_match_then_sentinel_doc_id(self):
         core = {"region": "Nowhere"}
-        _convert_region_to_doc_ids(core, _pg_returning([]))
-        assert core["doc_id"] == _NO_MATCH_DOC_ID
+        convert_region_to_doc_ids(core, _pg_returning([]))
+        assert core["doc_id"] == NO_MATCH_DOC_ID
 
     def test_region_and_language_when_both_set_then_doc_ids_intersected(self):
         # Language resolves first (mirrors the call order in the search route).
@@ -54,8 +54,8 @@ class TestConvertRegionToDocIds:
         pg = MagicMock()
         pg.fetch_doc_ids_by_language.return_value = ["d1", "d2", "d3"]
         pg.fetch_doc_ids_by_region.return_value = ["d2", "d3", "d4"]
-        _convert_language_to_doc_ids(core, pg)
-        _convert_region_to_doc_ids(core, pg)
+        convert_language_to_doc_ids(core, pg)
+        convert_region_to_doc_ids(core, pg)
         assert set(core["doc_id"].split(",")) == {"d2", "d3"}
 
     def test_region_and_language_when_disjoint_then_sentinel(self):
@@ -63,26 +63,26 @@ class TestConvertRegionToDocIds:
         pg = MagicMock()
         pg.fetch_doc_ids_by_language.return_value = ["d1"]
         pg.fetch_doc_ids_by_region.return_value = ["d9"]
-        _convert_language_to_doc_ids(core, pg)
-        _convert_region_to_doc_ids(core, pg)
-        assert core["doc_id"] == _NO_MATCH_DOC_ID
+        convert_language_to_doc_ids(core, pg)
+        convert_region_to_doc_ids(core, pg)
+        assert core["doc_id"] == NO_MATCH_DOC_ID
 
 
 class TestIntersectDocIdFilter:
     def test_no_existing_doc_id_then_set_directly(self):
         core = {}
-        _intersect_doc_id_filter(core, ["a", "b"])
+        intersect_doc_id_filter(core, ["a", "b"])
         assert set(core["doc_id"].split(",")) == {"a", "b"}
 
     def test_existing_doc_id_then_intersection(self):
         core = {"doc_id": "a,b,c"}
-        _intersect_doc_id_filter(core, ["b", "c", "d"])
+        intersect_doc_id_filter(core, ["b", "c", "d"])
         assert set(core["doc_id"].split(",")) == {"b", "c"}
 
     def test_empty_new_ids_then_sentinel(self):
         core = {"doc_id": "a,b"}
-        _intersect_doc_id_filter(core, [])
-        assert core["doc_id"] == _NO_MATCH_DOC_ID
+        intersect_doc_id_filter(core, [])
+        assert core["doc_id"] == NO_MATCH_DOC_ID
 
 
 def _make_docs_client(fetch_rows):
@@ -131,20 +131,20 @@ class TestConvertLanguageToDocIds:
         core = {"language": "xx"}
         pg = MagicMock()
         pg.fetch_doc_ids_by_language.return_value = []
-        _convert_language_to_doc_ids(core, pg)
+        convert_language_to_doc_ids(core, pg)
         assert "language" not in core
-        assert core["doc_id"] == _NO_MATCH_DOC_ID
+        assert core["doc_id"] == NO_MATCH_DOC_ID
 
     def test_language_when_doc_id_already_set_then_intersected(self):
         core = {"language": "en", "doc_id": "d1,d2"}
         pg = MagicMock()
         pg.fetch_doc_ids_by_language.return_value = ["d2", "d3"]
-        _convert_language_to_doc_ids(core, pg)
+        convert_language_to_doc_ids(core, pg)
         assert core["doc_id"] == "d2"
 
     def test_language_when_absent_then_filters_unchanged(self):
         core = {"organization": "WFP"}
         pg = MagicMock()
-        _convert_language_to_doc_ids(core, pg)
+        convert_language_to_doc_ids(core, pg)
         assert core == {"organization": "WFP"}
         pg.fetch_doc_ids_by_language.assert_not_called()

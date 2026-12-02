@@ -247,6 +247,10 @@ export interface Facets {
   facets: Record<string, FacetValue[]>;  // core_field_name -> facet values
   filter_fields: Record<string, string>;  // core_field_name -> display label
   range_fields?: Record<string, RangeInfo>;  // numerical fields with min/max
+  // Only when asked for with count_documents=true: the searchable documents
+  // matching the filters sent, out of how many.
+  matching_documents?: number | null;
+  total_documents?: number | null;
 }
 
 export interface HighlightBox {

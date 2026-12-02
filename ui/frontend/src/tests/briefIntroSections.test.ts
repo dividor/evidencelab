@@ -2,12 +2,12 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import {
   BRIEF_INTRO,
-  extraHeadingLines,
+  introChildTitles,
   researchOrder,
   sectionTargetWords,
   subSectionTitles,
 } from '../components/brief/briefIntro';
-import { introHeadingNote, introRerunNote, useBrief } from '../components/brief/useBrief';
+import { useBrief } from '../components/brief/useBrief';
 import { streamAssistantChat } from '../utils/assistantStream';
 
 jest.mock('../config', () => ({
@@ -64,6 +64,14 @@ const answersInTurn = (texts: string[]) => {
 };
 
 describe('briefIntro helpers', () => {
+  test('an assigned parent uses the full section length and keeps its children in the outline', () => {
+    const outline = [{ ...OUTLINE[0], guidance: 'Compare the distribution by intervention.' }, ...OUTLINE.slice(1)];
+    expect(subSectionTitles(outline, 'a')).toEqual(SUBS);
+    expect(introChildTitles(OUTLINE, 'a')).toEqual(SUBS);
+    expect(introChildTitles(OUTLINE, 'a', 'Compare categories.')).toEqual([]);
+    expect(sectionTargetWords(null, introChildTitles(outline, 'a'), 700)).toBe(700);
+  });
+
   test('a top-level heading introduces the sub-headings that follow it', () => {
     expect(subSectionTitles(OUTLINE, 'a')).toEqual(SUBS);
     expect(subSectionTitles(OUTLINE, 'a1')).toEqual([]);
@@ -80,25 +88,17 @@ describe('briefIntro helpers', () => {
     expect(subSectionTitles(outline, 'a')).toEqual([SUBS[1]]);
   });
 
-  test("the section's own length wins, then the introduction length, never longer than the brief's", () => {
+  test("the section's own length wins, then the document target, then the introduction default", () => {
     expect(sectionTargetWords(500, SUBS, 350, 120)).toBe(500);
-    expect(sectionTargetWords(null, SUBS, 350, 120)).toBe(120);
+    expect(sectionTargetWords(null, SUBS, 350, 120)).toBe(350);
     expect(sectionTargetWords(undefined, SUBS, null, 120)).toBe(120);
     expect(sectionTargetWords(null, SUBS, 100, 120)).toBe(100);
     expect(sectionTargetWords(null, [], 350, 120)).toBe(350);
     expect(sectionTargetWords(null, [], null, 120)).toBeNull();
   });
 
-  test('the introduction length and re-runs come from config.json', () => {
-    expect(BRIEF_INTRO).toEqual({ target_words: 120, heading_retries: 1 });
-  });
-
-  test('only headings after a leading title heading count as extra', () => {
-    expect(extraHeadingLines(CLEAN)).toEqual([]);
-    expect(extraHeadingLines(WITH_HEADINGS)).toEqual(['### Enrolment']);
-    expect(extraHeadingLines('Intro text.\n\n## A heading\n\nMore.')).toEqual(['## A heading']);
-    expect(extraHeadingLines('#hashtag is not a heading')).toEqual([]);
-    expect(extraHeadingLines('')).toEqual([]);
+  test('the default introduction length come from config.json', () => {
+    expect(BRIEF_INTRO).toEqual({ target_words: 120 });
   });
 
   test('a whole-brief run writes sub-sections before their introduction', () => {
@@ -111,12 +111,7 @@ describe('briefIntro helpers', () => {
     ).toEqual(['x', 'y']);
   });
 
-  test('the Log note says how many headings remain and after how many re-runs', () => {
-    expect(introHeadingNote(1, 1)).toBe(
-      'This introduction still has 1 heading of its own after 1 re-run. Edit them out, or choose Regenerate under Ask AI.',
-    );
-    expect(introHeadingNote(2, 3)).toMatch(/2 headings of its own after 3 re-runs/);
-  });
+
 });
 
 describe('introduction requests', () => {
@@ -180,7 +175,7 @@ describe('useBrief introduction sections', () => {
   const callFor = (title: string) =>
     mockResearchSection.mock.calls.map(([args]) => args).filter((a) => a.heading === title);
 
-  test('an introduction is researched with its sub-headings at the introduction length', async () => {
+  test('an introduction is researched with its sub-headings at the document target', async () => {
     const hook = briefWithIntro();
     act(() => hook.result.current.setTargetWords(350));
     await act(async () => {
@@ -188,7 +183,7 @@ describe('useBrief introduction sections', () => {
     });
     const [intro] = callFor(INTRO);
     expect(intro.introducesSubSections).toEqual(SUBS);
-    expect(intro.targetWords).toBe(BRIEF_INTRO.target_words);
+    expect(intro.targetWords).toBe(350);
   });
 
   test('sub-sections and other top-level sections are unchanged', async () => {
@@ -205,33 +200,14 @@ describe('useBrief introduction sections', () => {
     }
   });
 
-  test('an introduction that comes back with headings is re-run, and kept once it has none', async () => {
-    mockResearchSection.mockImplementation(answersInTurn([WITH_HEADINGS, CLEAN]));
-    const hook = briefWithIntro();
-    await act(async () => {
-      await hook.result.current.regenerate(idOf(hook, INTRO), null);
-    });
-    expect(callFor(INTRO)).toHaveLength(2);
-    const intro = hook.result.current.sections.find((s) => s.title === INTRO)!;
-    expect(intro.content).toBe(CLEAN);
-    expect(intro.introHeadingWarning).toBeUndefined();
-    expect(intro.audit).toHaveLength(1);
-    expect(intro.audit?.[0]?.note).toBe(introRerunNote(1));
-    expect(intro.activity.some((a) => /came back with 1 heading; re-running \(1 of 1\)/.test(a.text))).toBe(true);
-  });
-
-  test('after its last re-run an introduction with headings is kept, with a warning and a Log note', async () => {
+  test('the first generated draft keeps the headings supplied by the writer', async () => {
     mockResearchSection.mockImplementation(answersInTurn([WITH_HEADINGS]));
     const hook = briefWithIntro();
-    await act(async () => {
-      await hook.result.current.regenerate(idOf(hook, INTRO), null);
-    });
-    expect(callFor(INTRO)).toHaveLength(1 + BRIEF_INTRO.heading_retries);
+    await act(async () => { await hook.result.current.regenerate(idOf(hook, INTRO), null); });
+    expect(callFor(INTRO)).toHaveLength(1);
     const intro = hook.result.current.sections.find((s) => s.title === INTRO)!;
-    expect(intro.status).toBe('done');
     expect(intro.content).toBe(WITH_HEADINGS);
-    expect(intro.introHeadingWarning).toBe(1);
-    expect(intro.audit?.slice(-1)[0]?.note).toBe(introHeadingNote(1, BRIEF_INTRO.heading_retries));
+    expect(intro.introHeadingWarning).toBeUndefined();
   });
 
   test('a restated title heading alone does not trigger a re-run', async () => {
@@ -260,6 +236,17 @@ describe('useBrief introduction sections', () => {
     expect(mockResearchSection.mock.calls.map(([args]) => args.heading)).toEqual([SUBS[0], SUBS[1], INTRO, LEAF]);
   });
 
+  test('regenerating all compares each section to the new drafts written so far', async () => {
+    const hook = briefWithIntro();
+    await act(async () => { await hook.result.current.startResearch(); });
+    mockResearchSection.mockClear();
+    mockResearchSection.mockImplementation(answersInTurn([WITH_HEADINGS]));
+    await act(async () => { await hook.result.current.startResearch(); });
+    expect(callFor(SUBS[0])[0].outline.every((s: { content?: string }) => !s.content)).toBe(true);
+    expect(callFor(SUBS[1])[0].outline[1].content).toBe(WITH_HEADINGS);
+    expect(callFor(SUBS[1])[0].outline[3].content).toBeUndefined();
+  });
+
   test('each section is researched with the whole outline, its own index and the text written so far', async () => {
     const hook = briefWithIntro();
     for (const title of [SUBS[0], SUBS[1], INTRO]) {
@@ -284,7 +271,7 @@ describe('useBrief introduction sections', () => {
     expect(callFor(SUBS[1])[0].currentIndex).toBe(2);
   });
 
-  test('AI Edit on an introduction tells the revise request its sub-headings, and flags headings it leaves', async () => {
+  test('AI Edit on an introduction tells the revise request its sub-headings, and accepts headings it leaves', async () => {
     mockRequestRevise.mockResolvedValue(WITH_HEADINGS);
     const hook = briefWithIntro();
     await act(async () => {
@@ -295,11 +282,11 @@ describe('useBrief introduction sections', () => {
     });
     expect(mockRequestRevise.mock.calls.slice(-1)[0][0].introducesSubSections).toEqual(SUBS);
     await waitFor(() =>
-      expect(hook.result.current.sections.find((s) => s.title === INTRO)!.introHeadingWarning).toBe(1),
+      expect(hook.result.current.sections.find((s) => s.title === INTRO)!.introHeadingWarning).toBeUndefined(),
     );
   });
 
-  test('the warning is saved with the brief', async () => {
+  test('the saved draft preserves headings', async () => {
     mockResearchSection.mockImplementation(answersInTurn([WITH_HEADINGS]));
     const hook = briefWithIntro();
     await act(async () => {
@@ -307,7 +294,8 @@ describe('useBrief introduction sections', () => {
     });
     await waitFor(() => {
       const saved = JSON.parse(localStorage.getItem('evidencelab_brief_history_v1') || '[]');
-      expect(saved[0]?.sections?.[0]?.introHeadingWarning).toBe(1);
+      expect(saved[0]?.sections?.[0]?.status).toBe('done');
+      expect(saved[0]?.sections?.[0]?.introHeadingWarning).toBeUndefined();
     });
   });
 });

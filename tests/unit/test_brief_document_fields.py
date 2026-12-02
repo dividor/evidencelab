@@ -5,7 +5,11 @@ import json
 import pytest
 
 from ui.backend.services.assistant_graph import _format_search_result
-from ui.backend.services.assistant_grounding import render_evidence
+from ui.backend.services.assistant_grounding import (
+    MalformedAssistantToolResponse,
+    TruncatedAssistantResponse,
+    render_evidence,
+)
 from ui.backend.services.brief_evidence_selection import select_brief_evidence
 from ui.backend.services.brief_repetition import remove_repeated_brief_findings
 
@@ -85,10 +89,35 @@ async def test_repetition_requires_evidence_for_every_clause_before_removing_a_f
     assert kept == "It also drifted under load [1]."
 
 
-@pytest.mark.parametrize("count", [1, 7])
-async def test_truncated_selection_reduces_only_the_affected_request(count):
-    from ui.backend.services.assistant_grounding import TruncatedAssistantResponse
+@pytest.mark.parametrize(
+    "error_type", [MalformedAssistantToolResponse, TruncatedAssistantResponse]
+)
+async def test_single_finding_is_compared_with_all_prior_text_after_provider_failure(
+    error_type,
+):
+    earlier = [
+        ("Setup", "Earlier readings. " * 120),
+        ("Results", "Another reading. " * 120),
+    ]
+    calls = []
 
+    async def review(system, request, history, config, schema):
+        previous = json.loads(request)["previous_sections"]
+        calls.append(previous)
+        if len(previous) > 1:
+            raise error_type("The provider did not complete the comparison")
+        return schema.validate_python({"duplicates": []})
+
+    draft = "Temperatures increased [1]."
+    assert await remove_repeated_brief_findings(draft, {}, review, earlier) == draft
+    assert calls == [[e[1] for e in earlier], [earlier[0][1]], [earlier[1][1]]]
+
+
+@pytest.mark.parametrize("count", [1, 7])
+@pytest.mark.parametrize(
+    "error_type", [TruncatedAssistantResponse, MalformedAssistantToolResponse]
+)
+async def test_unusable_selection_reduces_only_the_affected_request(count, error_type):
     seen = []
     evidence = {
         n: {"title": "Probe readings", "text": f"Sampling interval was {n} minutes."}
@@ -99,7 +128,7 @@ async def test_truncated_selection_reduces_only_the_affected_request(count):
         labels = json.loads(prompt.split("Available labels: ")[1].splitlines()[0])
         seen.append(labels)
         if len(labels) > 3 or count == 1:
-            raise TruncatedAssistantResponse("Test model exhausted its output budget")
+            raise error_type("The provider could not return this selection")
         return schema.validate_python(
             {
                 "section_subject": "Sampling interval",
@@ -114,7 +143,7 @@ async def test_truncated_selection_reduces_only_the_affected_request(count):
         "How often were samples taken?", evidence, {}, review, None
     )
     if count == 1:
-        with pytest.raises(TruncatedAssistantResponse):
+        with pytest.raises(error_type):
             await pending
         assert seen == [[1]]
     else:
@@ -122,3 +151,26 @@ async def test_truncated_selection_reduces_only_the_affected_request(count):
         assert list(selected) == list(evidence)
         assert [citation for citation, _ in quotes.values()] == list(evidence)
         assert seen[0] == list(evidence)
+
+
+def test_passages_without_findings_do_not_invalidate_selected_evidence():
+    from ui.backend.services.brief_evidence_selection import (
+        BriefEvidenceSelection,
+        _check_selection,
+    )
+
+    selection = BriefEvidenceSelection.model_validate(
+        {
+            "section_subject": "Clinic opening hours",
+            "passages": [
+                {"citation": 1, "subject_line": 0, "finding_lines": []},
+                {"citation": 2, "subject_line": 0, "finding_lines": [1]},
+            ],
+        }
+    )
+    selected, issues = _check_selection(
+        selection,
+        {1: ["Survey"], 2: ["Clinic schedule", "Weekday hours are 08:00 to 16:00."]},
+    )
+    assert selected == {2: ["Clinic schedule", "Weekday hours are 08:00 to 16:00."]}
+    assert issues == []

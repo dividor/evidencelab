@@ -64,6 +64,18 @@ def _set_stage_elapsed(
             )
 
 
+def _failure_detail(stage_result: Dict[str, Any]) -> str:
+    """What to log for a failed stage: the stored message, which names the cause.
+
+    A stage's ``error`` is a short reason ("Failed to delete existing chunks").
+    The message saved on the document adds the exception that caused it. Logging
+    only the short reason left a CI failure with no cause, because a CI run's
+    database is thrown away with it.
+    """
+    message = stage_result.get("updates", {}).get("sys_error_message")
+    return message or stage_result.get("error") or "no reason given"
+
+
 def _run_parse_stage(
     parser: Optional[ParseProcessor],
     db: Database,
@@ -90,7 +102,7 @@ def _run_parse_stage(
         "  ✗ Parse failed (%s): %s - %s",
         os.getpid(),
         result["title"],
-        parse_result.get("error"),
+        _failure_detail(parse_result),
     )
     _generate_processing_log(doc["id"], doc.get("sys_parsed_folder"))
     return doc, False
@@ -207,7 +219,7 @@ def _run_index_stage(
             "  ✗ Index failed (%s): %s - %s",
             os.getpid(),
             result["title"],
-            idx_result.get("error"),
+            _failure_detail(idx_result),
         )
 
 

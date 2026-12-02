@@ -46,11 +46,11 @@ def draft(text="Processing time fell by half [7]."):
         ("", False),
         ("A claim [9].", False),
         ("A claim [?7].", False),
-        ("## Another heading\nA finding [7].", False),
-        ("**Another heading**\nA finding [7].", False),
+        ("## Another heading\nA finding [7].", True),
+        ("**Another heading**\nA finding [7].", True),
         ("An unsupported opening.\n\nA finding [7].", False),
-        ("- A finding [7].", False),
-        ("1. A finding [7].", False),
+        ("- A finding [7].", True),
+        ("1. A finding [7].", True),
         ("A finding [7].\n\nThe review did not measure duration.", True),
     ],
 )
@@ -358,23 +358,21 @@ async def test_overlap_judge_retries_a_comparison_with_an_invented_quote(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_unverifiable_repetition_quotes_report_which_check_errored(monkeypatch):
-    from ui.backend.services.test_evaluators import UnverifiedOverlapQuote
-
+async def test_unverifiable_repetition_quotes_fail_the_check_not_error(monkeypatch):
     invalid = (
         '{"reason":"Duplicate.","repeats":[{"new_clause":"unknown",'
         '"other_heading":"Other","assessment":"Duplicate.","existing_clause":"invented"}]}'
     )
-    monkeypatch.setattr(runner, "_judge_call", AsyncMock(return_value=(invalid, {})))
-    result = await runner.evaluate_case(
-        {},
-        [{"type": "brief_overlap"}],
-        AsyncMock(return_value=draft()),
-        runner.make_judge_factory({"judge_model": "grader"}),
-    )
-    assert result["status"] == "error"
-    assert result["error_message"] == str(UnverifiedOverlapQuote())
-    assert result["actual_output"]["summary"] == draft()["summary"]
+    call = AsyncMock(return_value=(invalid, {}))
+    monkeypatch.setattr(runner, "_judge_call", call)
+    out = draft()
+    a = {"type": "brief_overlap"}
+    result = evaluate_assertion(a, out, await brief.judge_brief(out, [a], "grader"))
+    assert call.await_count == 2  # one repair attempt before giving up
+    assert result["passed"] is False and result["score"] == 0.0
+    assert not result.get("error")
+    assert result["message"] == brief.UNCONFIRMED_REPETITION
+    assert result["repetitions"] == []
 
 
 @pytest.mark.asyncio
@@ -508,7 +506,9 @@ async def test_case_distinguishes_an_editorial_rejection_from_a_service_error(
         assert result["error_message"] == "Service unavailable"
         assert result["actual_output"] is None
     else:
-        assert result["status"] == "error" and result["score"] is None
+        # Withheld by the writer's own review: the system worked, the draft fell short.
+        assert result["status"] == "fail" and result["score"] == 0.0
+        assert reason in result["error_message"]
         assert not result["actual_output"]["written"]
         assert reason in result["actual_output"]["editorial_issues"]
         assert result["prompt_tokens"] == 19
@@ -812,3 +812,21 @@ async def test_relevance_can_give_full_credit_to_an_on_topic_qualitative_answer(
     assert result["passed"] and result["relevance"]["negatives"] == []
     assert '"outline": ["Repair time", "Operating costs"]' in result["judge_prompt"]
     call.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_section_judge_retries_a_transport_error_once(monkeypatch):
+    call = AsyncMock(
+        side_effect=[TimeoutError(), ('{"reason":"Distinct.","repeats":[]}', {})]
+    )
+    monkeypatch.setattr(runner, "_judge_call", call)
+    out = draft()
+    check = {"type": "brief_overlap"}
+    judge = await brief.judge_brief(out, [check], "grader")
+    assert evaluate_assertion(check, out, judge)["passed"] and call.await_count == 2
+
+    call.reset_mock(side_effect=True)
+    call.side_effect = ConnectionError()
+    with pytest.raises(ConnectionError):
+        await brief.judge_brief(out, [check], "grader")
+    assert call.await_count == 2

@@ -85,7 +85,9 @@ The **tenant ID** controls who can sign in:
 
 Evidence Lab requests the `openid`, `email`, `profile`, and `User.Read` scopes.
 
-**How Google and Microsoft sign-in is protected.** Each sign-in is tied to the browser that started it, through a short-lived cookie that is only sent back to the sign-in callback, and uses PKCE, so a sign-in code is useless to anyone else. A sign-in has to be finished in the same browser within 10 minutes; otherwise it stops with `OAUTH_INVALID_STATE`, and the person simply signs in again. If the site sits behind a proxy or CDN, it must pass cookies through to the API and never cache `/api/` responses, as it already must for the session cookie.
+**How Google and Microsoft sign-in is protected.** Each sign-in is tied to the browser that started it, through a short-lived cookie that is only sent back to the sign-in callback, and uses PKCE, so a sign-in code is useless to anyone else. If the site sits behind a proxy or CDN, it must pass cookies through to the API and never cache `/api/` responses, as it already must for the session cookie.
+
+**When a sign-in comes back too late, or to the wrong tab.** A sign-in must be finished within 10 minutes of the browser going to the provider. The browser also keeps only the newest sign-in, so a tab whose sign-in another tab has replaced cannot finish its own. Evidence Lab avoids both: after a timeout, a tab goes to the provider only once the person is back (see the list below). When a sign-in is refused anyway, Evidence Lab starts a new one by itself, once, with the provider's account picker, instead of showing an error, and the person lands on the page they were on. If that second sign-in is refused too, the sign-in screen says the sign-in could not be finished and shows its button. The API logs each refusal with its reason, for example `state expired` or `no sign-in cookie`, but never the sign-in's details.
 
 #### 4. Disabling Email Login (OAuth-only mode)
 
@@ -102,6 +104,7 @@ When this is set:
 - Only the OAuth buttons for providers with credentials configured are shown.
 - If only one provider is configured, the sign-in screen goes straight to that provider's sign-in page instead of showing a single button.
   - After someone signs out, or their session times out, it goes to the provider's account picker ("Pick an account"). The provider usually still knows them and would otherwise sign them straight back in without asking.
+  - After a timeout, or a sign-out in another tab, the tab shows its sign-in screen and goes to the provider only once the person is back: they switch to the tab, click, press a key or move the mouse. They then pick their account and return to the page they were on. A tab left at the provider's page while they were away would have outlived its 10 minutes.
   - When a trip to the provider came back without signing in, it shows the button instead, so nobody is sent round in a loop.
   - None of this applies when email login is on or both providers are configured: the sign-in screen then shows its options.
 - The sign-in screen only ever sends the browser to the provider's own sign-in page over HTTPS (`login.microsoftonline.com` for Microsoft, `accounts.google.com` for Google). Any other address from the backend is refused with a message, so another site can never be opened in its place.
@@ -167,6 +170,7 @@ docker compose up -d api
 | **Audit logging** | Records all security events (login, logout, password changes) in an append-only log | Automatic |
 | **CSRF protection** | Double-submit cookie pattern prevents cross-site request forgery | Automatic |
 | **Cookie-based sessions** | httpOnly, secure, SameSite cookies — no tokens in localStorage | Automatic |
+| **Inactivity timeout** | Signs the person out after this long without activity in any of the browser's Evidence Lab tabs, so a tab left in the background never signs out a tab in use. A sign-out or timeout in one tab signs out every tab at once. To share activity, the tabs keep only times in the browser's localStorage, nothing about the person | `AUTH_IDLE_TIMEOUT=3600` (1 hour) |
 
 ---
 
@@ -200,6 +204,16 @@ Superusers can edit, regenerate and bulk-regenerate document summaries on the Do
 
 Superusers get an **All Briefs (Admin)** tab in Brief Central listing every user's briefs, searchable by brief name or owner. They can open any brief read-only and copy any brief into their own Saved Briefs; they cannot edit, share or delete someone else's. When a superuser opens or copies a brief they neither own nor were sent, the audit log records a `brief_admin_viewed` or `brief_admin_copied` event with the brief, its owner, the superuser and their IP address. See [Brief](../using-evidence-lab/brief.md).
 
+### Viewing Every Template and Voice & Tone Profile
+
+Superusers also get **All Templates (Admin)** and **All Voice & Tone (Admin)** tabs in Brief Central. Each lists every user's templates or voice & tone profiles with the owner's name and email, searchable by name or owner. A superuser can copy any of them into their own library; they cannot edit, share or delete someone else's.
+
+- A template's list card shows its headings and whether each has a prompt. The headings' text and prompts are not sent to the list.
+- Copying a template also copies the voice & tone profiles it names that the superuser cannot use, so the copy works.
+- When a superuser copies a template or profile they neither own nor were given, the audit log records a `brief_template_admin_copied` or `voice_profile_admin_copied` event with the item, its owner, the superuser and their IP address.
+
+See [Brief](../using-evidence-lab/brief.md).
+
 ### Managing Groups
 
 The **Groups** tab lets you create and manage user groups. Groups control which datasets users can access and provide default search settings.
@@ -217,6 +231,16 @@ The panel has two sections:
 - **Members** — table of current members. Add members from the dropdown picker, or remove existing members.
 
 > New users are automatically added to the default group on registration.
+
+A signed-in user can use only the datasets that at least one of their groups has under **Dataset Access**. Every part of Evidence Lab applies this: search and filters, documents with their images and PDFs, statistics, the Research Assistant, Brief, and the MCP and A2A tools. Asking for any other dataset gets the message "You don't have access to this data source" (HTTP status 403). This also applies when a request names no dataset and the site falls back to its only one. A user whose groups have no datasets can't use any.
+
+These users are not limited by groups:
+
+- superusers, who can use every dataset;
+- visitors who haven't signed in, on a site where signing in is optional (`USER_MODULE=on_passive`);
+- programs that call the API with an API key and no signed-in session.
+
+A change to a group's datasets or members applies from the user's next request.
 
 ---
 
@@ -257,6 +281,8 @@ Select a group using the buttons at the top. The settings are grouped into tabs 
 | **Min Chunk Size** | Filter out chunks smaller than this character count | 100 |
 | **Section Types** | Which document sections to include in search results | 7 types selected |
 
+A signed-in brief keeps its own copy of the Search and Content settings that change what research finds (all of the above except Semantic Highlighting, Auto Min Score, Deduplicate and Group by document). A new brief starts from the creator's Search page. A brief without its own settings, such as one made before briefs had them, uses its owner's group defaults from these tabs. Changing a group's defaults doesn't change settings a brief has already saved. See [Filters and settings](../using-evidence-lab/brief.md#filters-and-settings).
+
 #### Appearance
 
 | Setting | Description |
@@ -296,6 +322,47 @@ Click **Save Settings** to apply the settings to the group.
 | **Default section length** | The section length target new briefs start with, in words per section (Short, Standard, Long, a custom number, or no target). Authors can change it per brief and per section; sections that overshoot by more than the configured tolerance are condensed automatically. Default: no target. |
 
 Use **Section prompt** to guide the writing of researched Brief sections. The section still uses its target length and the rest of the Brief outline. Select **Reset to Default** to restore the site prompt, then **Save Settings**.
+
+##### Writing rules
+
+**Writing rules** lists the rules the Brief writer follows when it researches a section, each with a switch. Above the list, six steps explain how a section is written: search, pick sentences, write (the writer is the model chosen for Brief on the LLMs tab), check, review, and fit to length. The rules are grouped in the same order. Every rule is on until an administrator switches it off for the group. The line at the top says how many are on. **Activate all** and **Deactivate all** switch every rule at once, and **Save Settings** saves them.
+
+A rule whose description says it runs only while another rule is on has no effect while that other rule is off. The automatic citation check is rule 9; it is the same setting as before. For a member of several groups, each rule comes from the first group that set it, in the same order as the other Brief settings.
+
+Switching off a rule that checks sources (rules 3, 5 and 9 especially) can let sentences into a brief that cite no source, or that their source does not support. Switching off rule 19 brings back a fault: models that number their headings ("### 1. Coverage") can get empty sections.
+
+| Rule | When it is on | When it is off |
+| --- | --- | --- |
+| **What the writer is given** | | |
+| 1. Give the writer picked sentences only | A first step picks the useful sentences from each passage, and the writer sees only those. | The writer sees every sentence of each passage the first step found relevant. Sections take longer and cost more. |
+| 2. Start with 12 passages | The first draft uses the 12 best passages from the first search, two per report at most where it can. More passages are added only for a rewrite. | Every passage the first search returned goes to the first draft. That can be 200 passages, which makes a section much slower and costlier. |
+| **What each sentence must pass** | | |
+| 3. Drop sentences that have no citation | A sentence that does not cite a passage is removed from the section. | Sentences without a citation stay in the section. Readers cannot check them against a source. |
+| 4. Try to add a missing citation first | Before a sentence without a citation is judged, a model call looks for the picked source sentence it came from and adds that citation. | Sentences are judged with the citations the writer gave them. |
+| 5. Require the supporting words to be in the passage | When the citation check accepts a sentence, the words it gives as support must be found in the cited passage, or the sentence is removed. Runs only while “Check each sentence against its passage” is on. | A sentence the citation check accepts stays, even if the words it gave as support cannot be found in the passage. |
+| 6. Drop a finding repeated inside the section | If the section states the same finding twice, the repeat is removed. A model call compares the findings. | Repeated findings stay. |
+| 7. Drop a finding already written in another section | A finding that another section of the brief already states is removed, and the writer is told which findings other sections hold. | The same finding can appear in several sections. |
+| **Checks by a second model call** | | |
+| 8. Check that each finding belongs to this section | A model call checks each finding against the section's heading and prompts. A finding that answers another question is reworded to fit, or removed. Runs only while “Check each sentence against its passage” is on. | Findings stay even if they answer another section's question. |
+| 9. Check each sentence against its passage | A model call reads each cited passage and keeps only the sentences it supports. This is the automatic citation check. | Sentences are not checked against their passages. |
+| 10. Remove sentences that name the wrong country or report stage | A sentence that names a country, or a stage such as a baseline or final evaluation, that its cited report is not about is removed. Runs only while “Check each sentence against its passage” is on. | Such sentences stay. |
+| **Editorial review** | | |
+| 11. Review the draft against the author's prompts | A model call reads the draft against the document prompt, the section prompt and the voice, and can ask the writer for one rewrite. | The draft is not reviewed or rewritten. |
+| 12. Require a cited finding as the opening sentence | The first sentence under the heading must cite a passage, or the review asks for a rewrite. Runs only while “Review the draft against the author's prompts” is on. | Any opening sentence is accepted. |
+| 13. Withhold a section that fails the final review | If the rewrite still fails the review, the section is not written and the page says so. Runs only while “Review the draft against the author's prompts” is on. | The section is written anyway. The review's complaints are written to the server log. |
+| 14. Try removing the sentences the review listed | Before a failed section is withheld, the sentences the review listed are removed and the rest is reviewed again. Runs only while “Review the draft against the author's prompts” is on. | A section that fails the final review goes straight to the rule above. |
+| **Length** | | |
+| 15. Cut the section at the word target | The section ends at the sentence nearest the word target. | The section keeps the length the writer gave it. |
+| 16. Rewrite a draft that is more than 15% over the target | A first draft more than 15% over the word target goes back to the writer once, to shorten. Runs only while “Give the writer a second attempt” is on. | Long drafts are not sent back for length. |
+| 17. Lengthen a section that is more than 15% under the target | A short section is rewritten once with more passages, and if it is still short, one paragraph is added. | Short sections stay short. |
+| 18. Give the writer a second attempt | If the first draft has a citation that cannot be placed, or is too long or too short, the writer gets one more try. | The writer gets one attempt. |
+| **Headings and lists** | | |
+| 19. Keep numbered headings whole | A heading such as "### 1. Coverage" counts as one heading. | The heading is split at "1." and its title is read as a sentence without a citation. Sections from models that number their headings can come back empty. |
+| 20. Treat a line that introduces a list as a label | A line such as "The programme should:" directly above a list is kept as a label, without a citation. | The line is treated as a finding: it gets a citation added, or it is removed. |
+| 21. Remove a list introduction left without its list | If every item of a list was removed, the line that introduced the list is removed too. Runs only while “Treat a line that introduces a list as a label” is on. | The introduction stays without its list. |
+| 22. Put an added paragraph under its own heading | A paragraph added to lengthen a section goes under the heading it continues, without repeating that heading. | The added paragraph is put at the end of the section with its headings repeated. |
+
+The server applies the rules; the browser cannot change them for a request. When a section is written, the server log records the rules that were off, and the section's saved version records them too. [Brief experiments](evaluation.md#compare-generated-brief-sections) run with the group's rules, so two groups with different rules can be compared on the same brief.
 
 #### Document Summaries
 

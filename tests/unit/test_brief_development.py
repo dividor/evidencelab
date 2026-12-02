@@ -5,12 +5,14 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ui.backend.services.assistant_brief_writer import (
-    FindingScopeAssessment,
     _brief_draft_text,
-    _sourced_scope_revision,
     develop_short_brief,
 )
 from ui.backend.services.assistant_grounding import EvidenceQuote
+from ui.backend.services.brief_finding_scope import (
+    FindingScopeAssessment,
+    _sourced_scope_revision,
+)
 from ui.backend.services.brief_repetition import RepeatedSentence
 from ui.backend.services.citation_fidelity import match_key
 
@@ -142,3 +144,20 @@ async def test_final_edit_selects_unused_passages_within_the_original_budget(
     assert result == draft
     assert list(write.await_args.kwargs["evidence"]) == expected
     assert write.await_args.kwargs["continuation"] == draft
+
+
+@pytest.mark.asyncio
+async def test_added_paragraph_does_not_repeat_the_heading_it_continues():
+    draft = (
+        "### Main findings\n\nThe team inspected the valve [1].\n\n"
+        "### Next steps\n\nThe team will return [2]."
+    )
+    addition = "### Main findings\n\nThe seal had worn [3]. A spare was fitted [3]."
+    write, review = AsyncMock(return_value=addition), AsyncMock(return_value=[])
+    result = await develop_short_brief(draft, 40, {}, write, review, retrieved=[])
+    assert result == (
+        "### Main findings\n\nThe team inspected the valve [1].\n\n"
+        "The seal had worn [3]. A spare was fitted [3].\n\n"
+        "### Next steps\n\nThe team will return [2]."
+    )
+    review.assert_awaited_once_with(result, final=True)

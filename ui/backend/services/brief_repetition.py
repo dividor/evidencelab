@@ -8,11 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from ui.backend.services.assistant_grounding import (
     InvalidAssistantResponse,
+    MalformedAssistantToolResponse,
     ReviewRequest,
+    TruncatedAssistantResponse,
     numbered_sentences,
     retain_supported_sentences,
 )
 from ui.backend.services.assistant_settings import assistant_prompt_templates
+from ui.backend.services.brief_rules import DROP_REPEATS_IN_SECTION, brief_rule_on
 from ui.backend.services.citation_fidelity import match_key, strip_citation_markers
 
 
@@ -42,7 +45,7 @@ class RepeatedClause(BaseModel):
 
 class RepeatedSentence(BaseModel):
     id: int = Field(ge=1)
-    pairs: list[RepeatedClause] = Field(min_length=1)
+    pairs: list[RepeatedClause]
 
     def covers(self, sentence: str, earlier: list[str]) -> bool:
         quoted = _words(" ".join(pair.new_clause for pair in self.pairs))
@@ -71,12 +74,13 @@ class BriefRepetitionCheck(BaseModel):
             )
         proposed = {repeat.id: repeat for repeat in self.duplicates}
         earlier = [_words(row["finding"]) for row in siblings]
+        within = brief_rule_on(DROP_REPEATS_IN_SECTION)
         confirmed = set()
         for row in findings:
             repeat = proposed.get(row["id"])
             if repeat and repeat.covers(row["text"], earlier):
                 confirmed.add(row["id"])
-            else:
+            elif within:
                 earlier.append(_words(row["text"]))
         return confirmed
 
@@ -112,36 +116,70 @@ async def remove_repeated_brief_findings(
     findings = [
         {"id": row["id"], "text": row["text"]} for row in sentences if row["citations"]
     ]
-    if not findings or (len(findings) == 1 and not siblings):
-        return _standalone_opening(text)
-    template = assistant_prompt_templates.get_template("brief_repeated_findings.j2")
+    within = brief_rule_on(DROP_REPEATS_IN_SECTION)
+    if not findings or (not siblings and (len(findings) == 1 or not within)):
+        return text
     duplicates: set[int] = set()
     for batch in _sibling_batches(siblings) if siblings else [[]]:
+        earlier = list(batch)
+        for start in range(0, len(findings), 6):
+            group = findings[start : start + 6]
+            duplicates.update(
+                await _check_repeated_findings(group, earlier, config, request_json)
+            )
+            if within:
+                earlier.extend(
+                    {"finding": row["text"]}
+                    for row in group
+                    if row["id"] not in duplicates
+                )
+    if all(row["id"] in duplicates for row in findings):
+        return ""
+    return retain_supported_sentences(
+        text, sentences, {row["id"] for row in sentences} - duplicates
+    )
+
+
+async def _check_repeated_findings(findings, earlier, config, request_json):
+    """Split oversized tool responses without accepting any unverified deletion."""
+    template = assistant_prompt_templates.get_template("brief_repeated_findings.j2")
+    try:
         result: BriefRepetitionCheck = await request_json(
             template.render(system=True),
             template.render(
                 findings=[(row["id"], row["text"]) for row in findings],
-                siblings=[row["finding"] for row in batch],
+                siblings=[row["finding"] for row in earlier],
             ),
             [],
             config,
             _BRIEF_REPETITION_CHECK,
         )
-        duplicates.update(result.confirmed(findings, batch))
-    if all(row["id"] in duplicates for row in findings):
-        return ""
-    kept = retain_supported_sentences(
-        text, sentences, {row["id"] for row in sentences} - duplicates
-    )
-    return _standalone_opening(kept)
-
-
-def _standalone_opening(text: str) -> str:
-    """A lead-in such as 'Similarly' needs a preceding sentence."""
-    return re.sub(
-        r"^(?:for example|for instance|similarly|likewise),\s*(\w)",
-        lambda match: match[1].upper(),
-        text,
-        count=1,
-        flags=re.I,
-    )
+        return result.confirmed(findings, earlier)
+    except InvalidAssistantResponse as error:
+        if isinstance(
+            error, (MalformedAssistantToolResponse, TruncatedAssistantResponse)
+        ):
+            # A long comparison can fail even with a single candidate finding.
+            batches = list(
+                _sibling_batches([("", row["finding"]) for row in earlier], 3200)
+            )
+            if len(batches) > 1:
+                repeated = set()
+                for batch in batches:
+                    repeated.update(
+                        await _check_repeated_findings(
+                            findings, batch, config, request_json
+                        )
+                    )
+                return repeated
+        if len(findings) < 2:
+            raise
+        middle = len(findings) // 2
+        first, second = findings[:middle], findings[middle:]
+        repeated = await _check_repeated_findings(first, earlier, config, request_json)
+        retained = [
+            {"finding": row["text"]} for row in first if row["id"] not in repeated
+        ]
+        return repeated | await _check_repeated_findings(
+            second, earlier + retained, config, request_json
+        )
