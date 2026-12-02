@@ -389,3 +389,66 @@ def test_app_schemas_when_read_then_some_use_references():
     ]
 
     assert {"initial plan", "deep plan", "citation check batch"} <= set(with_references)
+
+
+# --- A stray argument beside "result" -----------------------------------------
+#
+# GPT-4.1 mini sometimes put the plan's "reason" beside "result" instead of
+# inside it. The correction used to say only "invalid_result_tool_arguments";
+# it now names the field and where it goes.
+
+
+def _call(args):
+    return AIMessage(
+        content="", tool_calls=[{"name": "submit_result", "args": args, "id": "tool"}]
+    )
+
+
+@pytest.mark.asyncio
+async def test_request_when_a_field_is_beside_result_then_the_correction_names_it():
+    model, invoke = _model(
+        _call({"result": {"queries": ["bid rotation"]}, "reason": "first gap"}),
+        _call({"result": {"queries": ["bid rotation"], "reason": "first gap"}}),
+    )
+
+    plan = await request_structured_response(
+        model,
+        "Plan the research.",
+        "Plan the next searches.",
+        [],
+        {},
+        research_plans.INITIAL_PLAN,
+        assistant_prompt_templates.get_template("assistant_research_request.j2"),
+        force_tool_choice=True,
+    )
+
+    assert plan.queries == ["bid rotation"]
+    assert plan.reason == "first gap"
+    correction = invoke.await_args.args[0][-1].content
+    assert (
+        "reason is not an argument of submit_result; put it inside result" in correction
+    )
+    assert "invalid_result_tool_arguments" not in correction
+
+
+@pytest.mark.asyncio
+async def test_request_when_result_is_missing_then_the_correction_says_so():
+    model, invoke = _model(_call({"queries": ["bid rotation"]}), _result([1]))
+
+    await _request(model)
+
+    correction = invoke.await_args.args[0][-1].content
+    assert "queries is not an argument of submit_result" in correction
+    assert "missing; put the whole JSON value in result" in correction
+
+
+@pytest.mark.asyncio
+async def test_request_when_another_tool_is_called_then_reported_as_before():
+    wrong_tool = AIMessage(
+        content="",
+        tool_calls=[{"name": "search", "args": {"result": [1]}, "id": "tool"}],
+    )
+    model, invoke = _model(wrong_tool, _result([1]))
+
+    assert await _request(model) == [1]
+    assert "invalid_result_tool_arguments" in invoke.await_args.args[0][-1].content

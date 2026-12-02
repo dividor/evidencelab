@@ -121,13 +121,34 @@ def _stop_reason(response: AIMessage) -> str:
     ).lower()
 
 
+def _misplaced_arguments(arguments: dict) -> list[tuple[tuple, str]]:
+    """Errors for a wrapped result's arguments other than the one ``result``.
+
+    Each names the stray field and where it belongs, so the correction says
+    what to change. Measured with GPT-4.1 mini on the research plan: 1 reply
+    in 30 put the plan's ``reason`` beside ``result`` instead of inside it,
+    and the earlier correction, "invalid_result_tool_arguments", did not say
+    so; in Demo E2E the second reply did the same and the research failed.
+    """
+    errors = [
+        ((key,), f"{key} is not an argument of submit_result; put it inside result")
+        for key in sorted(arguments)
+        if key != "result"
+    ]
+    if "result" not in arguments:
+        errors.append((("result",), "missing; put the whole JSON value in result"))
+    return errors
+
+
 def _result_errors(response: AIMessage, schema: TypeAdapter[_Result], wrapped: bool):
     calls = response.tool_calls
     if response.invalid_tool_calls or len(calls) != 1:
         return None, [((), "expected_one_result_tool_call")]
     call = calls[0]
-    if call["name"] != _RESULT_TOOL or (wrapped and call["args"].keys() != {"result"}):
+    if call["name"] != _RESULT_TOOL:
         return None, [((), "invalid_result_tool_arguments")]
+    if wrapped and (misplaced := _misplaced_arguments(call["args"])):
+        return None, misplaced
     arguments = call["args"]
     try:
         return schema.validate_python(arguments["result"] if wrapped else arguments), []
