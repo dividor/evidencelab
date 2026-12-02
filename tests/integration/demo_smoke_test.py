@@ -136,7 +136,13 @@ def check_assistant_research(combo, auth):
         for query in event["queries"]
     ]
     streams = {query["stream"] for query in searches if query.get("stream")}
-    check("Assistant runs at least two distinct research streams", len(streams) >= 2)
+    phases = [event.get("phase") for event in events if event["type"] == "phase"]
+    errors = [event.get("error") for event in events if event["type"] == "error"]
+    check(
+        "Assistant runs at least two distinct research streams",
+        len(streams) >= 2,
+        f"streams={sorted(streams)}, searches={len(searches)}, errors={errors}",
+    )
     draft, markers, citations = _cited_answer(events)
     check(
         "Assistant completes citation checking and returns a grounded answer",
@@ -145,6 +151,9 @@ def check_assistant_research(combo, auth):
         and bool(draft.strip())
         and bool(markers)
         and markers <= citations,
+        f"stream_completed={_stream_completed(events)}, phases={phases}, "
+        f"errors={errors}, cited={sorted(markers)}, "
+        f"uncited_markers={sorted(markers - citations)}, text starts: {draft[:300]!r}",
     )
 
 
