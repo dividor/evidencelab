@@ -1,3 +1,4 @@
+import { WanderingSpinner } from './WanderingSpinner';
 import React, { useEffect } from 'react';
 import { DocumentsChart } from './documents/DocumentsChart';
 import { useDocumentsState } from './documents/useDocumentsState';
@@ -86,15 +87,7 @@ export const Stats: React.FC<StatsProps> = ({
     if (state.loading) {
         return (
             <div className="statistics-container">
-                <div className="statistics-loading">
-                    <span className="generating-text">
-                        {'Loading analytics ...'.split('').map((char, index) => (
-                            <span key={index} className="wave-char" style={{ animationDelay: `${index * 0.05}s` }}>
-                                {char === ' ' ? '\u00A0' : char}
-                            </span>
-                        ))}
-                    </span>
-                </div>
+                <WanderingSpinner label="Loading analytics" />
             </div>
         );
     }

@@ -67,6 +67,7 @@ from ui.backend.services.ai_daily_limit import (
     ai_daily_limit_handler,
     validate_ai_daily_limit_setting,
 )
+from ui.backend.services.data_source_grants import load_request_grants
 from ui.backend.services.search import (
     RERANK_MODEL,
     get_models,
@@ -190,9 +191,11 @@ async def verify_api_key(request: Request, api_key: str = Depends(api_key_header
 # that strips a path prefix (e.g. nginx /api/ → /).
 ROOT_PATH = os.environ.get("API_ROOT_PATH", "")
 
+# After the key check: hold a signed-in user's request to the data sources
+# their groups were given (services/data_source_grants.py).
 app = FastAPI(
     title="Evidence Lab API",
-    dependencies=[Depends(verify_api_key)],
+    dependencies=[Depends(verify_api_key), Depends(load_request_grants)],
     root_path=ROOT_PATH,
     docs_url="/docs",
     redoc_url="/redoc",
@@ -629,6 +632,7 @@ async def get_facets(
     language: Optional[str] = None,
     data_source: Optional[str] = None,
     q: Optional[str] = None,
+    count_documents: bool = False,
 ):
     search_routes.get_db_for_source = get_db_for_source
     search_routes.get_default_filter_fields = get_default_filter_fields
@@ -642,6 +646,7 @@ async def get_facets(
         language=language,
         data_source=data_source,
         q=q,
+        count_documents=count_documents,
     )
 
 

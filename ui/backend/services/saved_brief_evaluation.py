@@ -12,7 +12,10 @@ from ui.backend.services.brief_experiment_claims import (
     brief_claim_evidence,
     link_assessment_claims,
 )
-from ui.backend.services.brief_grading_errors import brief_grading_error
+from ui.backend.services.brief_grading_errors import (
+    brief_grading_error,
+    section_outcome,
+)
 from ui.backend.services.brief_outline_numbers import outline_numbers
 from ui.backend.services.brief_score_metrics import section_total_score
 from ui.backend.services.brief_template_evaluation import (
@@ -45,7 +48,7 @@ async def version_profiles(session, content, version_time):
     }
 
 
-def section_inputs(content, profiles):
+def section_inputs(content, profiles, writing_guidance=None):
     visible = {s["id"]: s for s in researched_sections(content)}
     sections = content.get("sections", [])
     outline = [
@@ -73,6 +76,7 @@ def section_inputs(content, profiles):
             heading_number=numbers[i],
             child_headings=[s["title"] for s in children],
             outline_headings=[s["title"] for s in outline],
+            writing_guidance=writing_guidance,
             instructions=content.get("instructions"),
             guidance=section.get("guidance") or "",
             target_words=section_word_target(
@@ -129,10 +133,7 @@ async def grade_saved_section(output, position, missing_voice, model):
 
     checks = DEFAULT_BRIEF_EXPECTATIONS
     if not output["written"]:
-        return [
-            dict(**a, not_run=True, message="No section text was saved.")
-            for a in checks
-        ]
+        return [unwritten_check(a) for a in checks]
     graded = iter(
         await grade_template_checks(
             output, [a for a in checks if a["type"] not in reasons], judge
@@ -154,12 +155,23 @@ async def grade_saved_section(output, position, missing_voice, model):
     return ordered
 
 
-def section_result(output, checks, section_id, missing_voice):
-    status = "pass"
-    if any(c.get("passed") is False for c in checks):
-        status = "fail"
-    if not output["written"] or missing_voice or any(c.get("error") for c in checks):
-        status = "error"
+def unwritten_check(assertion):
+    if assertion["type"] == "brief_structure":
+        return {
+            **assertion,
+            "not_run": False,
+            "passed": False,
+            "score": 0.0,
+            "message": "No section text was saved.",
+        }
+    return {**assertion, "not_run": True, "message": "No section text was saved."}
+
+
+def section_status(checks):
+    return section_outcome(checks)
+
+
+def section_result(output, checks, section_id):
     evidence = brief_claim_evidence(output)
     snapshot = {k: v for k, v in output.items() if k != "judge_usage"}
     # The evaluation view reads the numbered excerpts. Viewer coordinates
@@ -172,7 +184,7 @@ def section_result(output, checks, section_id, missing_voice):
         section_id=section_id,
         heading=output["assignment"]["heading"],
         number=output["assignment"]["heading_number"],
-        status=status,
+        status=section_status(checks),
         brief_evidence=evidence,
         actual_output=snapshot,
         assertion_results=(
@@ -184,9 +196,9 @@ def section_result(output, checks, section_id, missing_voice):
 def section_metrics(section):
     """Use the experiment's lowest graded score, excluding inapplicable checks."""
     checks = section["assertion_results"]
+    # A failed section still names any check the system could not grade.
+    error = brief_grading_error(checks)
     if section["status"] == "error":
-        error = brief_grading_error(checks) or next(
-            (c["message"] for c in checks if c.get("not_run")), None
-        )
+        error = error or next((c["message"] for c in checks if c.get("not_run")), None)
         return dict(score=None, error_message=error)
-    return dict(score=section_total_score(section), error_message=None)
+    return dict(score=section_total_score(section), error_message=error)

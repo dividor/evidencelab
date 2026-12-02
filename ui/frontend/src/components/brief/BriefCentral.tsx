@@ -16,10 +16,11 @@ import {
   draftToPayload,
   emptyTemplateDraft,
 } from './BriefTemplateModal';
-import { filterBriefs } from './briefSearch';
-import { BriefListItem, BriefTemplate, VoiceProfile } from './briefTypes';
+import { filterBriefs, filterLibraryItems } from './briefSearch';
+import { BriefListItem, BriefSearchSettingsValues, BriefTemplate, VoiceProfile } from './briefTypes';
 import { CentralTab, UseBriefCentralReturn } from './useBriefCentral';
 import { WanderingSpinner } from '../WanderingSpinner';
+import { SourceSelection } from './briefSources';
 
 /**
  * Brief Central — the Brief tab's landing page. Four tabs: the user's briefs,
@@ -41,6 +42,8 @@ const formatWhen = (iso: string): string => {
 };
 
 const COPY_FAILED = 'Could not copy';
+// The secondary text of a card: a description, a brief's question, a preview.
+const CARD_TEXT = 'bc-card-query';
 
 const TAB_LABELS: Record<CentralTab, (c: UseBriefCentralReturn) => string> = {
   mine: (c) => `Saved Briefs (${c.myBriefs.length})`,
@@ -48,7 +51,13 @@ const TAB_LABELS: Record<CentralTab, (c: UseBriefCentralReturn) => string> = {
   templates: (c) => `Templates (${c.templates.length})`,
   voices: (c) => `Voice & tone (${c.voices.length})`,
   all: () => 'All Briefs (Admin)',
+  allTemplates: () => 'All Templates (Admin)',
+  allVoices: () => 'All Voice & Tone (Admin)',
 };
+
+// The tabs only administrators see: every brief, template and voice & tone
+// profile in the system.
+const ADMIN_TABS: CentralTab[] = ['all', 'allTemplates', 'allVoices'];
 
 interface CardAction {
   label: string;
@@ -127,7 +136,7 @@ const BriefCard: React.FC<{
     <div className="bc-card">
       <button className="bc-card-main" onClick={onOpen}>
         <div className="bc-card-title">{brief.title}</div>
-        {brief.query && <div className="bc-card-query">{brief.query}</div>}
+        {brief.query && <div className={CARD_TEXT}>{brief.query}</div>}
         <div className="bc-card-meta">
           {brief.section_count} sections · {brief.source_count} sources
         </div>
@@ -137,12 +146,19 @@ const BriefCard: React.FC<{
   );
 };
 
-const ownerText = (brief: BriefListItem): string => {
-  const name = brief.owner_name || 'Unknown owner';
-  return brief.owner_email && brief.owner_email !== name ? `${name} (${brief.owner_email})` : name;
+// What an administrators' list says about an item's owner and last change.
+interface Owned {
+  owner_name: string | null;
+  owner_email?: string | null;
+  updated_at: string;
+}
+
+const ownerText = (item: Owned): string => {
+  const name = item.owner_name || 'Unknown owner';
+  return item.owner_email && item.owner_email !== name ? `${name} (${item.owner_email})` : name;
 };
 
-const adminMeta = (brief: BriefListItem): string => `Owner: ${ownerText(brief)} · ${formatWhen(brief.updated_at)}`;
+const adminMeta = (item: Owned): string => `Owner: ${ownerText(item)} · ${formatWhen(item.updated_at)}`;
 
 /** Copy a brief into the user's Saved Briefs, then say so. */
 const useBriefCopy = (central: UseBriefCentralReturn) => {
@@ -189,6 +205,69 @@ const SharedBriefsPanel: React.FC<{
   );
 };
 
+// A search box over a grid of cards, with a count such as "3 of 12 briefs".
+interface SearchableCardsProps<T> {
+  items: T[];
+  filter: (items: T[], search: string) => T[];
+  searchLabel: string;
+  placeholder: string;
+  // What the cards are, in the plural: "briefs", "templates".
+  noun: string;
+  empty: string;
+  children: (item: T) => React.ReactNode;
+}
+
+function SearchableCards<T>({
+  items,
+  filter,
+  searchLabel,
+  placeholder,
+  noun,
+  empty,
+  children,
+}: SearchableCardsProps<T>) {
+  const [search, setSearch] = useState('');
+  const shown = useMemo(() => filter(items, search), [items, search, filter]);
+  return (
+    <>
+      <div className="bc-admin-bar">
+        <input
+          type="search"
+          className="bc-input bc-admin-search"
+          aria-label={searchLabel}
+          placeholder={placeholder}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <span className="bc-admin-count">{shown.length} of {items.length} {noun}</span>
+      </div>
+      <div className="bc-grid">{shown.map(children)}</div>
+      {shown.length === 0 && <div className="bc-empty">{items.length ? `No ${noun} match your search.` : empty}</div>}
+    </>
+  );
+}
+
+const briefsByNameOrOwner = (briefs: BriefListItem[], search: string) => filterBriefs(briefs, search, true);
+const briefsByName = (briefs: BriefListItem[], search: string) => filterBriefs(briefs, search, false);
+
+const SearchableBriefs: React.FC<{
+  briefs: BriefListItem[];
+  includeOwner?: boolean;
+  empty: string;
+  children: (brief: BriefListItem) => React.ReactNode;
+}> = ({ briefs, includeOwner = false, empty, children }) => (
+  <SearchableCards
+    items={briefs}
+    filter={includeOwner ? briefsByNameOrOwner : briefsByName}
+    searchLabel={includeOwner ? 'Search all briefs by name or user' : 'Search saved briefs'}
+    placeholder={includeOwner ? 'Search by brief name or user' : 'Search by brief name'}
+    noun="briefs"
+    empty={empty}
+  >
+    {children}
+  </SearchableCards>
+);
+
 // The administrators' All Briefs tab: every brief in the system, searchable
 // by brief name or owner. Opening someone else's brief is read-only; Copy puts
 // a copy in the admin's own Saved Briefs.
@@ -196,28 +275,12 @@ const AllBriefsPanel: React.FC<{
   central: UseBriefCentralReturn;
   onOpenBrief: (id: string) => void;
 }> = ({ central, onOpenBrief }) => {
-  const [search, setSearch] = useState('');
   const { notice, copy } = useBriefCopy(central);
-  const shown = useMemo(() => filterBriefs(central.allBriefs, search), [central.allBriefs, search]);
-  const empty = central.allBriefs.length ? 'No briefs match your search.' : 'There are no briefs yet.';
   return (
     <>
-      <div className="bc-admin-bar">
-        <input
-          type="search"
-          className="bc-input bc-admin-search"
-          aria-label="Search all briefs by name or user"
-          placeholder="Search by brief name or user"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <span className="bc-admin-count">
-          {shown.length} of {central.allBriefs.length} briefs
-        </span>
-      </div>
       <CopyNotice notice={notice} />
-      <div className="bc-grid">
-        {shown.map((b) => (
+      <SearchableBriefs briefs={central.allBriefs} includeOwner empty="There are no briefs yet.">
+        {(b) => (
           <BriefCard
             key={b.id}
             brief={b}
@@ -226,14 +289,138 @@ const AllBriefsPanel: React.FC<{
             onOpen={() => onOpenBrief(b.id)}
             onCopy={() => copy(b)}
           />
-        ))}
-      </div>
-      {!shown.length && <div className="bc-empty">{empty}</div>}
+        )}
+      </SearchableBriefs>
     </>
   );
 };
 
-// The body under the tab bar: the admin panel for All Briefs, else a card grid.
+/** Copy a template or voice & tone profile into the user's own, then say so. */
+const useLibraryCopy = (
+  central: UseBriefCentralReturn,
+  copyItem: (id: string) => Promise<{ name: string }>,
+  place: string,
+) => {
+  const [notice, setNotice] = useState<string | null>(null);
+  const copy = (id: string) => {
+    setNotice(null);
+    copyItem(id)
+      .then((created) => setNotice(`Copied to your ${place} as “${created.name}”.`))
+      .catch((e) => central.setError(e instanceof Error ? `${COPY_FAILED}: ${e.message}` : COPY_FAILED));
+  };
+  return { notice, copy };
+};
+
+// A card in an administrators' library list: the item, who owns it, and Copy.
+// Editing, sharing and deleting stay with the owner, so they are not offered.
+const AdminLibraryCard: React.FC<{
+  name: string;
+  description: string | null;
+  meta: string;
+  copyTitle: string;
+  onCopy: () => void;
+  children: React.ReactNode;
+}> = ({ name, description, meta, copyTitle, onCopy, children }) => (
+  <div className="bc-card">
+    <div className="bc-card-main bc-card-static">
+      <div className="bc-card-title">{name}</div>
+      {description && <div className={CARD_TEXT}>{description}</div>}
+      {children}
+    </div>
+    <CardFoot
+      meta={meta}
+      actions={[{ label: 'Copy', title: copyTitle, icon: <IconCopy size={12} />, onClick: onCopy }]}
+    />
+  </div>
+);
+
+// The administrators' All Templates tab: every template in the system,
+// searchable by template name or owner. Copy puts a copy in the admin's own
+// Templates, with copies of the voices it uses that the admin was never given.
+const AllTemplatesPanel: React.FC<{ central: UseBriefCentralReturn }> = ({ central }) => {
+  const { notice, copy } = useLibraryCopy(
+    central,
+    async (id) => {
+      const created = await central.copyTemplate(id);
+      // The copy may have brought voices with it.
+      void central.refreshVoices();
+      return created;
+    },
+    'Templates',
+  );
+  return (
+    <>
+      <CopyNotice notice={notice} />
+      <SearchableCards
+        items={central.allTemplates}
+        filter={filterLibraryItems}
+        searchLabel="Search all templates by name or user"
+        placeholder="Search by template name or user"
+        noun="templates"
+        empty="There are no templates yet."
+      >
+        {(t) => (
+          <AdminLibraryCard
+            key={t.id}
+            name={t.name}
+            description={t.description}
+            meta={adminMeta(t)}
+            copyTitle="Copy this template into your own Templates"
+            onCopy={() => copy(t.id)}
+          >
+            <div className="bc-template-headings">
+              {t.headings.map((h, i) => (
+                <div key={i} className={`bc-heading-row${h.sub ? ' bc-heading-sub' : ''}`}>
+                  <span className="bc-heading-num">{h.num}</span>
+                  <span>{h.title}</span>
+                  {h.has_prompt && <span className="bc-prompt-mark">prompt</span>}
+                </div>
+              ))}
+            </div>
+            <div className={CARD_TEXT}>{t.note}</div>
+          </AdminLibraryCard>
+        )}
+      </SearchableCards>
+    </>
+  );
+};
+
+// The administrators' All Voice & Tone tab: every profile in the system,
+// searchable by profile name or owner. Copy puts a copy in the admin's own.
+const AllVoicesPanel: React.FC<{ central: UseBriefCentralReturn }> = ({ central }) => {
+  const { notice, copy } = useLibraryCopy(central, central.copyVoice, 'Voice & tone profiles');
+  return (
+    <>
+      <CopyNotice notice={notice} />
+      <SearchableCards
+        items={central.allVoices}
+        filter={filterLibraryItems}
+        searchLabel="Search all voice & tone profiles by name or user"
+        placeholder="Search by profile name or user"
+        noun="profiles"
+        empty="There are no voice & tone profiles yet."
+      >
+        {(v) => (
+          <AdminLibraryCard
+            key={v.id}
+            name={v.name}
+            description={v.description}
+            meta={adminMeta(v)}
+            copyTitle="Copy this profile into your own Voice & tone profiles"
+            onCopy={() => copy(v.id)}
+          >
+            <div className="bc-inline-panel">
+              <div className="bc-kicker">Style instructions</div>
+              <div className={CARD_TEXT}>{v.instructions_opening}</div>
+            </div>
+          </AdminLibraryCard>
+        )}
+      </SearchableCards>
+    </>
+  );
+};
+
+// The body under the tab bar: an admin panel for the "All …" tabs, else a card grid.
 const CentralTabBody: React.FC<{
   central: UseBriefCentralReturn;
   onOpenBrief: (id: string) => void;
@@ -241,6 +428,8 @@ const CentralTabBody: React.FC<{
 }> = ({ central, onOpenBrief, grid }) => {
   if (central.loading) return <WanderingSpinner />;
   if (central.tab === 'all') return <AllBriefsPanel central={central} onOpenBrief={onOpenBrief} />;
+  if (central.tab === 'allTemplates') return <AllTemplatesPanel central={central} />;
+  if (central.tab === 'allVoices') return <AllVoicesPanel central={central} />;
   if (central.tab === 'shared') return <SharedBriefsPanel central={central} onOpenBrief={onOpenBrief} />;
   return <div className="bc-grid">{grid(central.tab)}</div>;
 };
@@ -316,7 +505,7 @@ const TemplateCard: React.FC<{ template: BriefTemplate } & LibraryActions> = ({
   <div className="bc-card">
     <div className="bc-card-main bc-card-static">
       <div className="bc-card-title">{template.name}</div>
-      {template.description && <div className="bc-card-query">{template.description}</div>}
+      {template.description && <div className={CARD_TEXT}>{template.description}</div>}
       <div className="bc-template-headings">
         {numberHeadings(template.headings).map((h, i) => (
           <div key={i} className={`bc-heading-row${h.sub ? ' bc-heading-sub' : ''}`}>
@@ -335,10 +524,10 @@ const VoiceCard: React.FC<{ voice: VoiceProfile } & LibraryActions> = ({ voice, 
   <div className="bc-card">
     <div className="bc-card-main bc-card-static">
       <div className="bc-card-title">{voice.name}</div>
-      {voice.description && <div className="bc-card-query">{voice.description}</div>}
+      {voice.description && <div className={CARD_TEXT}>{voice.description}</div>}
       <div className="bc-inline-panel">
         <div className="bc-kicker">Style instructions</div>
-        <div className="bc-card-query">
+        <div className={CARD_TEXT}>
           {voice.instructions.length > 180
             ? `${voice.instructions.slice(0, 180)}…`
             : voice.instructions}
@@ -355,6 +544,12 @@ interface BriefCentralProps {
   onCreateBrief: (args: NewBriefSubmit) => void;
   // The team's default section length for a new brief (null = no target).
   defaultTargetWords?: number | null;
+  // The library a new brief's sources filter (signed-in briefs only).
+  sourcesDataSource?: string | null;
+  // The filters set on the Search page, offered for a new brief's sources.
+  searchSelection?: SourceSelection | null;
+  // The Search page's settings: a new brief starts from them.
+  searchPageSettings?: BriefSearchSettingsValues | null;
 }
 
 export const BriefCentral: React.FC<BriefCentralProps> = ({
@@ -362,6 +557,9 @@ export const BriefCentral: React.FC<BriefCentralProps> = ({
   onOpenBrief,
   onCreateBrief,
   defaultTargetWords,
+  sourcesDataSource,
+  searchSelection,
+  searchPageSettings,
 }) => {
   const [modal, setModal] = useState<'new' | 'template' | 'voice' | 'share' | 'library-share' | null>(
     null,
@@ -394,21 +592,6 @@ export const BriefCentral: React.FC<BriefCentralProps> = ({
   };
 
   const gridFor = (tab: CentralTab): React.ReactNode => {
-    if (tab === 'mine') {
-      return central.myBriefs.map((b) => (
-        <BriefCard
-          key={b.id}
-          brief={b}
-          meta={briefMeta(b, central.voiceById(b.voice_profile_id)?.name || null, false)}
-          onOpen={() => onOpenBrief(b.id)}
-          onShare={() => {
-            setShareBrief(b);
-            setModal('share');
-          }}
-          onDelete={() => void central.removeBrief(b.id).catch(() => undefined)}
-        />
-      ));
-    }
     if (tab === 'templates') {
       return (
         <>
@@ -487,7 +670,7 @@ export const BriefCentral: React.FC<BriefCentralProps> = ({
 
       <div className="bc-tabs" role="tablist">
         {(Object.keys(TAB_LABELS) as CentralTab[])
-          .filter((t) => t !== 'all' || central.isAdmin)
+          .filter((t) => central.isAdmin || !ADMIN_TABS.includes(t))
           .map((t) => (
           <button
             key={t}
@@ -501,9 +684,24 @@ export const BriefCentral: React.FC<BriefCentralProps> = ({
         ))}
       </div>
 
-      <CentralTabBody central={central} onOpenBrief={onOpenBrief} grid={gridFor} />
-      {!central.loading && central.tab === 'mine' && central.myBriefs.length === 0 && (
-        <div className="bc-empty">No briefs yet — create your first with “New brief”.</div>
+      {!central.loading && central.tab === 'mine' ? (
+        <SearchableBriefs briefs={central.myBriefs} empty="No briefs yet — create your first with “New brief”.">
+          {(b) => (
+            <BriefCard
+              key={b.id}
+              brief={b}
+              meta={briefMeta(b, central.voiceById(b.voice_profile_id)?.name || null, false)}
+              onOpen={() => onOpenBrief(b.id)}
+              onShare={() => {
+                setShareBrief(b);
+                setModal('share');
+              }}
+              onDelete={() => void central.removeBrief(b.id).catch(() => undefined)}
+            />
+          )}
+        </SearchableBriefs>
+      ) : (
+        <CentralTabBody central={central} onOpenBrief={onOpenBrief} grid={gridFor} />
       )}
       {!central.loading && central.tab === 'shared' && central.sharedBriefs.length === 0 && (
         <div className="bc-empty">Nothing has been shared with you yet.</div>
@@ -515,6 +713,9 @@ export const BriefCentral: React.FC<BriefCentralProps> = ({
           voices={central.voices}
           initialTemplateId={newTemplateId}
           defaultTargetWords={defaultTargetWords}
+          sourcesDataSource={sourcesDataSource}
+          searchSelection={searchSelection}
+          searchPageSettings={searchPageSettings}
           onSubmit={submitNew}
           onClose={() => setModal(null)}
         />

@@ -142,6 +142,10 @@ BRIEF_SETTING_FIELDS = (
     "voiceId",
     "targetWords",
     "instructions",
+    # The brief's sources (search filters); see brief_sources.
+    "sourceFilters",
+    # The brief's search and content settings; see brief_search_settings.
+    "searchSettings",
 )
 
 
@@ -204,8 +208,8 @@ def strip_leading_title(markdown: str, title: str) -> str:
     """Drop a leading title line the model repeated above its prose.
 
     The brief renders the section's own (editable) heading above the text,
-    so a first line that is a markdown heading, or simply repeats the title,
-    is removed together with the blank lines that followed it.
+    so remove the first line only when it repeats that title. A different
+    heading belongs to the section body.
     """
     lines = (markdown or "").replace("\r\n", "\n").split("\n")
     i = 0
@@ -214,11 +218,10 @@ def strip_leading_title(markdown: str, title: str) -> str:
     if i >= len(lines):
         return markdown
     first = lines[i]
-    is_heading = re.match(r"^#{1,6}\s+", first) is not None
     repeats = bool(title) and _normalise_heading_line(first) == _normalise_heading_line(
         title
     )
-    if not is_heading and not repeats:
+    if not repeats:
         return markdown
     i += 1
     while i < len(lines) and not lines[i].strip():

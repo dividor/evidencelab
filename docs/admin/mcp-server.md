@@ -136,9 +136,12 @@ local app its sandbox origin. If the bridge connects to an HTTPS deployment,
 strip `_meta.ui.domain` from its UI resource responses before forwarding them
 to Claude Desktop.
 
-When the user module is enabled, signed-in MCP users must have access to the
-requested data source through Group Settings for Search and Heatmapper.
-Server and managed API keys retain access to the configured data sources.
+When the user module is enabled, a signed-in MCP or A2A user can use only the
+data sources their groups have under **Dataset Access** (Admin → Groups). Every
+tool applies this: search, document details, the assistant and the heatmap.
+Any other data source gets the error "You don't have access to this data
+source". See [Managing Groups](user-administration.md#managing-groups).
+Server and managed API keys keep access to every configured data source.
 Each heatmap and each selected-cell call adds an entry to the MCP audit log.
 Hosts that support app-only tool visibility show `heatmap_cell` to the app.
 

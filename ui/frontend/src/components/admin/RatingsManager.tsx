@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import axios from 'axios';
@@ -1188,7 +1189,7 @@ const RatingsManager: React.FC = () => {
       </p>
 
       {loading ? (
-        <div className="admin-loading">Loading ratings...</div>
+        <WanderingSpinner label="Loading ratings" />
       ) : (
         <>
           <div style={{ overflowX: 'auto' }}>

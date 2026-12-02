@@ -1,3 +1,4 @@
+import { WanderingSpinner } from './WanderingSpinner';
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../config';
@@ -54,7 +55,7 @@ const SavedResearchModal: React.FC<SavedResearchModalProps> = ({ onClose, onLoad
           <button className="modal-close" onClick={onClose}>&times;</button>
         </div>
         <div className="modal-body">
-          {loading && <p className="text-muted">Loading saved research...</p>}
+          {loading && <WanderingSpinner label="Loading saved research" compact />}
           {!loading && research.length === 0 && (
             <p className="text-muted">No saved research yet.</p>
           )}

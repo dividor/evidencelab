@@ -1,0 +1,12 @@
+{% macro contents(draft) -%}
+{% set state = namespace(paragraph=0) -%}
+{% for block in draft.strip().split('\n\n') if block.strip() -%}
+{% if block.lstrip().startswith('#') -%}
+{{ block.strip() }}
+{% set state.paragraph = 0 -%}
+{% else -%}
+{% set state.paragraph = state.paragraph + 1 -%}
+Paragraph {{ state.paragraph }} begins {{ block.lstrip('> ').split()[:9] | join(' ') | tojson }}
+{% endif -%}
+{% endfor -%}
+{% endmacro %}

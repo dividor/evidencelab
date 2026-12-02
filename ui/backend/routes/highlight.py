@@ -1,7 +1,6 @@
 import asyncio
 import json
 import re
-import uuid
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
 
@@ -45,33 +44,16 @@ _highlight_cache: Dict[Any, Any] = {}
 def _record_highlight_usage(
     usage: Dict[str, Any], request: UnifiedHighlightRequest, user: Any
 ) -> None:
-    """Accumulate semantic-highlight LLM usage onto a per-search activity row.
+    """Add a highlight call's LLM usage to its owner's total for the day.
 
-    Highlight calls fire once per viewed document, so instead of one row per
-    call the usage accumulates onto a single ``highlight`` row derived from
-    the originating search's id. Without a search context each call records
-    its own row (the usage is never dropped).
-
-    Monitoring only: scheduled as a background task, so it adds no latency
-    to — and can never fail — the highlight response.
+    Highlight calls fire once per viewed passage, so no call gets an activity
+    row of its own (see ``highlight_usage``).
     """
     try:
-        from ui.backend.services.usage_recorder import schedule_llm_usage_recording
+        from ui.backend.services.highlight_usage import record_highlight_usage
 
-        search_id = None
-        if request.search_id:
-            # Deterministic sibling id of the search row, so all highlight
-            # calls for one search share one 'highlight' activity row.
-            search_id = uuid.uuid5(uuid.NAMESPACE_URL, f"highlight:{request.search_id}")
-        schedule_llm_usage_recording(
-            usage=usage,
-            activity_type="highlight",
-            query=request.query,
-            # getattr: direct handler calls (tests) receive the Depends sentinel.
-            user_id=getattr(user, "id", None),
-            session_id=request.session_id,
-            search_id=search_id,
-        )
+        # getattr: direct handler calls (tests) receive the Depends sentinel.
+        record_highlight_usage(usage, getattr(user, "id", None), request.session_id)
     except Exception:
         logger.warning("Failed to record highlight usage", exc_info=True)
 
