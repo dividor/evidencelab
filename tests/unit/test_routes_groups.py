@@ -21,6 +21,7 @@ from ui.backend.routes.groups import (
     create_group,
     delete_group,
     get_group,
+    get_summary_defaults,
     list_datasource_keys,
     list_group_members,
     list_groups,
@@ -28,6 +29,15 @@ from ui.backend.routes.groups import (
     set_group_datasources,
     update_group,
 )
+from ui.backend.services.llm_service import render_prompt
+
+
+def test_summary_defaults_match_the_prompt_used_for_search():
+    default_prompt = get_summary_defaults()["systemPrompt"]
+
+    assert default_prompt.strip()
+    assert default_prompt in render_prompt(query="school feeding", results=[])
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -278,6 +288,38 @@ class TestUpdateGroup:
         ok = GroupUpdate(search_settings={"summaryModel": "nova-pro"})
         await update_group(group_id=group.id, body=ok, admin=admin, session=session)
         assert group.search_settings == {"summaryModel": "nova-pro"}
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    @pytest.mark.parametrize("setting", [True, False])
+    async def test_update_when_impact_setting_is_boolean_saves_it(self, setting):
+        group = _make_group(name="Analysts")
+        session = _make_session()
+        session.execute.side_effect = [
+            _scalars_result([group]),
+            _scalars_result([]),
+            _scalars_result([]),
+        ]
+        body = GroupUpdate(search_settings={"personalEnvironmentalImpact": setting})
+
+        await update_group(group.id, body, _make_admin(), session)
+
+        assert group.search_settings == {"personalEnvironmentalImpact": setting}
+        session.commit.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    async def test_update_when_impact_setting_is_not_boolean_rejects_it(self):
+        group = _make_group(name="Analysts")
+        session = _make_session()
+        session.execute.return_value = _scalars_result([group])
+        body = GroupUpdate(search_settings={"personalEnvironmentalImpact": "false"})
+
+        with pytest.raises(HTTPException) as exc:
+            await update_group(group.id, body, _make_admin(), session)
+
+        assert exc.value.status_code == 422
+        session.commit.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_updates_description(self):

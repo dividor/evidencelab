@@ -203,7 +203,7 @@ jobs:
       # Step 6: Smoke tests
       # ----------------------------------------------------------------
       - name: Run smoke tests
-        run: python tests/integration/demo_smoke_test.py
+        run: python -m tests.integration.demo_smoke_test
         env:
           API_URL: http://localhost:8000
           MCP_URL: http://localhost:8001
@@ -213,9 +213,17 @@ jobs:
       # ----------------------------------------------------------------
       # Diagnostics on failure
       # ----------------------------------------------------------------
+      # The job log shows the last 200 lines of each service; the artifact
+      # below keeps every line, so a failure early in the run still shows
+      # its cause.
       - name: Dump service logs
         if: failure()
-        run: docker compose logs --tail=200
+        run: |
+          mkdir -p /tmp/demo-e2e-logs
+          for service in $(docker compose ps --all --services); do
+            docker compose logs --no-color "$service" > "/tmp/demo-e2e-logs/$service.log"
+          done
+          docker compose logs --tail=200
 
       - name: Upload service logs
         if: failure()

@@ -459,13 +459,32 @@ async def test_search_endpoint(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_search_facet_values(monkeypatch):
-    monkeypatch.setattr(
-        main_module, "search_facet_values", lambda **kwargs: ["Org1", "Org2"]
-    )
+    db = _make_db_mock()
+    looked_up = []
+    searched = []
+
+    def fake_get_db(source):
+        looked_up.append(source)
+        return db
+
+    def fake_values(**kwargs):
+        searched.append(kwargs)
+        return ["Org1", "Org2"]
+
+    monkeypatch.setattr(main_module, "get_db_for_source", fake_get_db)
+    monkeypatch.setattr(main_module, "search_facet_values", fake_values)
     result = await main_module.search_facet_values_endpoint(
-        _make_request(path="/search/facet-values"), field="organization", q="org"
+        _make_request(path="/search/facet-values"),
+        field="organization",
+        q="org",
+        data_source="uneg",
     )
     assert result == ["Org1", "Org2"]
+    # The data source is looked up through get_db_for_source, which checks the
+    # user may use it, and that client is the one searched.
+    assert looked_up == ["uneg"]
+    assert searched[0]["db"] is db
+    assert searched[0]["data_source"] == "uneg"
 
 
 @pytest.mark.asyncio
@@ -515,8 +534,10 @@ async def test_get_facets(monkeypatch):
         language=None,
         data_source=None,
         q=None,
+        count_documents=False,
     )
     assert result.facets["organization"][0].value == "OrgA"
+    assert result.matching_documents is None
 
 
 @pytest.mark.asyncio
@@ -1023,6 +1044,34 @@ def test_language_facets_map_codes_to_full_names():
     assert lang_values["French"] == 10
     # Unknown codes pass through unchanged
     assert lang_values["Unknown"] == 3
+
+
+@pytest.mark.unit
+def test_search_results_omit_nested_system_storage_copies():
+    from ui.backend.routes.search import _build_search_results
+
+    archived = {"sys_data": {"sys_full_summary": "Old summary"}}
+    system_data = {"sys_parsed_folder": "parsed/report", "sys_data": archived}
+    document = {
+        "map_title": "Release checklist",
+        "sys_data": system_data,
+        "src_doc_raw_metadata": {"Archive type": "Checklist"},
+    }
+    hit = SimpleNamespace(id="chunk-1", payload={"doc_id": "doc-1"}, score=0.7)
+    result = _build_search_results(
+        [hit],
+        {"doc-1": document},
+        {"chunk-1": {"sys_text": "Check approvals before release."}},
+        "test",
+        20,
+        0,
+    )[0]
+
+    assert result.title == "Release checklist"
+    assert result.text == "Check approvals before release."
+    assert result.metadata["sys_data"] == {"sys_parsed_folder": "parsed/report"}
+    assert result.metadata["src_archive_type"] == "Checklist"
+    assert document["sys_data"]["sys_data"] is archived
 
 
 @pytest.mark.asyncio

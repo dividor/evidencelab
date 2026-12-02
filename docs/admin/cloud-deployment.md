@@ -8,7 +8,7 @@ Evidence Lab runs as a set of containers. On one machine, Docker Compose runs th
 
 This page describes that layout and its settings, with tested example deployments for AWS, Azure and Google Cloud.
 
-**On this page**
+**What this guide covers**
 
 | Section | What it covers |
 |---|---|
@@ -128,13 +128,14 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | embedding | ECS service on Fargate (arm64), `michaelf34/infinity:0.0.70` | 1 task, 1 vCPU and 4 GB, always running |
 | migrate | ECS task on Fargate, run by the deploy script before the services start | 0.5 vCPU, 1 GB |
 | pipeline | ECS task on Fargate, run when you ingest documents | 4 vCPU, 16 GB |
-| Postgres | Amazon RDS for PostgreSQL 17 (`db_engine_version`), Multi-AZ and encrypted. RDS keeps the password in Secrets Manager. | db.t4g.medium, 50 GB storage, 7 days of backups |
+| Postgres | Amazon RDS for PostgreSQL 17 (`db_engine_version`), Multi-AZ and encrypted, with its own parameter group (see [Database size, settings and alerts](#database-size-settings-and-alerts)). RDS keeps the password in Secrets Manager. | db.t4g.medium (4 GB of memory; db.t4g.small, 2 GB, is the smallest accepted), 50 GB storage, 7 days of backups |
 | Qdrant | Qdrant 1.18.3 on an EC2 instance in a private subnet, or your Qdrant Cloud cluster if you set `qdrant_url` | t4g.medium, 30 GB disk |
 | Redis | Amazon ElastiCache (Valkey, compatible with Redis), encrypted in transit | cache.t4g.micro |
 | Documents and page images | Amazon EFS, mounted at `/app/data` | Elastic throughput |
 | Web app image | Amazon ECR repository `<name>/ui` | — |
 | Keys and passwords | AWS Secrets Manager: `<name>/app` holds the generated keys, `<name>/providers` any model provider keys | — |
-| Model access | An IAM task role for the api, mcp, pipeline and migrate containers, allowed to call only the Amazon Bedrock models `config.json` lists | — |
+| Model access | An IAM task role for the api, mcp, pipeline and migrate containers, allowed to call only the Amazon Bedrock models `config.json` lists, only in the regions the app calls them in, and only from the NAT gateway's address | — |
+| Bedrock call log | Amazon Bedrock's model invocation logging, in each region the app calls Bedrock in: who called which model, and how many tokens, without the text (`bedrock_call_log`) | Kept 365 days |
 | Logs | Amazon CloudWatch Logs, one log group per service, `/ecs/<name>/<service>` | 30 days |
 | Backups | AWS Backup: a vault and plan named `<name>` backing up Postgres, the EFS file share and Qdrant's instance | Weekly, kept 35 days |
 | Data transfer | A private S3 bucket `<name>-transfer-…` and a restore task with its own role, for moving existing data in | Uploads deleted after 30 days |
@@ -168,6 +169,43 @@ The api, mcp and embedding services register their addresses in a private DNS na
 | api, mcp, pipeline, migrate | `AWS_REGION` | The deployment's region, used for Amazon Bedrock calls |
 
 `config.json` is too large for a container setting. It travels compressed, and each container writes it to `/app/config.json` when it starts.
+
+### Database size, settings and alerts
+
+**Size.** The database needs at least 2 GB of memory. `db_instance_class` is `db.t4g.medium` (4 GB) by default. The template refuses the micro and nano classes, which have 1 GB or less: Terraform stops with an error that names `db.t4g.small` (2 GB) as the smallest size it accepts. A database with 1 GB ran out of memory, used its disk as memory (swap), and then refused new connections, so the site stopped working until the database was restarted.
+
+**Connections nobody uses.** The database has its own parameter group, named `<name>-` and a number, with these settings:
+
+| Setting | Value | What it does |
+|---|---|---|
+| `tcp_keepalives_idle`, `tcp_keepalives_interval`, `tcp_keepalives_count` | 60 seconds, 10 seconds, 6 | The server checks a connection that has been silent for a minute, every 10 seconds, and closes it after 6 checks go unanswered. A connection left by a container that stopped or lost its network is closed within about 2 minutes, and its memory freed. |
+| `idle_in_transaction_session_timeout` | 10 minutes (`db_idle_in_transaction_timeout_minutes`) | Ends a session that opened a transaction and then sent nothing for that long, so a stuck client can't hold a connection for good. The research assistant keeps a transaction open while it writes an answer, and saves the conversation at the end, so a much shorter limit would lose long answers from the conversation history. `0` turns the limit off. |
+
+`max_connections` is left to RDS, which sets it from the instance's memory. There is no limit on how long one statement may run (`statement_timeout`), because migrations and restores run long statements.
+
+**One restart after upgrading.** A new deployment's database starts with the parameter group. An existing database moves to it on the next deploy, but AWS applies a newly attached group's settings only after the database restarts ([AWS: Associating a DB parameter group](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithParamGroups.Associating.html)). Until then the group shows as `pending-reboot`. Restart the database once, at a quiet time. The site can't reach the database while it restarts.
+
+```bash
+aws rds reboot-db-instance --region <region> --db-instance-identifier <name>
+aws rds describe-db-instances --region <region> --db-instance-identifier <name> \
+  --query 'DBInstances[0].DBParameterGroups'
+```
+
+The second command should then show `in-sync`. Later changes to `db_idle_in_transaction_timeout_minutes` apply without a restart, because all four settings are dynamic ([AWS: RDS for PostgreSQL parameters](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Parameters.html)).
+
+**After a major version upgrade** of an existing database (for example from 17 to 18 in the AWS console), set `db_engine_version` to the new version before the next deploy. A parameter group is made for one major version, so the deploy makes a new one for the new version, moves the database to it and deletes the old one. Then restart the database once more, as above.
+
+**Email alerts.** With `alert_emails` set (see [Limiting and watching AI use](#limiting-and-watching-ai-use)), three CloudWatch alarms watch the database and email the same addresses:
+
+| Alarm | Sends an email when | Setting (default) |
+|---|---|---|
+| `<name> database low on memory` | Free memory (`FreeableMemory`) stays below the level for 15 minutes | `db_alarm_free_memory_mb` (512 MB) |
+| `<name> database using swap` | Swap, disk used as memory (`SwapUsage`), stays above the level for 15 minutes | `db_alarm_swap_mb` (256 MB) |
+| `<name> database connections near the limit` | The number of connections (`DatabaseConnections`) stays above the level for 5 minutes | `db_alarm_connections` (150) |
+
+- **Why these levels.** AWS suggests keeping a quarter of a database's memory free, and 512 MB is a quarter of db.t4g.small's 2 GB. The 1 GB database above had 70 MB free and 1 GB of swap the day before it stopped, past both levels.
+- **The connections level depends on the size.** Postgres refuses new connections beyond `max_connections`. RDS sets it to the instance's memory in bytes divided by 9,531,392: at most 225 on db.t4g.small and 450 on db.t4g.medium, and a little less in practice, because RDS keeps some memory for itself. On a bigger instance, set `db_alarm_connections` to about 90% of what `SHOW max_connections` returns.
+- **What to do.** The email names the setting that holds its level. Look in `pg_stat_activity` for heavy or long queries and for clients holding many connections, or choose a bigger `db_instance_class`.
 
 ### Deploying the AWS demo
 
@@ -223,6 +261,8 @@ If your AWS account is on the Free plan, check you removed the `#` from the `qdr
 ```
 db_backup_retention_days = 1
 ```
+
+AWS's Free plan lists only the micro database sizes as free, and the template refuses those as too small (see [Database size, settings and alerts](#database-size-settings-and-alerts)). If the Free plan refuses `db.t4g.small`, upgrade the account to the Paid plan.
 
 **5. Check the Bedrock models.** The demo uses the **AWS Bedrock** models in `config.json`: Titan Text Embeddings V2, Amazon Nova 2 Lite and Amazon Rerank 1.0. No model keys are needed, because the containers call Bedrock with their task role. Check your region offers the first two:
 
@@ -284,7 +324,7 @@ To start from another Evidence Lab installation's data (another cloud, or a Dock
 - **An archive of the data source's folder**, the folder named after its `data_subdir` inside the data folder (`/app/data`). Make it on the old host so it holds that one folder:
 
 ```bash
-tar -C <data folder> -czf wfp-data.tar.gz wfp
+tar -C <data folder> -czf reports-data.tar.gz reports
 ```
 
 The Qdrant index does not come across: the restore empties the data source's search index, and the pipeline rebuilds it with this deployment's embedding model, without parsing, summarising or tagging again.
@@ -294,7 +334,7 @@ The Qdrant index does not come across: the restore empties the data source's sea
 ```bash
 bucket="$(terraform -chdir=deploy/aws output -raw transfer_bucket)"
 aws s3 cp postgres-evidencelab.sql.gz "s3://$bucket/"
-aws s3 cp wfp-data.tar.gz "s3://$bucket/"
+aws s3 cp reports-data.tar.gz "s3://$bucket/"
 ```
 
 2. Check what the export holds. This changes nothing:
@@ -308,7 +348,7 @@ It lists the export's tables and row counts, its extensions, and the roles its o
 3. Load them. You confirm by typing the database's name:
 
 ```bash
-deploy/aws/scripts/restore-data.sh restore postgres-evidencelab.sql.gz wfp-data.tar.gz wfp
+deploy/aws/scripts/restore-data.sh restore postgres-evidencelab.sql.gz reports-data.tar.gz reports
 ```
 
 The restore task unpacks the archive onto the file share (links the old machine wrote as its own absolute paths into the folder, such as the parsed folders' links to their original files, are made to point at the same files here; any other absolute link stops the restore), loads the export into a new database in one transaction that stops at the first error, and only then swaps it in. The previous database is kept, renamed `evidencelab_before_<time>` and closed to connections, so nothing is lost if the load fails. The script then runs the migrations, empties the data source's search index and marks its documents for indexing.
@@ -316,7 +356,7 @@ The restore task unpacks the archive onto the file share (links the old machine 
 4. Rebuild the search index, a few documents first:
 
 ```bash
-deploy/aws/scripts/run-task.sh pipeline python -m pipeline.orchestrator --data-source wfp \
+deploy/aws/scripts/run-task.sh pipeline python -m pipeline.orchestrator --data-source reports \
   --skip-download --skip-scan --skip-parse --skip-summarize --skip-tag --num-records 5
 ```
 
@@ -329,7 +369,7 @@ Only the restore task can read the transfer bucket, and it can write only under 
 To keep a copy of a deployment's data, or to load it into another deployment (for example a production site filled from a checked test site), dump it to the transfer bucket. This is the cloud counterpart of the Docker host's `dump_postgres.py` and `dump_qdrant.py` ([Database Maintenance](database-maintenance.md)), which need direct access to the database and Qdrant. Unlike the scheduled AWS Backup restore points, which stay in the account and are deleted with the deployment, a dump is a set of files you keep and can load anywhere:
 
 ```bash
-deploy/aws/scripts/dump-data.sh wfp
+deploy/aws/scripts/dump-data.sh reports
 ```
 
 The restore task writes, under `dumps/<UTC time>/` in the transfer bucket:
@@ -452,7 +492,12 @@ Terraform's own tests check these settings, but they have not yet been tried on 
 
 ### Limiting and watching AI use
 
-**Only the models in `config.json`.** The containers' task role may call only the Amazon Bedrock models `config.json` offers: the `aws_bedrock` entries of `supported_llms`, `supported_embedding_models` and `supported_rerank_models`. A changed setting or a script running as the role can't call any other model, so it can't run up a bill on a pricier one. A cross-region inference profile, such as `eu.amazon.nova-2-lite-v1:0`, allows the profile and its base model in every region it routes to. To use another Bedrock model, add it to `config.json` and deploy. Every model in `supported_llms` can be chosen per group in Group Settings > LLMs, so the role may call each of them: list only the models you're willing to pay for, and give each its own entry in `bedrock_alarms`. A `config.json` with no Bedrock model gives the role no Bedrock permission at all.
+**Only the models in `config.json`, only from the deployment.** The containers' task role may call only the Amazon Bedrock models `config.json` offers: the `aws_bedrock` entries of `supported_llms`, `supported_embedding_models` and `supported_rerank_models`. A changed setting or a script running as the role can't call any other model, so it can't run up a bill on a pricier one. To use another Bedrock model, add it to `config.json` and deploy. Every model in `supported_llms` can be chosen per group in Group Settings > LLMs, so the role may call each of them: list only the models you're willing to pay for. A `config.json` with no Bedrock model gives the role no Bedrock permission at all.
+
+The role is also limited in where it works:
+
+- **Only from the deployment's own address.** Every container reaches AWS through the NAT gateway, which has one fixed public address. The role may call Bedrock only from that address, so a copy of its credentials used anywhere else is refused.
+- **Only in the regions the app calls.** Chat and embedding models are allowed in the deployment's region, and a rerank model in its `region`. A cross-region inference profile, such as `us.amazon.nova-2-lite-v1:0`, is allowed in the deployment's region. Its base model is allowed in every region the profile may send a request to, but only for requests that came through the profile. So nobody can call a model directly in a region the alarms below don't watch.
 
 **Email alerts on Bedrock use.** Set the addresses and, for each model, a level for a rolling hour:
 
@@ -460,15 +505,15 @@ Terraform's own tests check these settings, but they have not yet been tried on 
 alert_emails = ["ops@example.org"]
 
 bedrock_alarms = {
-  "eu.amazon.nova-2-lite-v1:0"   = { input_tokens_per_hour = 2000000, output_tokens_per_hour = 300000 }
+  "us.amazon.nova-2-lite-v1:0"   = { input_tokens_per_hour = 2000000, output_tokens_per_hour = 300000 }
   "amazon.titan-embed-text-v2:0" = { input_tokens_per_hour = 50000000 }
-  "amazon.rerank-v1:0"           = { region = "eu-central-1", invocations_per_hour = 5000 }
+  "amazon.rerank-v1:0"           = { region = "us-west-2", invocations_per_hour = 5000 }
 }
 ```
 
 | Setting | Default | What it does |
 |---|---|---|
-| `alert_emails` | `[]` | Addresses subscribed to an SNS topic named `<name>-alerts`, made in the deployment's region and in any other region an alarm watches. Each address must confirm AWS's email for each topic within 48 hours, or no alert reaches it: see [Confirming the alert emails](#confirming-the-alert-emails). |
+| `alert_emails` | `[]` | Addresses subscribed to an SNS topic named `<name>-alerts`, made in the deployment's region and in any other region an alarm watches. Each address must confirm AWS's email for each topic within 48 hours, or no alert reaches it: see [Confirming the alert emails](#confirming-the-alert-emails). The same addresses get the database alarms (see [Database size, settings and alerts](#database-size-settings-and-alerts)). |
 | `bedrock_alarms` | `{}` | One CloudWatch alarm per model and level: `input_tokens_per_hour`, `output_tokens_per_hour` and `invocations_per_hour` (requests). Set at least one. `region` is where the model is called, when that isn't the deployment's region; rerank models are offered in only some regions. Needs `alert_emails`. |
 
 - **The key is the `ModelId` CloudWatch records.** A call through an inference profile is recorded under the profile's ID. List the IDs your deployment has used with `aws cloudwatch list-metrics --namespace AWS/Bedrock --region <region>`.
@@ -489,6 +534,26 @@ With it set, the api and mcp containers refuse to start while config.json uses a
 
 With `alert_emails` set as well, the template watches the api and mcp logs for the line the limit writes when it is reached (`AI daily limit reached`) and emails the addresses once. The Bedrock alarms above are the ones that also cover pipeline runs, which the daily limit doesn't count.
 
+#### The Bedrock call log
+
+`bedrock_call_log` (on by default) turns on Amazon Bedrock's model invocation logging in each region the app calls Bedrock in. Every InvokeModel and Converse call, by any caller in the account, gets a record in the CloudWatch log group `/aws/bedrock/<name>/model-invocations` of that region. Each record holds who made the call (the role and its session, or the user), the model or inference profile, and the input and output token counts ([AWS: model invocation logging](https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html)). The text of prompts and answers, images, embeddings and video are left out, so your documents and questions stay out of the log.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `bedrock_call_log` | `true` | Turns the call log on in each region the app calls Bedrock in. `false` turns it off. |
+| `bedrock_call_log_retention_days` | `365` | Days to keep it, one of the values CloudWatch Logs offers. |
+
+- **One per account.** Bedrock keeps one logging setting per account and region, so in an account that several deployments share, turn it on in only one.
+- **Find who used a model.** Use CloudWatch Logs Insights on the log group, for example to total each caller's tokens today:
+
+  ```text
+  fields identity.arn, modelId, input.inputTokenCount, output.outputTokenCount
+  | stats sum(input.inputTokenCount) as input, sum(output.outputTokenCount) as output by identity.arn, modelId
+  ```
+
+- **CloudTrail also records each call** with the caller and the address it came from, in the region it was made from, but not its tokens.
+- **Cost.** CloudWatch Logs charges for each GB stored and kept ([pricing](https://aws.amazon.com/cloudwatch/pricing/)). Records without text are small.
+
 #### Confirming the alert emails
 
 AWS delivers alerts only to an address that has confirmed it wants them. Terraform subscribes each address in `alert_emails` but can't confirm it: AWS sends the confirmation link only to that mailbox, so nobody can sign a mailbox up without its owner's agreement. After a deploy that adds or changes an address, the owner of that mailbox:
@@ -507,7 +572,7 @@ AWS delivers alerts only to an address that has confirmed it wants them. Terrafo
    aws cloudwatch set-alarm-state --region <region> --alarm-name "<name> AI daily limit reached" --state-value ALARM --state-reason "Test of the alert email"
    ```
 
-   Without one, use any alarm from `aws cloudwatch describe-alarms --region <region> --alarm-name-prefix "<name> Bedrock" --query 'MetricAlarms[].AlarmName'`.
+   Without one, use the alarm `<name> database low on memory`, which every deployment with `alert_emails` has.
 
 - **Each region is one more email.** An alarm in another region (`region` in `bedrock_alarms`) gets a topic of its own there, and each address confirms that one too.
 - **Missed the 48 hours?** AWS deletes an unconfirmed subscription; the next deploy subscribes the address again and a new email arrives.
@@ -520,6 +585,8 @@ AWS delivers alerts only to an address that has confirmed it wants them. Terrafo
 3. Run `deploy/aws/scripts/deploy.sh` again, with `--demo 2` if the deployment is the demo.
 
 The script applies any changes, rebuilds the web app image, runs the migrations and then replaces the services' tasks.
+
+The first deploy of a release that gives the database its own parameter group needs one database restart afterwards: see [Database size, settings and alerts](#database-size-settings-and-alerts). A database with less than 2 GB of memory needs a bigger `db_instance_class` in `terraform.tfvars`, such as `db.t4g.small`, because the template refuses the smaller ones. The deploy then resizes the database, which takes it offline for a while. Afterwards, check the parameter group as described there, and restart once more if it still shows `pending-reboot`.
 
 ## Example: Azure
 

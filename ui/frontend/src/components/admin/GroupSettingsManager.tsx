@@ -1,8 +1,11 @@
+import { WanderingSpinner } from '../WanderingSpinner';
+import { openAdminLocation, useAdminLocation } from '../../utils/adminLocation';
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../config';
 import { GROUP_SETTINGS_UPDATED_EVENT } from '../../hooks/useGroupDefaults';
-import type { GroupLlmChoices, SearchSettings, UserGroup } from '../../types/auth';
+import type { SummaryModelConfig } from '../../types/api';
+import type { AssistantGroupSettings, GroupLlmChoices, SearchSettings, UserGroup } from '../../types/auth';
 import {
   DEFAULT_FIELD_BOOST_FIELDS,
   DEFAULT_SECTION_TYPES,
@@ -10,7 +13,9 @@ import {
 } from '../../utils/searchUrl';
 import { DEFAULT_TAB_LABELS, TAB_KEYS, TabKey } from '../layout/tabConfig';
 import { AiSummaryControls, GroupByDocumentControl, WideSearchControls } from '../filters/SearchSettingsPanel';
-import { BriefLengthControl } from '../brief/BriefLengthControl';
+import { AssistantGroupSection } from './AssistantGroupSection';
+import { BriefGroupSection } from './BriefGroupSection';
+import { SearchSummaryGroupPrompt } from './SearchSummaryGroupPrompt';
 import {
   DocSummaryGroupValue,
   DocumentSummaryGroupSection,
@@ -73,18 +78,6 @@ const BOOST_FIELD_OPTIONS = [
   { value: 'document_type', label: 'Document Type' },
   { value: 'language', label: 'Language' },
 ];
-
-/** Default system prompt — used as starting point when enabling override for the first time. */
-const DEFAULT_SUMMARY_PROMPT = `You are a helpful assistant. Answer ONLY the user's specific question using ONLY the information in the search results provided. Do NOT add any information not explicitly stated in the results. Do NOT make assumptions or inferences. Do NOT provide general knowledge. If the search results don't contain enough information to answer the question, say so. Use inline citations [1], [2], [3] to reference which result each piece of information comes from.
-Given the conversation between a user and a helpful assistant and some search results, create a final answer for the assistant. The answer should use all relevant information from the search results, not introduce any additional information, and use **exactly** the same words as the search results. The assistant's answer should be formatted as several structured paragraphs with headings, using markdown heading levels to indicate sub-headings etc. Heading MUST use markdown tags, eg # Heading 1, ## Heading 2, etc.
-Do not include a 'References' section.
-Do not include any '---' separators.
-Do not include a summary section, all information should be in structured sections.
-Do NOT include a conclusion.
-You must provide a citation for every factual claim, the more citations per fact, the better.
-NEVER provide inline citations as ranges, eg [1-20] as the post-processor code cannot use these. Explict citations for explicit facts only.
-If the query asks about a specific country, only consider results for that refer explicitly to that country.
-IMPORTANT: You NEVER provide an answer unless it is supported by the content you have been provided.`;
 
 /** Extracted sub-component for appearance settings to reduce component complexity. */
 const AppearanceSection: React.FC<{
@@ -153,9 +146,26 @@ const FeaturesSection: React.FC<{
   tabValues: TabValues;
   setTabsOverride: React.Dispatch<React.SetStateAction<boolean>>;
   setTabValues: React.Dispatch<React.SetStateAction<TabValues>>;
-}> = ({ tabsOverride, tabValues, setTabsOverride, setTabValues }) => (
+  personalImpact: boolean | undefined;
+  onPersonalImpactChange: (value: boolean | undefined) => void;
+}> = ({ tabsOverride, tabValues, setTabsOverride, setTabValues, personalImpact, onPersonalImpactChange }) => (
   <div className="filter-section">
       <div className="filter-section-content">
+        <div className="form-group personal-impact-group-setting">
+          <label htmlFor="personal-environmental-impact">Personal environmental impact</label>
+          <select
+            id="personal-environmental-impact"
+            value={personalImpact === undefined ? '' : String(personalImpact)}
+            onChange={({ target }) => onPersonalImpactChange(target.value === '' ? undefined : target.value === 'true')}
+          >
+            <option value="">Use system default (On)</option>
+            <option value="true">On</option>
+            <option value="false">Off</option>
+          </select>
+          <p className="text-muted">
+            Lets members see their own estimates from the user icon menu.
+          </p>
+        </div>
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
           <input
             type="checkbox"
@@ -209,6 +219,7 @@ type SettingsTab =
   | 'search'
   | 'content'
   | 'ai_summary'
+  | 'assistant'
   | 'brief'
   | 'doc_summary'
   | 'llms'
@@ -220,6 +231,7 @@ const SETTINGS_TABS: { key: SettingsTab; label: string }[] = [
   { key: 'search', label: 'Search Settings' },
   { key: 'content', label: 'Content Settings' },
   { key: 'ai_summary', label: 'Search AI Summary' },
+  { key: 'assistant', label: 'Assistant' },
   { key: 'brief', label: 'Brief' },
   { key: 'doc_summary', label: 'Document Summaries' },
   { key: 'llms', label: 'LLMs' },
@@ -249,15 +261,29 @@ const SettingsTabs: React.FC<{ active: SettingsTab; onSelect: (tab: SettingsTab)
 );
 
 /** The settings of one tab. */
-const SettingsPanel: React.FC<{ tab: SettingsTab; children: React.ReactNode }> = ({ tab, children }) => (
+const SettingsPanel: React.FC<{
+  tab: SettingsTab;
+  children: React.ReactNode;
+  active?: boolean;
+}> = ({ tab, children, active = true }) => active ? (
   <div className="filter-section group-settings-panel" role="tabpanel" aria-labelledby={`group-settings-tab-${tab}`}>
     <div className="filter-section-content">{children}</div>
   </div>
-);
+) : null;
 
-const GroupSettingsManager: React.FC = () => {
+function useGroupLocation(groups: UserGroup[]) {
+  const { group, settings } = useAdminLocation();
+  const selectedGroupId = group ?? groups.find(item => item.is_default)?.id ?? '';
+  const activeTab = SETTINGS_TABS.find(tab => tab.key === settings)?.key ?? 'search';
+  const groupUnavailable = Boolean(group && !groups.some(item => item.id === group));
+  const selectGroupTab = (id: string, tab: SettingsTab) =>
+    openAdminLocation({ page: 'group-settings', group: id, settings: tab });
+  return { selectedGroupId, activeTab, selectGroupTab, groupUnavailable };
+}
+
+const GroupSettingsManager: React.FC<{ assistantModelConfig?: SummaryModelConfig | null }> = ({ assistantModelConfig }) => {
   const [groups, setGroups] = useState<UserGroup[]>([]);
-  const [selectedGroupId, setSelectedGroupId] = useState('');
+  const { selectedGroupId, activeTab, selectGroupTab, groupUnavailable } = useGroupLocation(groups);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -268,21 +294,23 @@ const GroupSettingsManager: React.FC = () => {
   // Current values for all settings (overridden or system default)
   const [values, setValues] = useState<Required<SearchSettings>>({ ...SYSTEM_DEFAULTS });
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>('search');
-
   // Per-group feature-tab visibility/labels (stored under search_settings.tabs).
   // `tabsOverride` off => this group doesn't constrain tabs (contributes nothing
   // to the cross-group union).
   const [tabsOverride, setTabsOverride] = useState(false);
   const [tabValues, setTabValues] = useState<TabValues>(defaultTabValues);
+  const [personalImpact, setPersonalImpact] = useState<boolean>();
 
   // Defaults for document summaries regenerated on the Documents screen.
   const [docSummary, setDocSummary] = useState<DocSummaryGroupValue>({});
   // Which model each AI job uses for this group (Group Settings > LLMs).
   const [llmChoices, setLlmChoices] = useState<GroupLlmChoices>({});
   // Summary prompt override (top-level group field, not part of search_settings)
-  const [summaryPromptValue, setSummaryPromptValue] = useState('');
-  const [showPromptModal, setShowPromptModal] = useState(false);
+  const [summaryPromptValue, setSummaryPromptValue] = useState<string>();
+  const [assistant, setAssistant] = useState<AssistantGroupSettings>({});
+  const [briefSectionPrompt, setBriefSectionPrompt] = useState<string>();
+  const [briefCitationCheck, setBriefCitationCheck] = useState<boolean>();
+  const [briefRules, setBriefRules] = useState<Record<string, boolean>>({});
 
   const fetchGroups = useCallback(async () => {
     try {
@@ -299,24 +327,17 @@ const GroupSettingsManager: React.FC = () => {
     fetchGroups();
   }, [fetchGroups]);
 
-  // Auto-select the default group on initial load
-  useEffect(() => {
-    if (groups.length > 0 && !selectedGroupId) {
-      const defaultGroup = groups.find((g) => g.is_default);
-      if (defaultGroup) {
-        setSelectedGroupId(defaultGroup.id);
-      }
-    }
-  }, [groups, selectedGroupId]);
-
   // When a group is selected, load its search_settings
   useEffect(() => {
     if (!selectedGroupId) {
       setOverrides(new Set());
       setValues({ ...SYSTEM_DEFAULTS });
-      setSummaryPromptValue('');
+      setSummaryPromptValue(undefined);
+      setAssistant({});
+      setBriefSectionPrompt(undefined);
       setTabsOverride(false);
       setTabValues(defaultTabValues());
+      setPersonalImpact(undefined);
       setDocSummary({});
       setLlmChoices({});
       return;
@@ -339,6 +360,7 @@ const GroupSettingsManager: React.FC = () => {
     setValues(newValues);
     setDocSummary(readDocSummaryDefaults(settings));
     setLlmChoices(readLlmChoices(settings));
+    setPersonalImpact(settings.personalEnvironmentalImpact);
 
     // Load feature-tab override (search_settings.tabs)
     const tabsCfg = (settings as any).tabs;
@@ -361,7 +383,11 @@ const GroupSettingsManager: React.FC = () => {
     }
 
     // Load summary prompt override
-    setSummaryPromptValue(group.summary_prompt || '');
+    setSummaryPromptValue(group.summary_prompt || undefined);
+    setAssistant(settings.assistant || {});
+    setBriefSectionPrompt(settings.briefSectionPrompt);
+    setBriefCitationCheck(settings.briefCitationCheck);
+    setBriefRules(settings.briefRules ?? {});
   }, [selectedGroupId, groups]);
 
   /** Update a value and mark it as overridden. */
@@ -384,6 +410,13 @@ const GroupSettingsManager: React.FC = () => {
       }
       Object.assign(payload, docSummaryPayload(docSummary));
       Object.assign(payload, llmChoicePayload(llmChoices));
+      if (Object.values(assistant).some((value) => value !== undefined)) payload.assistant = assistant;
+      if (briefSectionPrompt?.trim()) payload.briefSectionPrompt = briefSectionPrompt;
+      if (briefCitationCheck !== undefined) payload.briefCitationCheck = briefCitationCheck;
+      if (Object.keys(briefRules).length) payload.briefRules = briefRules;
+      if (personalImpact !== undefined) {
+        payload.personalEnvironmentalImpact = personalImpact;
+      }
       // Feature-tab overrides: only written when this group opts in.
       if (tabsOverride) {
         payload.tabs = Object.fromEntries(
@@ -394,13 +427,9 @@ const GroupSettingsManager: React.FC = () => {
         );
       }
       const patchBody: Record<string, unknown> = {
-        search_settings: Object.keys(payload).length > 0 ? payload : {},
+        search_settings: payload,
       };
-      // Include summary prompt: empty string clears the override on the server.
-      // If the prompt matches the built-in default, treat it as "no override".
-      const trimmedPrompt = summaryPromptValue.trim();
-      patchBody.summary_prompt =
-        trimmedPrompt && trimmedPrompt !== DEFAULT_SUMMARY_PROMPT.trim() ? trimmedPrompt : '';
+      patchBody.summary_prompt = summaryPromptValue?.trim() ?? '';
       await axios.patch(`${API_BASE_URL}/groups/${selectedGroupId}`, patchBody);
       setSuccess('Settings saved.');
       window.dispatchEvent(new Event(GROUP_SETTINGS_UPDATED_EVENT));
@@ -424,10 +453,16 @@ const GroupSettingsManager: React.FC = () => {
       });
       setOverrides(new Set());
       setValues({ ...SYSTEM_DEFAULTS });
-      setSummaryPromptValue('');
+      setSummaryPromptValue(undefined);
+      setAssistant({});
       setDocSummary({});
+      setBriefSectionPrompt(undefined);
+      setBriefCitationCheck(undefined);
+      setBriefRules({});
       setLlmChoices({});
+      setPersonalImpact(undefined);
       setSuccess('Settings reset to system defaults.');
+      window.dispatchEvent(new Event(GROUP_SETTINGS_UPDATED_EVENT));
       await fetchGroups();
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Failed to reset settings');
@@ -438,7 +473,7 @@ const GroupSettingsManager: React.FC = () => {
 
   const selectedGroup = groups.find((g) => g.id === selectedGroupId);
 
-  if (loading) return <div className="admin-loading">Loading groups...</div>;
+  if (loading) return <WanderingSpinner label="Loading groups" />;
 
   return (
     <div className="admin-section">
@@ -468,7 +503,7 @@ const GroupSettingsManager: React.FC = () => {
                 name="group-select"
                 value={g.id}
                 checked={selectedGroupId === g.id}
-                onChange={() => { setSelectedGroupId(g.id); setSuccess(''); }}
+                onChange={() => { selectGroupTab(g.id, activeTab); setSuccess(''); }}
                 style={{ display: 'none' }}
               />
               {g.name}{g.is_default ? ' (Default)' : ''}
@@ -476,14 +511,16 @@ const GroupSettingsManager: React.FC = () => {
           ))}
         </div>
 
+        {groupUnavailable && <p role="alert">This group is unavailable. Select another group.</p>}
+
         {selectedGroup && (
           <>
             <p className="admin-group-settings-description">
               Configure defaults for <strong>{selectedGroup.name}</strong> members, one area per tab. Changed
-              settings are saved per group, and Save Settings saves every tab; users can still override.
+              settings are saved per group. Save Settings saves every tab.
             </p>
 
-            <SettingsTabs active={activeTab} onSelect={setActiveTab} />
+            <SettingsTabs active={activeTab} onSelect={tab => selectGroupTab(selectedGroupId, tab)} />
 
             <div className="group-settings-panels">
               {/* Search Settings */}
@@ -855,6 +892,8 @@ const GroupSettingsManager: React.FC = () => {
                     tabValues={tabValues}
                     setTabsOverride={setTabsOverride}
                     setTabValues={setTabValues}
+                    personalImpact={personalImpact}
+                    onPersonalImpactChange={setPersonalImpact}
                   />
                 </SettingsPanel>
               )}
@@ -887,49 +926,26 @@ const GroupSettingsManager: React.FC = () => {
                       summaryTemperature={values.summaryTemperature}
                       onSummaryTemperatureChange={(v) => update('summaryTemperature', v)}
                     />
-                    <div style={{ marginTop: '4px' }}>
-                      <button
-                        className="btn-sm"
-                        onClick={() => {
-                          // Pre-fill with default prompt if empty
-                          if (!summaryPromptValue.trim()) {
-                            setSummaryPromptValue(DEFAULT_SUMMARY_PROMPT);
-                          }
-                          setShowPromptModal(true);
-                        }}
-                      >
-                        Edit Prompt
-                      </button>
-                      <p style={{ fontSize: '11px', color: '#6b7280', marginTop: '6px' }}>
-                        {summaryPromptValue.trim()
-                          ? 'Custom system prompt is active for this group.'
-                          : 'Using default system prompt. Click Edit to customize.'}
-                      </p>
-                    </div>
+                    <SearchSummaryGroupPrompt value={summaryPromptValue}
+                      defaultGroupPrompt={groups.find((group) => group.is_default)?.summary_prompt}
+                      isDefaultGroup={selectedGroup.is_default} onChange={setSummaryPromptValue} />
                   </div>
                 )}
               </div>
             </div>
 
-            {/* Brief Settings */}
-            {activeTab === 'brief' && (
-            <SettingsPanel tab="brief">
-              <label className="rerank-checkbox-label" htmlFor="group-brief-target-words">
-                <span>Default section length</span>
-                <span
-                  className="rerank-tooltip"
-                  title="The section length target new briefs start with, in words per section. Authors can change it per brief and per section. Sections that overshoot the target by more than the configured tolerance are condensed automatically."
-                >
-                  ⓘ
-                </span>
-              </label>
-              <BriefLengthControl
-                id="group-brief-target-words"
-                value={values.briefTargetWords}
-                onChange={(v) => update('briefTargetWords', v)}
-              />
+            <SettingsPanel tab="assistant" active={activeTab === 'assistant'}>
+              <AssistantGroupSection value={assistant} onChange={setAssistant}
+                assistantModelConfig={assistantModelConfig} summaryPrompt={summaryPromptValue ?? ''} />
             </SettingsPanel>
-            )}
+
+            <SettingsPanel tab="brief" active={activeTab === 'brief'}>
+              <BriefGroupSection targetWords={values.briefTargetWords}
+                onTargetWordsChange={value => update('briefTargetWords', value)}
+                sectionPrompt={briefSectionPrompt} onSectionPromptChange={setBriefSectionPrompt}
+                citationCheck={briefCitationCheck} onCitationCheckChange={setBriefCitationCheck}
+                rules={briefRules} onRulesChange={setBriefRules} />
+            </SettingsPanel>
 
             {/* Document summaries (Documents screen) */}
             {activeTab === 'doc_summary' && (
@@ -957,63 +973,6 @@ const GroupSettingsManager: React.FC = () => {
         )}
       </div>
 
-      {/* Summary Prompt Modal */}
-      {showPromptModal && (
-        <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowPromptModal(false); }}>
-          <div
-            className="modal-content"
-            style={{ maxWidth: '900px', height: '80vh', display: 'flex', flexDirection: 'column' }}
-          >
-            <div className="modal-header">
-              <h3>AI Summary System Prompt</h3>
-              <button className="modal-close-btn" onClick={() => setShowPromptModal(false)}>
-                &times;
-              </button>
-            </div>
-            <div className="modal-body" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-              <p style={{ fontSize: '13px', color: '#6b7280', marginBottom: '12px', flexShrink: 0 }}>
-                This prompt replaces the default system prompt used when generating AI summaries
-                for members of <strong>{selectedGroup?.name}</strong>.
-              </p>
-              <textarea
-                value={summaryPromptValue}
-                onChange={(e) => setSummaryPromptValue(e.target.value)}
-                placeholder="Enter a custom system prompt for AI summaries..."
-                style={{
-                  flex: 1,
-                  width: '100%',
-                  fontFamily: 'monospace',
-                  fontSize: '13px',
-                  lineHeight: '1.5',
-                  padding: '12px',
-                  borderRadius: '6px',
-                  border: '1px solid #d1d5db',
-                  resize: 'none',
-                  boxSizing: 'border-box',
-                }}
-              />
-            </div>
-            <div className="modal-footer" style={{ padding: '16px 24px', borderTop: '1px solid #e5e7eb' }}>
-              <button
-                className="btn-sm"
-                style={{ color: '#6b7280' }}
-                onClick={() => setSummaryPromptValue(DEFAULT_SUMMARY_PROMPT)}
-              >
-                Reset to Default Prompt
-              </button>
-              <button
-                className="btn-sm"
-                onClick={() => {
-                  setShowPromptModal(false);
-                  handleSave();
-                }}
-              >
-                Save &amp; Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

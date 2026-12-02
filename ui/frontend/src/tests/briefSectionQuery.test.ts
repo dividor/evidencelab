@@ -4,9 +4,11 @@ import { isLikelyNonAnswer, researchBriefSection, sectionPromptParts } from '../
 // (ui/backend/services/brief_section_prompt.py, tested in
 // tests/unit/test_brief_section_prompt.py); the browser only collects them.
 
+const HEADING = 'What the evidence shows';
+
 const OUTLINE = [
   { title: 'Context and scope', level: 1 },
-  { title: 'What the evidence shows', level: 1, content: 'Cash transfers improved food consumption [1].' },
+  { title: HEADING, level: 1, content: 'Cash transfers improved food consumption [1].' },
   { title: 'Effectiveness', level: 1 },
 ];
 
@@ -82,7 +84,7 @@ describe('researchBriefSection request', () => {
     await researchBriefSection({
       apiBaseUrl: '/api',
       dataSource: 'wfp',
-      heading: 'What the evidence shows',
+      heading: HEADING,
       outline: OUTLINE,
       currentIndex: 1,
       mode: 'update',
@@ -99,11 +101,79 @@ describe('researchBriefSection request', () => {
     });
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     // The question stays short; the API's 5,000-character limit on it holds.
-    expect(body.query).toBe('What the evidence shows');
+    expect(body.query).toBe(HEADING);
     expect(body.brief_section.draft).toBe(draft);
     expect(body.brief_section.voice_instructions).toHaveLength(6000);
     expect(body.brief_section.current).toBe(1);
     expect(body.brief_section.outline).toEqual(OUTLINE);
+  });
+
+  test('a completed stream with no verified section reports a failure without a draft', async () => {
+    const read = jest.fn()
+      .mockResolvedValueOnce({
+        done: false,
+        value: new TextEncoder().encode('data: {"type":"done","section_written":false}\n\n'),
+      })
+      .mockResolvedValueOnce({ done: true });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      body: { getReader: () => ({ read }) },
+    });
+    const handlers = {
+      onActivity: jest.fn(),
+      onProgress: jest.fn(),
+      onToken: jest.fn(),
+      onSources: jest.fn(),
+      onDone: jest.fn(),
+      onError: jest.fn(),
+    };
+    await researchBriefSection({
+      apiBaseUrl: '/api',
+      dataSource: 'wfp',
+      heading: HEADING,
+      outline: OUTLINE,
+      currentIndex: 1,
+      handlers,
+    });
+    expect(handlers.onError).toHaveBeenCalledWith('Research did not produce a verified section.');
+    expect(handlers.onDone).not.toHaveBeenCalled();
+    expect(handlers.onProgress).not.toHaveBeenCalledWith(100);
+    expect(handlers.onActivity).not.toHaveBeenCalledWith(expect.objectContaining({ tag: 'DONE' }));
+  });
+
+  test('a section that was not written shows the reason the API gives', async () => {
+    const reason = 'Nothing was written: the search found 78 passages, and none fit this '
+      + "section's instructions. Check that the section's guidance matches the brief's topic and sources.";
+    const done = { type: 'done', section_written: false, section_unwritten_reason: reason };
+    const read = jest.fn()
+      .mockResolvedValueOnce({
+        done: false,
+        value: new TextEncoder().encode(`data: ${JSON.stringify(done)}\n\n`),
+      })
+      .mockResolvedValueOnce({ done: true });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      body: { getReader: () => ({ read }) },
+    });
+    const handlers = {
+      onActivity: jest.fn(),
+      onProgress: jest.fn(),
+      onToken: jest.fn(),
+      onSources: jest.fn(),
+      onDone: jest.fn(),
+      onError: jest.fn(),
+    };
+    await researchBriefSection({
+      apiBaseUrl: '/api',
+      dataSource: 'wfp',
+      heading: HEADING,
+      outline: OUTLINE,
+      currentIndex: 1,
+      handlers,
+    });
+    expect(handlers.onError).toHaveBeenCalledTimes(1);
+    expect(handlers.onError).toHaveBeenCalledWith(reason);
+    expect(handlers.onDone).not.toHaveBeenCalled();
   });
 });
 

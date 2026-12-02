@@ -38,6 +38,16 @@ cloudfront_enabled = false
 #   "us.anthropic.claude-haiku-4-5-20251001-v1:0" = { input_tokens_per_hour = 1000000, output_tokens_per_hour = 150000 }
 #   "amazon.rerank-v1:0"         = { region = "us-west-2", invocations_per_hour = 5000 }
 # }
+# With alert_emails set, the database also emails when it is low on memory,
+# using swap, or near its connection limit. The levels, with their defaults:
+# db_alarm_free_memory_mb = 512
+# db_alarm_swap_mb        = 256
+# db_alarm_connections    = 150
+
+# Bedrock's call log (bedrock_logging.tf), on by default: who called which
+# model and how many tokens, without the text, kept 365 days.
+# bedrock_call_log                = true
+# bedrock_call_log_retention_days = 365
 
 # Qdrant Cloud cluster in the same region. Leave empty to run Qdrant on EC2.
 qdrant_url = ""
@@ -59,12 +69,16 @@ provider_secret_names = []
 # PostgreSQL major version for a new database (an existing one keeps its own):
 # db_engine_version = "17"
 
+# Minutes a database session may stay in an open transaction without sending
+# anything before Postgres ends it (0: no limit):
+# db_idle_in_transaction_timeout_minutes = 10
+
 # Days an upload stays in the transfer bucket (scripts/restore-data.sh):
 # transfer_retention_days = 30
 
 # Smaller, single-zone settings for a throwaway test deployment:
 # db_multi_az            = false
-# db_instance_class      = "db.t4g.micro"
+# db_instance_class      = "db.t4g.small"   # 2 GB, the smallest accepted
 # db_skip_final_snapshot = true
 # qdrant_instance_type   = "t4g.small"
 # api = { cpu = 2048, memory = 8192, count = 1 }

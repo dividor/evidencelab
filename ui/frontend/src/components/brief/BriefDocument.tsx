@@ -1,8 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SearchResult, SourceReference } from '../../types/api';
-import { CitedMarkdown, CitedReferences } from '../citations/CitedContent';
+import { CitedMarkdown, CitedReferences, RequestCitationHighlight } from '../citations/CitedContent';
 import { IconClock, IconCopy, IconDownload, IconEdit, IconFactCheck, IconRefresh, IconShare, IconSparkle } from './BriefIcons';
-import { BriefFactCheckTooltip } from './BriefFactCheckTooltip';
+import { BriefActionMenu, BriefAction } from './BriefActionMenu';
+import { BriefDocumentActions, DocumentAiActions, useDocumentActionLayout } from './BriefDocumentActions';
+import { BriefAskAi } from './BriefAskAi';
+import { BriefSectionFrame } from './BriefSectionFrame';
+import { BriefClaimDialog } from './BriefClaimDialog';
 import { useFactMarkPainter, UseBriefFactCheckReturn } from './useBriefFactCheck';
 import type { BriefFactCheckEvidence, BriefFactCheckMark } from '../../types/testing';
 import { BriefLengthControl } from './BriefLengthControl';
@@ -23,9 +27,12 @@ import { UseBriefReturn } from './useBrief';
 import { BriefDiff } from './BriefDiff';
 import { BriefSectionAudit } from './BriefSectionAudit';
 import { ReviewBar, SectionVersionView, useSectionChanges } from './BriefSectionChanges';
+import { MissingCitationDialog } from './MissingCitationDialog';
 import { BriefRunOriginal } from './BriefRunOriginal';
 import { BriefVersionsModal } from './BriefVersionsModal';
 import { AutoGrowTextarea } from '../AutoGrowTextarea';
+import { BriefSourcesLine } from './BriefSourcesControls';
+import { toSavedSettings } from './briefSources';
 
 const tagClass = (tag: string): string => `brief-tag brief-tag-${tag.toLowerCase()}`;
 
@@ -80,8 +87,9 @@ interface SectionViewProps {
   onSourceClick: (source: SourceReference) => void;
   // Viewer-only (shared brief): no editing or AI actions.
   readOnly?: boolean;
+  checkingFacts?: boolean;
   // Hover on an un-enriched citation asks for that source to be highlighted.
-  onRequestHighlight?: (source: SourceReference) => void;
+  onRequestHighlight?: RequestCitationHighlight;
   // Commented passages in this section, and the thread currently open.
   marks?: CommentMark[];
   onOpenThread?: (threadId: string) => void;
@@ -91,8 +99,7 @@ interface SectionViewProps {
   // moving over the marks (the document shows the judge's explanation).
   factMarks?: BriefFactCheckMark[];
   factNote?: string;
-  onFactPointerOver?: (target: EventTarget | null) => void;
-  onFactPointerLeave?: () => void;
+  onSelectClaim?: (target: EventTarget | null) => void;
 }
 
 // Tooltip for a section's word count: which target (if any) it was written to.
@@ -101,77 +108,30 @@ const sectionWordsTitle = (section: BriefSection, briefTarget: number | null): s
   return target ? `Target: about ${target} words` : 'No length target';
 };
 
-const UNMATCHED_FLASH_MS = 1600;
-
-// Citations of the section the API could not match to a source: the agent
-// cited a number it never returned, or returned a record without a chunk id.
-// The text shows each as a red `?n` badge (UnmatchedCitation); this header
-// names them, and clicking one scrolls to it in the section, stepping through
-// its uses on each click.
-export const UnresolvedCitationsWarning: React.FC<{
+export function UnresolvedCitationsWarning({ unresolved, onInspect }: {
   unresolved?: UnresolvedMarker[];
-  // The section has a log (Section History) holding the run's original output.
-  canOpenLog?: boolean;
-  onOpenLog?: () => void;
-}> = ({ unresolved, canOpenLog, onOpenLog }) => {
-  const ref = useRef<HTMLDivElement>(null);
-  const visits = useRef<Map<number, number>>(new Map());
-  if (!unresolved || !unresolved.length) return null;
-  const noChunk = unresolved.some((u) => u.reason === 'no-chunk-id');
-  const jumpTo = (n: number) => {
-    const section = ref.current?.closest('.brief-doc-section');
-    const marks = Array.from(
-      section?.querySelectorAll<HTMLElement>(`.citation-unmatched[data-unmatched="${n}"]`) ?? [],
-    );
-    if (!marks.length) return;
-    const visit = visits.current.get(n) ?? 0;
-    const mark = marks[visit % marks.length];
-    visits.current.set(n, visit + 1);
-    mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    mark.classList.add('citation-unmatched-flash');
-    window.setTimeout(() => mark.classList.remove('citation-unmatched-flash'), UNMATCHED_FLASH_MS);
-  };
+  onInspect: (number: number) => void;
+}) {
+  if (!unresolved?.length) return null;
   return (
-    <div className="brief-unmatched-warning" role="status" ref={ref}>
+    <div className="brief-unmatched-warning" role="status">
       <span className="brief-unmatched-title">
         {unresolved.length === 1 ? '1 citation has' : `${unresolved.length} citations have`} no source
       </span>
-      {unresolved.map((u) => (
-        <button
-          key={u.n}
-          type="button"
-          className="citation-unmatched citation-unmatched-chip"
-          onClick={() => jumpTo(u.n)}
-          title={`Show where [?${u.n}] is cited`}
-        >
-          ?{u.n}
+      {unresolved.map(({ n }) => (
+        <button key={n} type="button" className="citation-unmatched citation-unmatched-chip"
+          aria-label={`Inspect citation ${n}`} aria-haspopup="dialog" onClick={() => onInspect(n)}>
+          {n}
         </button>
       ))}
       <span className="brief-unmatched-detail">
-        The research agent cited {unresolved.length === 1 ? 'a number' : 'numbers'} it was never
-        given{noChunk ? ', or a source with no chunk id' : ''}.{' '}
-        {canOpenLog && onOpenLog ? (
-          <button type="button" className="brief-unmatched-log" onClick={onOpenLog}>
-            See its original output
-          </button>
-        ) : (
-          'Section History has its original output.'
-        )}
+        {unresolved.some(marker => marker.reason === 'no-chunk-id')
+          ? 'The research agent cited a number without a matching source passage.'
+          : `The research agent cited ${unresolved.length === 1 ? 'a number' : 'numbers'} it was never given.`}
       </span>
     </div>
   );
-};
-
-// An introduction (a top-level heading with sub-headings) that kept headings of
-// its own after its re-runs; see briefIntro.ts.
-export const IntroHeadingWarning: React.FC<{ headings?: number }> = ({ headings }) =>
-  headings ? (
-    <div className="brief-section-warning" role="status">
-      This introduction still has {headings} heading{headings === 1 ? '' : 's'} of its own after
-      re-running. An introduction should frame its sub-sections without headings: edit them out, or
-      use AI Regenerate.
-    </div>
-  ) : null;
+}
 
 // A textarea for editing a section's heading guidance / regenerating, shown for
 // both pending sections (research with guidance) and done sections (re-research).
@@ -224,7 +184,10 @@ const GuidancePanel: React.FC<{
       <div className="brief-regen-actions">
         <button
           className="brief-btn brief-btn-primary"
-          onClick={() => brief.regenerate(section.id, (section.guidance || '').trim() || null)}
+          onClick={(event) => {
+            event.currentTarget.closest('section')?.querySelector<HTMLInputElement>('.brief-doc-section-title')?.focus({ preventScroll: true });
+            brief.regenerate(section.id, (section.guidance || '').trim() || null);
+          }}
         >
           {isPending ? 'Research section' : 'Re-research section'}
         </button>
@@ -238,51 +201,62 @@ const GuidancePanel: React.FC<{
   );
 };
 
-// The AI action toolbar shown on a completed section.
+// The action toolbar shown on a completed section.
 const SectionTools: React.FC<{
+  title: string;
   editing: boolean;
   auditCount: number;
   showLog: boolean;
   onToggleEdit: () => void;
   onRegenerate: () => void;
+  checkingFacts: boolean;
+  regenerationFailed: boolean;
   onAiEdit: () => void;
   onAiUpdate: () => void;
   onOpenLog: () => void;
 }> = ({
+  title,
   editing,
   auditCount,
   showLog,
   onToggleEdit,
   onRegenerate,
+  checkingFacts,
+  regenerationFailed,
   onAiEdit,
   onAiUpdate,
   onOpenLog,
 }) => (
   <div className="brief-doc-section-tools">
-    <button className="brief-regen-btn" onClick={onToggleEdit}>
-      <IconEdit /> {editing ? 'Done' : 'Manually Edit'}
-    </button>
-    <button className="brief-regen-btn" onClick={onRegenerate}>
-      <IconRefresh /> AI Regenerate
-    </button>
-    <button
-      className="brief-regen-btn"
-      onClick={onAiEdit}
-      title="Revise this section with an AI instruction, keeping the current content"
-    >
-      <IconSparkle /> AI Edit
-    </button>
-    <button
-      className="brief-regen-btn"
-      onClick={onAiUpdate}
-      title="Search for sources published since this section was last run and fold them in"
-    >
-      <IconClock /> AI Get Updates
+    <BriefAskAi
+      label={`Ask AI for ${title}`} disabled={checkingFacts}
+      buttonClass="brief-regen-btn"
+      actions={[
+        {
+          label: regenerationFailed ? 'AI Generate' : 'AI Regenerate',
+          icon: IconRefresh,
+          onSelect: onRegenerate,
+        },
+        {
+          label: 'AI Edit',
+          icon: IconEdit,
+          onSelect: onAiEdit,
+          title: 'Revise this section with an AI instruction, keeping the current content',
+        },
+        {
+          label: 'AI Get Updates',
+          icon: IconClock,
+          onSelect: onAiUpdate,
+          title: 'Search for sources published since this section was last run and fold them in',
+        },
+      ]}
+    />
+    <button className="brief-regen-btn" onClick={onToggleEdit} disabled={checkingFacts}>
+      <IconEdit /> {editing ? 'Done' : 'Edit'}
     </button>
     {showLog && (
-      <button className="brief-section-log-link" onClick={onOpenLog}>
-        Section History{auditCount ? ` (${auditCount})` : ''}
-      </button>
+      <BriefActionMenu label={`More actions for ${title}`} buttonText="More Actions" buttonClass="brief-regen-btn brief-section-more"
+        actions={[{ label: 'Section History' + (auditCount ? ' (' + auditCount + ')' : ''), icon: IconClock, onSelect: onOpenLog }]} />
     )}
   </div>
 );
@@ -375,14 +349,14 @@ const SectionDoneBody: React.FC<{
   showingChanges: boolean;
   onToggleChanges: () => void;
   onSourceClick: (source: SourceReference) => void;
-  onRequestHighlight?: (source: SourceReference) => void;
+  onRequestHighlight?: RequestCitationHighlight;
+  onInspectCitation: (number: number) => void;
   marks?: CommentMark[];
   onOpenThread?: (threadId: string) => void;
   activeThreadId?: string | null;
   factMarks?: BriefFactCheckMark[];
   factNote?: string;
-  onFactPointerOver?: (target: EventTarget | null) => void;
-  onFactPointerLeave?: () => void;
+  onSelectClaim?: (target: EventTarget | null) => void;
 }> = ({
   section,
   brief,
@@ -395,13 +369,13 @@ const SectionDoneBody: React.FC<{
   onToggleChanges,
   onSourceClick,
   onRequestHighlight,
+  onInspectCitation,
   marks,
   onOpenThread,
   activeThreadId,
   factMarks,
   factNote,
-  onFactPointerOver,
-  onFactPointerLeave,
+  onSelectClaim,
 }) => {
   // Rendered exactly as the API returned them: the renumbered text and the
   // display sources behind its numbers.
@@ -500,18 +474,18 @@ const SectionDoneBody: React.FC<{
             className="brief-doc-content"
             ref={proseRef}
             onClick={(e) => {
+              onSelectClaim?.(e.target);
               const bubble = (e.target as HTMLElement).closest(`.${BUBBLE_CLASS}`);
               const threadId = bubble?.getAttribute('data-thread-id');
               if (threadId && onOpenThread) onOpenThread(threadId);
             }}
-            onMouseOver={onFactPointerOver ? (e) => onFactPointerOver(e.target) : undefined}
-            onMouseLeave={onFactPointerLeave}
           >
             <CitedMarkdown
               content={content}
               sources={sources}
               onSourceClick={onSourceClick}
               onRequestHighlight={onRequestHighlight}
+              onUnmatchedClick={onInspectCitation}
             />
           </div>
         </>
@@ -571,9 +545,92 @@ const pendingResearchMode = (
   anyResearching: boolean,
   readOnly: boolean,
 ): PendingMode => {
-  if (section.status !== 'pending' || panelOpen || anyResearching || readOnly) return 'none';
+  if (section.status !== 'pending' || section.researchFailure || panelOpen || anyResearching || readOnly) {
+    return 'none';
+  }
   return section.sample ? 'button' : 'inline';
 };
+
+const SectionResearchFailure: React.FC<{
+  section: BriefSection;
+  brief: UseBriefReturn;
+  readOnly: boolean;
+  panelOpen: boolean;
+  editingAi: boolean;
+  busy: boolean;
+}> = ({ section, brief, readOnly, panelOpen, editingAi, busy }) => {
+  const failure = section.researchFailure;
+  if (!failure || section.status === 'researching') return null;
+  const action = failure.mode === 'generate' ? 'regeneration' : 'update';
+  const retry = () => {
+    if (failure.mode === 'update') {
+      return brief.reviseSection(section.id, 'update', failure.instruction ?? null);
+    }
+    return brief.regenerate(section.id, section.guidance?.trim() || null);
+  };
+  return (
+    <div className="brief-section-warning brief-research-failure">
+      <div role="status">
+        <strong>AI {action} failed</strong>
+        <div>{failure.message}</div>
+        {section.content && <div>You’re viewing the previous draft.</div>}
+      </div>
+      {!readOnly && !panelOpen && !editingAi && (
+        <button type="button" className="brief-regen-btn" disabled={busy} onClick={retry}>
+          <IconRefresh /> Retry {action}
+        </button>
+      )}
+    </div>
+  );
+};
+
+function SectionResearchControls({ section, brief, panelOpen, busy, locked, onSourceClick }:
+  Pick<SectionViewProps, 'section' | 'brief' | 'onSourceClick'> & { panelOpen: boolean; busy: boolean; locked: boolean }) {
+  const pendingMode = pendingResearchMode(section, panelOpen, busy, locked);
+  return <>
+    {(panelOpen || pendingMode === 'inline') && (
+        <GuidancePanel section={section} brief={brief} hideCancel={pendingMode === 'inline'} />
+      )}
+
+      {pendingMode === 'button' && (
+        <SectionPending sample onResearch={() => brief.openRegen(section.id)} />
+      )}
+
+      {section.status === 'researching' && (
+        <SectionResearching section={section} onSourceClick={onSourceClick} />
+      )}
+  </>;
+}
+
+function SectionHeading({ section, num, brief, readOnly }: Pick<SectionViewProps, 'section' | 'num' | 'brief' | 'readOnly'>) {
+  return (
+      <div className="brief-doc-section-head">
+        {num && <span className="brief-doc-section-num">{num}</span>}
+        <input
+          className="brief-doc-section-title"
+          aria-label="Heading"
+          value={section.title}
+          onChange={(e) => brief.editTitle(section.id, e.target.value)}
+          onBlur={brief.commitEdits}
+          readOnly={readOnly}
+        />
+        {section.status === 'done' && (
+          <span className="brief-doc-section-words" title={sectionWordsTitle(section, brief.targetWords)}>
+            {countWords(section.content).toLocaleString()} words
+          </span>
+        )}
+      </div>
+  );
+}
+
+function SectionMissingCitation({ brief, section, number, onClose }: {
+  brief: UseBriefReturn; section: BriefSection; number: number; onClose: () => void;
+}) {
+  const runId = section.currentRunId ?? null;
+  const { original, originalError } = useRunOriginal(brief, section.id, runId);
+  return <MissingCitationDialog number={number} content={section.content} detail={original}
+    loadFailed={!!originalError || !runId} onClose={onClose} />;
+}
 
 const BriefSectionView: React.FC<SectionViewProps> = ({
   section,
@@ -581,33 +638,35 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
   brief,
   onSourceClick,
   readOnly = false,
+  checkingFacts = false,
   onRequestHighlight,
   marks,
   onOpenThread,
   activeThreadId,
   factMarks,
   factNote,
-  onFactPointerOver,
-  onFactPointerLeave,
+  onSelectClaim,
 }) => {
   const [editing, setEditing] = useState(false);
   // The stored original being viewed from the Log, and its load state.
   const [originalRunId, setOriginalRunId] = useState<string | null>(null);
+  const [citation, setCitation] = useState<number | null>(null);
   const { original, originalError } = useRunOriginal(brief, section.id, originalRunId);
   // AI Edit/Update instruction panel + audit modal + changes toggle.
   const [aiPanel, setAiPanel] = useState<null | 'edit' | 'update'>(null);
   const [aiText, setAiText] = useState('');
   const [logOpen, setLogOpen] = useState(false);
-  const changes = useSectionChanges(section, !!readOnly);
-  const panelOpen = brief.regenFor === section.id;
+  const locked = readOnly || checkingFacts;
+  const changes = useSectionChanges(section, locked);
+  const panelOpen = !checkingFacts && brief.regenFor === section.id;
   const isDone = section.status === 'done';
-  const anyResearching = brief.sections.some((s) => s.status === 'researching');
-  const pendingMode = pendingResearchMode(section, panelOpen, anyResearching, !!readOnly);
+  const anyResearching = brief.researching || checkingFacts;
   const audit = section.audit ?? [];
   const auditCount = audit.length;
   // Signed-in users who can open the brief see the Log; a brief kept only in
   // this browser has no stored history to show.
   const showLog = brief.remote;
+  const openRegeneration = () => brief.openRegen(section.id);
   const submitAi = () => {
     const panel = aiPanel;
     if (!panel) return;
@@ -618,38 +677,36 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
   };
 
   return (
-    <section
+    <BriefSectionFrame researching={section.status === 'researching'}
       id={`brief-section-${section.id}`}
       data-brief-section-id={section.id}
       className={`brief-doc-section${section.level === 2 ? ' brief-doc-section-sub' : ''}`}
     >
-      <div className="brief-doc-section-head">
-        {num && <span className="brief-doc-section-num">{num}</span>}
-        <input
-          className="brief-doc-section-title"
-          value={section.title}
-          onChange={(e) => brief.editTitle(section.id, e.target.value)}
-          onBlur={brief.commitEdits}
-          readOnly={readOnly}
-        />
-        {isDone && (
-          <span className="brief-doc-section-words" title={sectionWordsTitle(section, brief.targetWords)}>
-            {countWords(section.content).toLocaleString()} words
-          </span>
-        )}
-      </div>
+      <SectionHeading section={section} num={num} brief={brief} readOnly={locked} />
+      <OtherSourcesNote done={isDone} sectionId={section.id} otherSources={brief.sourceFilterInfo.otherSources} />
+
+      <SectionResearchFailure
+        section={section}
+        brief={brief}
+        readOnly={readOnly}
+        panelOpen={panelOpen}
+        editingAi={Boolean(aiPanel)}
+        busy={anyResearching}
+      />
 
       {/* The owner gets the section tools; a signed-in viewer gets the Log. */}
       {isDone && readOnly && (
         <ViewerLogButton show={showLog} auditCount={auditCount} onOpen={() => setLogOpen(true)} />
       )}
       {isDone && !readOnly && (
-        <SectionTools
+        <SectionTools checkingFacts={checkingFacts}
+          title={section.title}
           editing={editing}
           auditCount={auditCount}
           showLog={showLog}
           onToggleEdit={() => setEditing((v) => !v)}
-          onRegenerate={() => brief.openRegen(section.id)}
+          onRegenerate={openRegeneration}
+          regenerationFailed={section.researchFailure?.mode === 'generate'}
           onAiEdit={() => {
             setAiText('');
             setAiPanel((p) => (p === 'edit' ? null : 'edit'));
@@ -662,16 +719,14 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
         />
       )}
 
-      <IntroHeadingWarning headings={isDone ? section.introHeadingWarning : undefined} />
       {isDone && (
         <UnresolvedCitationsWarning
           unresolved={section.unresolved}
-          canOpenLog={showLog}
-          onOpenLog={() => setLogOpen(true)}
+          onInspect={setCitation}
         />
       )}
 
-      {aiPanel && (
+      {aiPanel && !checkingFacts && (
         <AiInstructionPanel
           mode={aiPanel}
           title={section.title}
@@ -705,6 +760,11 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
         />
       )}
 
+      {citation !== null && (
+        <SectionMissingCitation key={`${section.currentRunId}-${citation}`} number={citation}
+          brief={brief} section={section} onClose={() => setCitation(null)} />
+      )}
+
       {originalRunId && (
         <BriefRunOriginal
           title={section.title}
@@ -714,24 +774,16 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
         />
       )}
 
-      {(panelOpen || pendingMode === 'inline') && (
-        <GuidancePanel section={section} brief={brief} hideCancel={pendingMode === 'inline'} />
-      )}
-
-      {pendingMode === 'button' && (
-        <SectionPending sample onResearch={() => brief.openRegen(section.id)} />
-      )}
-
-      {section.status === 'researching' && (
-        <SectionResearching section={section} onSourceClick={onSourceClick} />
-      )}
+      <SectionResearchControls section={section} brief={brief} panelOpen={panelOpen}
+        busy={anyResearching} locked={locked} onSourceClick={onSourceClick} />
 
       {isDone && (
         <SectionDoneBody
+          onInspectCitation={setCitation}
           section={section}
           brief={brief}
-          editing={editing}
-          readOnly={readOnly}
+          editing={editing && !checkingFacts}
+          readOnly={locked}
           versionEntry={changes.versionEntry}
           onCloseVersion={changes.closeVersion}
           reviewOpen={changes.reviewOpen}
@@ -744,65 +796,33 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
           activeThreadId={activeThreadId}
           factMarks={factMarks}
           factNote={factNote}
-          onFactPointerOver={onFactPointerOver}
-          onFactPointerLeave={onFactPointerLeave}
+          onSelectClaim={onSelectClaim}
         />
       )}
-    </section>
+    </BriefSectionFrame>
   );
 };
 
-// "Export to Word": one button. The document mirrors the on-screen
-// references, so its layout follows the "Group by document" toggles.
-const ExportButton: React.FC<{
-  disabled: boolean;
-  busy: boolean;
-  onExportWord: () => void;
-}> = ({ disabled, busy, onExportWord }) => (
-  <button
-    className="brief-export-word"
-    onClick={onExportWord}
-    disabled={disabled || busy}
-    title="Export this brief to Word, with citations linked to the source documents"
-  >
-    {busy ? 'Exporting…' : <><IconDownload /> Export to Word</>}
-  </button>
-);
+function FactCheckLegend({ factCheck }: { factCheck?: UseBriefFactCheckReturn }) {
+  return <>{factCheck?.active && <div className="brief-fact-legend" role="group" aria-label="Fact check results">
+          <strong>Showing fact check results</strong>
+          {factCheck.legend.filter(item => item.count > 0).map(item => <span key={item.verdict} className="brief-fact-legend-item">
+            <span className={`brief-fact-swatch brief-fact-mark-${item.verdict}`} />{item.label} {item.count}
+          </span>)}
+          <button type="button" className="brief-fact-hide" onClick={factCheck.toggle}>Hide results</button>
+        </div>}
+        {factCheck?.notice && <p role="status">{factCheck.notice}</p>}</>;
+}
 
-// "Fact Checker": shown only while a completed citation check still covers
-// part of the brief as it is now. Pressed, it highlights every passage the
-// check judged in the colour of its verdict; the tooltip says which version
-// was checked.
-const factCheckTitle = (factCheck: UseBriefFactCheckReturn): string => {
-  const what =
-    "Highlight every cited passage in the colour of the citation check's verdict; " +
-    "hover one for the verdict, the judge's reason and the evidence.";
-  return factCheck.note ? `${what} ${factCheck.note}` : what;
-};
-
-// The colours explained, with how many passages carry each verdict; shown
-// under the header while the highlights are on.
-const FactCheckLegend: React.FC<{ factCheck: UseBriefFactCheckReturn }> = ({ factCheck }) => (
-  <div className="brief-fact-legend" role="list" aria-label="Fact Checker legend">
-    {factCheck.legend.map((item) => (
-      <span key={item.verdict} className="brief-fact-legend-item" role="listitem">
-        <span className={`brief-fact-swatch brief-fact-mark-${item.verdict}`} aria-hidden="true" />
-        {item.label} <b>{item.count}</b>
-      </span>
-    ))}
-    <span className="brief-fact-legend-hint">Hover a highlight for the verdict and its evidence.</span>
-  </div>
-);
-
-const FactCheckButton: React.FC<{ factCheck: UseBriefFactCheckReturn }> = ({ factCheck }) => (
-  <button
-    className="brief-export-word brief-fact-check"
-    onClick={factCheck.toggle}
-    aria-pressed={factCheck.active}
-    title={factCheckTitle(factCheck)}
-  >
-    <IconFactCheck /> Fact Checker
-  </button>
+const FactCheckButton = ({ factCheck }: { factCheck: UseBriefFactCheckReturn }) => (
+  <BriefActionMenu label="Fact Checker" buttonText="Fact Checker" icon={IconFactCheck}
+    buttonClass="brief-export-word brief-fact-check" actions={[
+      { label: 'Run Fact Checker', icon: IconFactCheck, onSelect: factCheck.start,
+        disabled: !!factCheck.disabledReason || !!factCheck.run || factCheck.busy,
+        title: factCheck.disabledReason || undefined },
+      { label: factCheck.active ? 'Hide results' : 'Show Fact Checks', icon: IconFactCheck,
+        onSelect: factCheck.toggle, disabled: !factCheck.available, title: factCheck.note },
+    ]} />
 );
 
 // The document-level action row: regenerate/update all, share, save-as-template
@@ -817,6 +837,7 @@ const HeaderActions: React.FC<{
   onExportWord?: () => void;
   exportBusy?: boolean;
   factCheck?: UseBriefFactCheckReturn;
+  onHistory: () => void;
 }> = ({
   brief,
   readOnly,
@@ -827,57 +848,37 @@ const HeaderActions: React.FC<{
   onExportWord,
   exportBusy,
   factCheck,
+  onHistory,
 }) => {
+  const { toolbarRef, compact } = useDocumentActionLayout();
   const { sections } = brief;
   const hasSections = sections.length > 0;
+  const aiActions = [{
+    label: 'AI Regenerate All Sections',
+    icon: IconRefresh,
+    onSelect: onRegenerateAll || (() => void brief.startResearch()),
+    title: 'Re-research every section from scratch',
+  }];
+  if (sections.some((section) => section.status === 'done')) {
+    aiActions.push({
+      label: 'AI Get Updates for All Sections',
+      icon: IconClock,
+      onSelect: brief.updateAll,
+      title: 'Fold sources published since each section was last run into every researched section',
+    });
+  }
+  const moreActions: BriefAction[] = [];
+  if (!readOnly && onOpenShare) moreActions.push({ label: 'Share', icon: IconShare, onSelect: onOpenShare });
+  if (!readOnly && onSaveTemplate && hasSections) moreActions.push({ label: 'Save as Template', icon: IconCopy, onSelect: onSaveTemplate, align: 'end' });
+  if (onExportWord) moreActions.push({ label: exportBusy ? 'Exporting…' : 'Export to Word', icon: IconDownload, onSelect: onExportWord, align: 'end', disabled: !hasSections || exportBusy });
+  if (brief.remote && hasSections) moreActions.push({ label: 'Document History' + (brief.versionCount ? ' (' + brief.versionCount + ')' : ''), icon: IconClock, onSelect: onHistory, align: 'end' });
   return (
-    <div className="brief-doc-header-actions">
+    <div ref={toolbarRef} className="brief-doc-header-actions" role="group" aria-label="Whole document actions">
       {!readOnly && hasSections && (
-        <button
-          className="brief-regen-all"
-          onClick={onRegenerateAll || (() => void brief.startResearch())}
-          disabled={!canEditStructure}
-          title="Re-research every section from scratch"
-        >
-          <IconRefresh /> AI Regenerate All
-        </button>
+        <DocumentAiActions actions={aiActions} disabled={!canEditStructure} compact={compact} />
       )}
-      {!readOnly && sections.some((s) => s.status === 'done') && (
-        <button
-          className="brief-regen-all"
-          onClick={brief.updateAll}
-          disabled={!canEditStructure}
-          title="Fold sources published since each section was last run into every section"
-        >
-          <IconClock /> AI Get All Recent Updates
-        </button>
-      )}
-      {!readOnly && onOpenShare && (
-        <button
-          className="brief-regen-all"
-          onClick={onOpenShare}
-          title="Share this brief (viewer-only) with people or groups"
-        >
-          <IconShare /> Share
-        </button>
-      )}
-      {!readOnly && onSaveTemplate && hasSections && (
-        <button
-          className="brief-regen-all"
-          onClick={onSaveTemplate}
-          title="Save this brief's headings as a reusable template"
-        >
-          <IconCopy /> Save as Template
-        </button>
-      )}
-      {onExportWord && (
-        <ExportButton
-          disabled={!hasSections}
-          busy={!!exportBusy}
-          onExportWord={onExportWord}
-        />
-      )}
-      {factCheck?.available && <FactCheckButton factCheck={factCheck} />}
+      {factCheck && <FactCheckButton factCheck={factCheck} />}
+      <BriefDocumentActions actions={moreActions} compact={compact} />
     </div>
   );
 };
@@ -917,37 +918,44 @@ interface BriefDocumentProps {
 const ResearchStatusBar: React.FC<{ brief: UseBriefReturn }> = ({ brief }) => {
   const current = brief.sections.find((s) => s.status === 'researching');
   if (!current) return null;
-  const total = brief.sections.length;
-  return (
+  const total = brief.regeneration?.total ?? brief.sections.length;
+  return <ProgressBar label={`${current.revising ? 'Revising' : 'Researching'} “${current.title}”`}
+    count={brief.regenerating ? `${brief.updatedCount} of ${total} updated` : `${brief.doneCount}/${total} sections`}
+    percent={brief.totalProgress} stop={brief.stopResearch} stopLabel="Stop all research" />;
+};
+
+function FactCheckProgress({ check }: { check: UseBriefFactCheckReturn }) {
+  if (!check.run) return null;
+  const progress = check.run.progress;
+  const heading = progress?.remaining_sections?.[0]?.heading;
+  return <ProgressBar label={heading ? `Checking “${heading}”` : 'Checking facts…'}
+    count={progress ? `${progress.completed} of ${progress.total} sections checked` : 'Starting…'}
+    percent={progress?.total ? 100 * progress.completed / progress.total : 0}
+    stop={check.stop} stopLabel="Stop fact check" stopping={check.busy || check.run.stopped} />;
+}
+
+const ProgressBar = ({ label, count, percent, stop, stopLabel, stopping }: {
+  label: string; count: string; percent: number; stop: () => void; stopLabel: string; stopping?: boolean;
+}) => (
     <div className="brief-status-bar" role="status">
       <span className="brief-spinner brief-status-bar-spinner" />
       <div className="brief-status-bar-main">
         <div className="brief-status-bar-label">
-          {current.revising ? 'Revising' : 'Researching'} “{current.title}”
-          <span className="brief-status-bar-count">
-            {brief.doneCount}/{total} sections
-          </span>
+          {label}<span className="brief-status-bar-count">{count}</span>
         </div>
         <div className="brief-status-bar-track">
-          <div className="brief-status-bar-fill" style={{ width: `${brief.totalProgress}%` }} />
+          <div className="brief-status-bar-fill" style={{ width: `${percent}%` }} />
         </div>
       </div>
       <button
         className="brief-status-bar-stop"
-        onClick={brief.stopResearch}
-        title="Stop all research"
+        onClick={stop} disabled={stopping}
+        aria-label={stopLabel} title={stopLabel}
       >
-        ■ Stop
+        {stopping ? 'Stopping…' : 'Stop'}
       </button>
     </div>
   );
-};
-
-const autoSizeTitle = (el: HTMLTextAreaElement | null) => {
-  if (!el) return;
-  el.style.height = 'auto';
-  el.style.height = `${el.scrollHeight}px`;
-};
 
 // The selection the reader just made inside a section, or null. The section
 // is resolved from the DOM so nested markup (links, citations) still traces
@@ -972,6 +980,33 @@ const selectionInSection = (): BriefSelection | null => {
   }));
   return { sectionId, text, rect: { top: box.top, left: box.left, width: box.width }, rects };
 };
+
+// The brief's filters and settings under its title. Only a saved, signed-in
+// brief has them; they can't change while a section is being researched.
+const BriefSources: React.FC<{ brief: UseBriefReturn; locked: boolean }> = ({ brief, locked }) => (
+  <BriefSourcesLine
+    dataSource={brief.remote ? brief.sourcesDataSource : null}
+    filters={brief.sourceFilters}
+    info={brief.sourceFilterInfo}
+    canEdit={!locked && !brief.researching}
+    onFiltersChange={brief.setSourceFilters}
+    onSettingsChange={(settings) => brief.setBriefSettings(toSavedSettings(settings))}
+  />
+);
+
+// Under a written section: its text came from other sources or settings than
+// the brief's current ones (the API compares them; see
+// sections_with_other_sources and sections_with_other_settings).
+const OtherSourcesNote: React.FC<{ done: boolean; sectionId: string; otherSources: string[] }> = ({
+  done,
+  sectionId,
+  otherSources,
+}) =>
+  done && otherSources.includes(sectionId) ? (
+    <p className="brief-section-other-sources">
+      Written with different filters or settings from the brief&apos;s current ones.
+    </p>
+  ) : null;
 
 // The line under the title: counts, the viewer chip, the outline log toggle
 // and the comments switch.
@@ -1039,6 +1074,30 @@ const ResearchProgress: React.FC<{ brief: UseBriefReturn }> = ({ brief }) => (
   </div>
 );
 
+const RegenerationResult: React.FC<{ brief: UseBriefReturn }> = ({ brief }) => {
+  const result = brief.regeneration;
+  if (brief.regenerating || (!result && !brief.failedGenerationCount)) return null;
+  const canRetry = brief.canEdit && brief.failedGenerationCount > 0;
+  return (
+    <div className="brief-doc-progress brief-regeneration-result">
+      <div role="status">
+        {result && <div>Updated {brief.updatedCount} of {result.total} sections.</div>}
+        {canRetry && <div>Sections that failed are marked in Contents.</div>}
+      </div>
+      {canRetry && (
+        <button
+          type="button"
+          className="brief-regen-btn"
+          disabled={brief.researching}
+          onClick={() => void brief.retryFailedSections()}
+        >
+          <IconRefresh /> Retry failed sections ({brief.failedGenerationCount})
+        </button>
+      )}
+    </div>
+  );
+};
+
 // The outline-generation activity log (queries run, sources read).
 const OutlineLog: React.FC<{ brief: UseBriefReturn; onClose: () => void }> = ({ brief, onClose }) => (
   <div className="brief-outline-log">
@@ -1084,15 +1143,15 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
   const { sections, numbers } = brief;
   const [logOpen, setLogOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
-  const titleRef = useRef<HTMLTextAreaElement>(null);
   const hasOutlineLog = brief.generatingActivity.length > 0;
 
-  useEffect(() => autoSizeTitle(titleRef.current), [brief.briefTitle]);
 
   // Viewer-only: a brief shared with (not owned by) this user renders read-only.
+  const checkingFacts = !!(factCheck?.run || factCheck?.busy);
   const readOnly = !brief.canEdit;
   // Structural edits (reorder/add/remove via the TOC) lock while research runs.
-  const canEditStructure = !readOnly && !sections.some((s) => s.status === 'researching');
+  const editingLocked = readOnly || checkingFacts;
+  const canEditStructure = !editingLocked && !brief.researching;
 
   // A cited excerpt from the Fact Checker's card, opened the same way.
   const handleEvidenceClick = (source: BriefFactCheckEvidence) => {
@@ -1137,8 +1196,6 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
   return (
     <div className="brief-doc" onMouseUp={handleMouseUp}>
       <div className="brief-doc-header">
-        <div className="brief-doc-header-top">
-          <div className="brief-eyebrow">EVIDENCE BRIEF</div>
           <HeaderActions
             brief={brief}
             readOnly={readOnly}
@@ -1149,36 +1206,32 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
             onExportWord={onExportWord}
             exportBusy={exportBusy}
             factCheck={factCheck}
+            onHistory={() => setVersionsOpen(true)}
           />
+        <FactCheckLegend factCheck={factCheck} />
+        <div className="brief-doc-header-top">
+          <div className="brief-eyebrow">EVIDENCE BRIEF</div>
+
         </div>
-        {factCheck?.active && <FactCheckLegend factCheck={factCheck} />}
         <div className="brief-title-row">
-          <textarea
-            ref={titleRef}
+          <AutoGrowTextarea
             className="brief-doc-title-input"
             value={brief.briefTitle}
             onChange={(e) => {
               brief.setBriefTitle(e.target.value);
-              autoSizeTitle(e.target);
             }}
             onBlur={brief.commitEdits}
             rows={1}
             aria-label="Brief title"
-            readOnly={readOnly}
+            readOnly={editingLocked}
           />
-          {brief.remote && sections.length > 0 && (
-            <button
-              className="brief-section-log-link brief-title-log-link"
-              onClick={() => setVersionsOpen(true)}
-              title="Every version of this brief, with what changed in each"
-            >
-              Document History{brief.versionCount ? ` (${brief.versionCount})` : ''}
-            </button>
-          )}
+
         </div>
+
         {versionsOpen && (
           <BriefVersionsModal
             briefId={brief.getServerBriefId()}
+            readOnly={editingLocked}
             onRestore={brief.restoreBriefVersion}
             onClose={() => setVersionsOpen(false)}
           />
@@ -1192,7 +1245,9 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
           showComments={showComments}
           onToggleComments={onToggleComments}
         />
-        {brief.stage === 'research' && <ResearchProgress brief={brief} />}
+        <BriefSources brief={brief} locked={editingLocked} />
+        {brief.stage === 'research' && brief.researching && !brief.regenerating && <ResearchProgress brief={brief} />}
+        <RegenerationResult brief={brief} />
         {logOpen && hasOutlineLog && <OutlineLog brief={brief} onClose={() => setLogOpen(false)} />}
       </div>
 
@@ -1206,16 +1261,16 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
           brief={brief}
           onSourceClick={handleSourceClick}
           readOnly={readOnly}
-          onRequestHighlight={(src) =>
-            src.chunkId && brief.requestSourceHighlight(s.id, src.chunkId)
+          onRequestHighlight={(src, claim) =>
+            src.chunkId ? brief.requestSourceHighlight(s.id, src.chunkId, claim) : undefined
           }
           marks={showComments === false ? undefined : commentMarks?.get(s.id)}
           onOpenThread={onOpenThread}
           activeThreadId={activeThreadId}
+          checkingFacts={checkingFacts}
           factMarks={factCheck?.marks.get(s.id)}
           factNote={factCheck?.changedSections.get(s.id)?.note}
-          onFactPointerOver={factCheck?.onPointerOver}
-          onFactPointerLeave={factCheck?.onPointerLeave}
+          onSelectClaim={factCheck?.selectClaim}
         />
       ))}
 
@@ -1224,7 +1279,7 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
           <button
             className="brief-btn brief-btn-primary"
             onClick={onRegenerateAll || (() => void brief.startResearch())}
-            disabled={!sections.length}
+            disabled={!sections.length || checkingFacts}
           >
             Start deep research →
           </button>
@@ -1234,6 +1289,7 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
       <BriefReferences
         references={brief.references}
         groups={brief.referenceGroups}
+        locked={checkingFacts}
         grouping={brief.referenceGrouping}
         onGroupingChange={brief.setReferenceGrouping}
         onSourceClick={handleSourceClick}
@@ -1241,14 +1297,16 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
         onWordLinkTargetChange={brief.setWordLinkTarget}
       />
 
-      <ResearchStatusBar brief={brief} />
-      <BriefFactCheckTooltip
-        hover={factCheck?.hover ?? null}
-        evidence={factCheck?.evidence ?? null}
-        onEnter={factCheck?.onCardEnter}
-        onLeave={factCheck?.onCardLeave}
+      <div className="brief-progress-stack">
+        <ResearchStatusBar brief={brief} />
+        {factCheck && <FactCheckProgress check={factCheck} />}
+      </div>
+      {factCheck?.selectedClaim && <BriefClaimDialog
+        mark={factCheck.selectedClaim}
+        onClose={factCheck.closeClaim}
+        evidence={factCheck.evidence}
         onOpenSource={onResultClick ? handleEvidenceClick : undefined}
-      />
+      />}
     </div>
   );
 };

@@ -2,15 +2,15 @@
 
 import logging
 import uuid
-from typing import Optional, Set
+from typing import FrozenSet, Optional, Set
 
-from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from pipeline.db import load_datasources_config
 from ui.backend.auth.models import GroupDatasourceAccess, UserGroup, UserGroupMember
+from ui.backend.services.data_source_grants import DataSourceDenied
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,16 @@ async def add_user_to_default_group(
     await session.commit()
 
 
+def granted_source_names(allowed_keys: Set[str]) -> FrozenSet[str]:
+    """Every name a request may use for the granted data sources: each one's
+    key in config.json and its storage name (``data_subdir``)."""
+    datasources = load_datasources_config().get("datasources", {})
+    names: Set[str] = set()
+    for key, conf in filter_datasources(datasources, allowed_keys).items():
+        names.update({key, conf.get("data_subdir") or key})
+    return frozenset(names)
+
+
 async def ensure_data_source_access(session, user, data_source: str) -> None:
     """Refuse a signed-in user a data source none of their groups grants.
 
@@ -100,17 +110,6 @@ async def ensure_data_source_access(session, user, data_source: str) -> None:
     if getattr(user, "id", None) is None or user.is_superuser:
         return
     allowed = await get_user_datasource_keys(session, user.id)
-    datasources = await run_in_threadpool(
-        lambda: load_datasources_config().get("datasources", {})
-    )
-    permitted: Set[str] = set()
-    for key, conf in filter_datasources(datasources, allowed).items():
-        permitted.update({key, conf.get("data_subdir") or key})
+    permitted = await run_in_threadpool(granted_source_names, allowed)
     if data_source not in permitted:
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "You don't have access to this data source. Ask an administrator "
-                "to add you to a group that has it."
-            ),
-        )
+        raise DataSourceDenied()

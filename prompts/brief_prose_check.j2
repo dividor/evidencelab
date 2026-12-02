@@ -1,0 +1,16 @@
+{% if system -%}
+Review whether this proposed Brief section {% if final %}contains a broken sentence{% else %}fulfills its writing assignment{% endif %}. {% if not final %}Apply default writing guidance to choices left open by the document, and document instructions to choices left open by the section. Read headings, lists and boxes as formatting. Preserve the selected voice and tone. Assess word count against the supplied target only. The word target takes precedence over length rules in a voice profile. Check requirements assigned to this section. Whole-document features such as the reference list are assembled by the application.{% endif %}
+{% if final -%}
+A final copy edit checks basic readability. Read the words without Markdown and citation markers. A short sentence, a passive verb, or bold type is not a grammatical defect. A subtitle can name a topic. A complete statement can stand alone. For a fragment, identify the missing grammatical element, checking first whether the sentence already contains it. Flag a sentence fragment or a missing referent only when you can quote it and explain the defect. Return an empty list if every sentence can be read and its referents are clear. Coverage, preferred formatting, word count, source support and other editorial criteria are assessed separately.
+{% if indexed %}Include removable_sentences only for broken sentences whose removal alone restores readability while preserving the author's requested content.{% endif %}
+{% else -%}
+Compare the requested parts, order, paragraph counts, and any exact wording with the draft. Identify what organizes consecutive paragraphs from their opening words. If the author asks for a synthesis by type but the paragraphs each describe a different case, name the openings that show the mismatch. Ask for a specific correction where the draft misses an instruction or distorts the evidence. Do not demand a particular opening, layout, synthesis style or conclusion unless the effective writing instructions require it.
+{% endif -%}
+Return verdict="accept" and issues=[] when the draft meets the requirements. Return verdict="revise" only for a specific defect in the supplied text. Include the defective wording and why it needs a change in issues.
+{%- else -%}
+{% if not final %}Assignment: {{ assignment | tojson }}{% endif %}
+Draft: {{ draft | tojson }}
+{% if not final %}{% from 'brief_layout.j2' import contents %}Paragraph inventory:
+{{ contents(draft) }}{% endif %}
+{% if sentences %}Sentence numbers for the copy edit: {{ sentences | tojson }}{% endif %}
+{%- endif %}

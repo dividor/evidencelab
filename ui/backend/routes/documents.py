@@ -20,6 +20,7 @@ from ui.backend.auth.optional_user import resolve_optional_user
 from ui.backend.schemas import DocumentMetadataUpdate, TocUpdate
 from ui.backend.services import translation_service
 from ui.backend.services.ai_daily_limit import AiDailyLimitReached
+from ui.backend.services.data_source_grants import check_request_grant
 from ui.backend.services.translation_providers import (
     TranslationConfigError,
     TranslationDisabledError,
@@ -33,6 +34,7 @@ from ui.backend.utils.app_state import (
 )
 from ui.backend.utils.document_utils import normalize_document_payload
 from ui.backend.utils.documents_sys_merge import merge_sys_data_for_doc
+from ui.backend.utils.errors import server_error
 
 RATE_LIMIT_SEARCH, RATE_LIMIT_DEFAULT, RATE_LIMIT_AI = get_rate_limits()
 celery_app = pipeline_tasks.app
@@ -366,8 +368,7 @@ async def get_documents(
     except AiDailyLimitReached:
         raise
     except Exception as e:
-        logger.error(f"Error getting documents: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Error getting documents", logger) from e
 
 
 @router.get("/document/{doc_id}")
@@ -406,8 +407,7 @@ def get_document(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Document fetch error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Document fetch error", logger) from e
 
 
 @router.get("/document/{doc_id}/thumbnail")
@@ -427,8 +427,7 @@ async def get_document_thumbnail(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error getting document thumbnail: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Error getting document thumbnail", logger) from e
 
 
 def _thumbnail_path_sync(doc_id: str, data_source: Optional[str]) -> Path:
@@ -542,8 +541,7 @@ def update_document_toc(
         logger.info(f"Updated TOC for document {doc_id} (user edited)")
         return {"success": True, "message": "TOC updated successfully"}
     except Exception as e:
-        logger.error(f"TOC update error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "TOC update error", logger) from e
 
 
 @router.patch("/documents/{doc_id}", dependencies=_ADMIN_ONLY)
@@ -595,8 +593,7 @@ def update_document_metadata(
             return {"success": True, "message": "No changes requested"}
 
     except Exception as e:
-        logger.error(f"Document update error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Document update error", logger) from e
 
 
 @router.get("/documents/{doc_id}/chunks")
@@ -643,8 +640,7 @@ async def get_document_chunks(
     except AiDailyLimitReached:
         raise
     except Exception as e:
-        logger.error(f"Chunks fetch error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Chunks fetch error", logger) from e
 
 
 def _document_chunks_sync(
@@ -735,8 +731,7 @@ async def reprocess_document_toc(
         }
 
     except Exception as e:
-        logger.error(f"TOC reprocess error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "TOC reprocess error", logger) from e
 
 
 @router.get("/queue/status", dependencies=_ADMIN_ONLY)
@@ -841,8 +836,7 @@ async def serve_pdf(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"PDF serve error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "PDF serve error", logger) from e
 
 
 def _pdf_path_sync(doc_id: str, data_source: Optional[str]) -> Path:
@@ -932,13 +926,17 @@ async def serve_file(file_path: str):
         # Verify the resolved path is under the allowed base directory
         allowed_base = (app_root / "data").resolve()
         try:
-            full_path.relative_to(allowed_base)
+            relative = full_path.relative_to(allowed_base)
         except ValueError:
             # Path is not under the allowed base directory
             logger.warning(
                 f"Path traversal attempt blocked (outside data dir): {file_path}"
             )
             raise HTTPException(status_code=403, detail="Access denied")
+
+        # The first folder under data/ is the data source's storage name
+        # (data_subdir): a signed-in user sees only their groups' images.
+        check_request_grant(relative.parts[0] if relative.parts else "")
 
         # Verify file extension is allowed
         if full_path.suffix.lower() not in ALLOWED_FILE_EXTENSIONS:
@@ -971,5 +969,4 @@ async def serve_file(file_path: str):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"File serve error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "File serve error", logger) from e

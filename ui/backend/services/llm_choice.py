@@ -9,9 +9,8 @@ job uses the model the request names (its model combo's) or config.json's
 default for it.
 
 The API decides, not the browser, so usage records and the activity log hold
-the model that actually ran. A user in several groups gets the first choice
-by group name, the same rule as every other group setting
-(:mod:`ui.backend.services.group_settings`).
+the model that actually ran. Named groups take precedence over the default
+group, with group name breaking ties.
 """
 
 import logging
@@ -26,12 +25,16 @@ logger = logging.getLogger(__name__)
 SUMMARY = "summary"
 BRIEF = "brief"
 JUDGE = "judge"
+CITATION_CHECK = "citation_check"
+EMBEDDING = "embedding"
 
 # The search_settings key each job's group choice is stored under.
 JOB_SETTING: Dict[str, str] = {
     SUMMARY: "summaryModel",
     BRIEF: "briefModel",
     JUDGE: "judgeModel",
+    CITATION_CHECK: "citationCheckModel",
+    EMBEDDING: "embeddingModel",
 }
 
 # What each job is called in messages.
@@ -39,6 +42,8 @@ JOB_LABEL: Dict[str, str] = {
     SUMMARY: "the search AI summary",
     BRIEF: "Briefs",
     JUDGE: "evaluation judging",
+    CITATION_CHECK: "automatic citation checking",
+    EMBEDDING: "search embeddings",
 }
 
 
@@ -50,51 +55,58 @@ def validate_group_model_choices(settings: Optional[Dict[str, Any]]) -> None:
     """
     if not settings:
         return
-    for key in JOB_SETTING.values():
+    for job, key in JOB_SETTING.items():
         value = settings.get(key)
         if value is None:
             continue
-        if not isinstance(value, str) or value not in db_config.SUPPORTED_LLMS:
-            listed = ", ".join(db_config.SUPPORTED_LLMS) or "none"
+        registry = (
+            db_config.DB_VECTORS if job == EMBEDDING else db_config.SUPPORTED_LLMS
+        )
+        if not isinstance(value, str) or value not in registry:
+            listed = ", ".join(registry) or "none"
             raise HTTPException(
                 status_code=422,
                 detail=(
                     f"{key} must be one of the models in config.json's "
-                    f"supported_llms ({listed}); got {value!r}"
+                    f"model registry ({listed}); got {value!r}"
                 ),
             )
 
 
 def group_choice(groups: Sequence[Any], job: str) -> Optional[str]:
-    """The model the first group (by name) chooses for ``job``, or None.
+    """Choose from named groups first and the default group last.
 
-    ``groups`` must be ordered by name, as
-    :func:`ui.backend.services.group_settings.user_groups` returns them. A
-    choice config.json no longer lists fails the request with a message naming
-    the group and the model, rather than switching to another model unasked.
+    Within each group, citation checking uses the group's evaluation judge
+    when the group has no explicit citation checker.
     """
-    key = JOB_SETTING[job]
-    for group in groups:
-        value = (group.search_settings or {}).get(key)
-        if not value:
-            continue
-        if value not in db_config.SUPPORTED_LLMS:
-            logger.error(
-                "Group %r chooses %r for %s, which config.json does not list",
-                group.name,
-                value,
-                job,
-            )
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"The group '{group.name}' uses the model '{value}' for "
-                    f"{JOB_LABEL[job]}, but this site no longer offers it. An "
-                    "administrator must choose another in Group Settings > LLMs."
-                ),
-            )
-        return str(value)
+    jobs = (CITATION_CHECK, JUDGE) if job == CITATION_CHECK else (job,)
+    for group in sorted(groups, key=lambda item: (item.is_default, item.name)):
+        settings = group.search_settings or {}
+        for candidate in jobs:
+            value = settings.get(JOB_SETTING[candidate])
+            if value:
+                return _validate_group_choice(group.name, candidate, value)
     return None
+
+
+def _validate_group_choice(group_name: str, job: str, value: str) -> str:
+    registry = db_config.DB_VECTORS if job == EMBEDDING else db_config.SUPPORTED_LLMS
+    if value not in registry:
+        logger.error(
+            "Group %r chooses %r for %s, which config.json does not list",
+            group_name,
+            value,
+            job,
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"The group '{group_name}' uses the model '{value}' for "
+                f"{JOB_LABEL[job]}, but this site no longer offers it. An "
+                "administrator must choose another in Group Settings > LLMs."
+            ),
+        )
+    return value
 
 
 async def user_group_choice(session: Any, user: Any, job: str) -> Optional[str]:
@@ -127,7 +139,7 @@ def combo_default(job: str, combo: Optional[Dict[str, Any]]) -> Optional[str]:
         return summary
     if job == BRIEF:
         return _stage_model(combo, "assistant_model") or summary
-    if job == JUDGE:
+    if job in (JUDGE, CITATION_CHECK):
         return _stage_model(combo, "judge_model") or summary
     raise ValueError(f"Unknown AI job {job!r}")
 
@@ -137,7 +149,15 @@ def default_combo() -> Dict[str, Any]:
     return db_config.UI_MODEL_COMBOS.get(db_config.get_default_model_combo()) or {}
 
 
+def run_combo(name: Optional[str]) -> Dict[str, Any]:
+    if name is None:
+        return default_combo()
+    if name not in db_config.UI_MODEL_COMBOS:
+        raise HTTPException(status_code=422, detail="Unknown model combo.")
+    return db_config.UI_MODEL_COMBOS[name]
+
+
 def config_defaults() -> Dict[str, Optional[str]]:
     """config.json's model for each job, in the default model combo."""
     combo = default_combo()
-    return {job: combo_default(job, combo) for job in JOB_SETTING}
+    return {job: combo_default(job, combo) for job in JOB_SETTING if job != EMBEDDING}

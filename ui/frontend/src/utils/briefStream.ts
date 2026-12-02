@@ -17,6 +17,7 @@ import {
   BriefSurveyPrompt,
   streamAssistantChat,
 } from './assistantStream';
+import type { BriefSearchSettingsValues } from '../components/brief/briefTypes';
 
 const getCsrfToken = (): string | null => {
   const match = document.cookie.match(/(?:^|;\s*)evidencelab_csrf=([^;]*)/);
@@ -124,6 +125,9 @@ export const requestBriefRevise = async ({
   instruction,
   model,
   voiceInstructions,
+  documentInstructions,
+  sectionInstructions,
+  targetWords,
   introducesSubSections = null,
   activityId,
   signal,
@@ -133,6 +137,9 @@ export const requestBriefRevise = async ({
   content: string;
   instruction: string;
   model?: string | null;
+  documentInstructions?: string | null;
+  sectionInstructions?: string | null;
+  targetWords?: number | null;
   voiceInstructions?: string | null;
   // Sub-headings the section introduces; keeps a revision an introduction.
   introducesSubSections?: string[] | null;
@@ -149,6 +156,9 @@ export const requestBriefRevise = async ({
       instruction,
       data_source: dataSource,
       model: model ?? null,
+      document_instructions: documentInstructions || undefined,
+      section_instructions: sectionInstructions || undefined,
+      target_words: targetWords ?? undefined,
       voice_instructions: voiceInstructions ?? null,
       introduces_sub_sections: introducesSubSections?.length ? introducesSubSections : null,
       activity_id: activityId ?? null,
@@ -186,7 +196,14 @@ export interface BriefSectionHandlers {
   // own `[n]` markers, its sources as streamed, and the agent run id. The
   // browser records it with the API as the section's original; the API
   // numbers it across the brief.
-  onDone: (result: { content: string; sources: SourceReference[]; runId?: string }) => void;
+  onDone: (result: {
+    content: string;
+    sources: SourceReference[];
+    runId?: string;
+    rulesOff?: string[];
+    sourceFilters?: string[];
+    searchSettings?: BriefSearchSettingsValues;
+  }) => void;
   onError: (message: string) => void;
 }
 
@@ -197,14 +214,18 @@ const PHASE_PROGRESS: Record<string, number> = {
   searching: 30,
   reading: 45,
   synthesizing: 65,
+  checking_citations: 85,
   reflecting: 80,
 };
 
 export interface RunDeepResearchOptions {
   apiBaseUrl: string;
+  // Section research for a saved brief: the API applies that brief's sources.
+  briefId?: string | null;
   dataSource: string;
   query: string;
   doneLabel?: string;
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   // Reranker + search settings. Logged-in briefs pass the group's settings so
   // they search like the rest of the app; otherwise these are null (no rerank —
@@ -237,6 +258,7 @@ export const runDeepResearch = async ({
   dataSource,
   query,
   doneLabel = 'Section complete',
+  modelCombo,
   assistantModelConfig,
   rerankerModel = null,
   searchSettings = null,
@@ -246,6 +268,7 @@ export const runDeepResearch = async ({
   introducesSubSections = null,
   briefSection = null,
   briefSurvey = null,
+  briefId = null,
   handlers,
   signal,
 }: RunDeepResearchOptions): Promise<void> => {
@@ -257,6 +280,7 @@ export const runDeepResearch = async ({
     query,
     dataSource,
     deepResearch: true,
+    modelCombo,
     assistantModelConfig: assistantModelConfig ?? null,
     rerankerModel: rerankerModel ?? null,
     searchSettings: searchSettings ?? null,
@@ -267,6 +291,7 @@ export const runDeepResearch = async ({
     introducesSubSections,
     briefSection,
     briefSurvey,
+    briefId,
     handlers: {
       onPhase: (phase) => {
         const pct = PHASE_PROGRESS[phase];
@@ -275,6 +300,8 @@ export const runDeepResearch = async ({
           handlers.onActivity({ tag: 'SCAN', text: 'Planning document-library searches' });
         } else if (phase === 'synthesizing') {
           handlers.onActivity({ tag: 'DRAFT', text: 'Synthesising findings' });
+        } else if (phase === 'checking_citations') {
+          handlers.onActivity({ tag: 'DRAFT', text: 'Checking citations' });
         }
       },
       onPlan: (queries) => {
@@ -298,9 +325,23 @@ export const runDeepResearch = async ({
         handlers.onSources(sources);
       },
       onDone: (data) => {
+        if (data.sectionWritten === false) {
+          // The API says which step left the section empty, when it knows.
+          handlers.onError(
+            data.sectionUnwrittenReason || 'Research did not produce a verified section.',
+          );
+          return;
+        }
         handlers.onProgress(100);
         handlers.onActivity({ tag: 'DONE', text: doneLabel });
-        handlers.onDone({ content: latestContent, sources: latestSources, runId: data.runId });
+        handlers.onDone({
+          content: latestContent,
+          sources: latestSources,
+          runId: data.runId,
+          rulesOff: data.briefRulesOff,
+          sourceFilters: data.briefSourceFilters,
+          searchSettings: data.briefSearchSettings,
+        });
       },
       onError: (message) => handlers.onError(message),
     },
@@ -310,6 +351,8 @@ export const runDeepResearch = async ({
 
 export interface ResearchSectionOptions {
   apiBaseUrl: string;
+  // The saved brief, so the API applies its sources (search filters).
+  briefId?: string | null;
   dataSource: string;
   heading: string;
   // The whole brief, in order, with each written section's text, and the
@@ -322,6 +365,7 @@ export interface ResearchSectionOptions {
   briefTopic?: string | null;
   // Author guidance that shaped the outline; also steers section research.
   briefInstructions?: string | null;
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   rerankerModel?: string | null;
   searchSettings?: AssistantSearchSettings | null;
@@ -422,6 +466,7 @@ export const researchBriefSection = ({
   context,
   briefTopic,
   briefInstructions,
+  modelCombo,
   assistantModelConfig,
   rerankerModel,
   searchSettings,
@@ -433,12 +478,14 @@ export const researchBriefSection = ({
   activityId,
   targetWords,
   introducesSubSections = null,
+  briefId = null,
   handlers,
   signal,
 }: ResearchSectionOptions): Promise<void> =>
   runDeepResearch({
     apiBaseUrl,
     dataSource,
+    briefId,
     query: heading,
     briefSection: sectionPromptParts({
       outline,
@@ -452,6 +499,7 @@ export const researchBriefSection = ({
       publishedAfterIso,
       voiceInstructions,
     }),
+    modelCombo,
     assistantModelConfig,
     rerankerModel,
     searchSettings,

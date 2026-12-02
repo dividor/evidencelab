@@ -1,6 +1,7 @@
+import { briefPath } from './briefPath';
 import { saveAs } from 'file-saver';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import API_BASE_URL, { APP_BASE_PATH, USER_MODULE } from '../../config';
+import API_BASE_URL, { USER_MODULE } from '../../config';
 import { useAuth } from '../../hooks/useAuth';
 import { SearchResult, SourceReference, SummaryModelConfig } from '../../types/api';
 import type { AssistantSearchSettings } from '../../utils/assistantStream';
@@ -12,6 +13,7 @@ import {
 } from '../../utils/exportResultsToDocx';
 import { withDocumentYears } from '../../utils/briefExportYears';
 import { BriefReference, ReferenceGrouping } from './briefTypes';
+import { WanderingSpinner } from '../WanderingSpinner';
 import { BriefCentral } from './BriefCentral';
 import { BriefRegenAllModal, NewBriefSubmit } from './BriefCentralModals';
 import { BriefShareModal } from './BriefShareDialog';
@@ -35,18 +37,13 @@ import { useBriefComments, UseBriefCommentsReturn } from './useBriefComments';
 import { BriefHistoryModal } from './BriefHistoryModal';
 import { BriefHistoryRail } from './BriefHistoryRail';
 import { BriefToc } from './BriefToc';
-import { IconArrowLeft } from './BriefIcons';
 import { BriefGeneratingPanel, BriefSeed } from './BriefSeed';
 import { DEFAULT_BRIEF_TITLE } from './briefTypes';
 import { useBrief, UseBriefReturn } from './useBrief';
 import { useBriefCentral } from './useBriefCentral';
 import './brief.css';
-
-// /brief/<server-uuid> deep links (share URLs). Base-path aware.
-const briefPath = (id: string | null): string => {
-  const suffix = id ? `/brief/${id}` : '/brief';
-  return `${APP_BASE_PATH || ''}${suffix}`;
-};
+import { SourceSelection } from './briefSources';
+import type { BriefSearchSettingsValues } from './briefTypes';
 
 const briefIdFromLocation = (): string | null => {
   const path = window.location.pathname;
@@ -161,7 +158,7 @@ const BriefWorkspace: React.FC<{
   // panel — history lives on the landing page. Anonymous layout keeps the
   // saved-briefs history rail and the inline Contents panel.
   const canEditStructure =
-    brief.canEdit && !brief.sections.some((s) => s.status === 'researching');
+    brief.canEdit && !factCheck?.run && !factCheck?.busy && !brief.sections.some((s) => s.status === 'researching');
   // Offset the sticky rail below the app's sticky top bar so the first
   // headings never slide underneath it.
   const [railTop, setRailTop] = useState(88);
@@ -177,20 +174,13 @@ const BriefWorkspace: React.FC<{
   return (
     <>
       {brief.error && <div className="brief-error brief-error-banner">{brief.error}</div>}
-      {loggedIn && (
-        <div className="brief-back-row">
-          <button className="brief-back-btn" onClick={onBack}>
-            <IconArrowLeft /> Brief Central
-          </button>
-        </div>
-      )}
       <div className="brief-builder">
         {loggedIn ? (
           <aside
             className="brief-toc-rail"
             style={{ top: railTop, maxHeight: `calc(100vh - ${railTop + 16}px)` }}
           >
-            <BriefToc brief={brief} canEdit={canEditStructure} />
+            <BriefToc brief={brief} canEdit={canEditStructure} onBack={onBack} />
           </aside>
         ) : (
           <BriefHistoryRail brief={brief} />
@@ -229,8 +219,10 @@ const BriefWorkspace: React.FC<{
 };
 
 interface BriefTabProps {
+  isActive?: boolean;
   dataSource: string;
   // The configured chat / deep-research model, used for outline + section research.
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   // The app's active reranker + search settings (group-seeded for logged-in
   // users). Applied to brief searches only when logged in.
@@ -241,6 +233,10 @@ interface BriefTabProps {
   semanticModelConfig?: SummaryModelConfig | null;
   // Opens the document preview (citations/footnotes click through to it).
   onResultClick?: (result: SearchResult) => void;
+  // The filters set on the Search page, offered for a new brief's sources.
+  searchSelection?: SourceSelection | null;
+  // The Search page's settings: a new brief starts from them.
+  searchPageSettings?: BriefSearchSettingsValues | null;
 }
 
 // The annotation layer over an open brief: the marked passage, the selection
@@ -302,7 +298,7 @@ const BriefAnnotationLayer: React.FC<{
  *  reader's grouping, and links pointing where the reader chose (each
  *  document's source, or its copy in Evidence Lab). */
 export const briefWordExportOptions = (
-  brief: Pick<UseBriefReturn, 'briefTitle' | 'referenceGrouping' | 'wordLinkTarget'>,
+  brief: Pick<UseBriefReturn, 'briefTitle' | 'referenceGrouping' | 'wordLinkTarget' | 'sourceFilterInfo'>,
   summary: string,
   results: SearchResult[],
   dataSource: string,
@@ -314,6 +310,7 @@ export const briefWordExportOptions = (
   documentTitle: 'AI-generated Research Brief',
   summaryHeading: brief.briefTitle || DEFAULT_BRIEF_TITLE,
   infoBox: BRIEF_DISCLAIMER,
+  briefFilters: brief.sourceFilterInfo.labels,
   tableOfContents: true,
   resultsSectionTitle: 'References',
   // The document mirrors the on-screen References section: inline [n]
@@ -333,13 +330,68 @@ export const briefWordExportOptions = (
 const checkableBriefId = (loggedIn: boolean, id: string | null): string | null =>
   loggedIn && id ? id : null;
 
+// The template draft when saving the open brief as a template: its headings
+// with each section's text, prompt, voice and length, and the brief's own
+// prompt, voice and length. The editor's switches decide what is kept.
+const templateFromBrief = (brief: UseBriefReturn): TemplateDraft => ({
+  id: null,
+  fromBrief: true,
+  name: `${brief.briefTitle.slice(0, 40)} template`,
+  description: 'Saved from a brief',
+  headings: brief.sections.map((s) =>
+    draftHeading({
+      title: s.title,
+      sub: s.level === 2,
+      text: s.content || null,
+      prompt: s.guidance || null,
+      voice_profile_id: s.voiceId ?? null,
+      target_words: s.targetWords ?? null,
+    }),
+  ),
+  withText: false,
+  withSettings: true,
+  prompt: brief.instructions,
+  voiceId: brief.briefVoiceId,
+  targetWords: brief.targetWords,
+});
+
+function BriefLanding({
+  brief, loggedIn, central, onOpenBrief, onCreateBrief, searchSelection, searchPageSettings,
+}: {
+  brief: UseBriefReturn;
+  loggedIn: boolean;
+  central: ReturnType<typeof useBriefCentral>;
+  onOpenBrief: (id: string) => void;
+  onCreateBrief: (args: NewBriefSubmit) => void;
+  searchSelection?: SourceSelection | null;
+  searchPageSettings?: BriefSearchSettingsValues | null;
+}) {
+  if (!loggedIn) return <BriefSeed brief={brief} />;
+  return (
+    <>
+      {brief.error && <div className="brief-error brief-error-banner">{brief.error}</div>}
+      {brief.outlineLoading ? <BriefGeneratingPanel brief={brief} /> : (
+        <BriefCentral central={central} onOpenBrief={onOpenBrief} onCreateBrief={onCreateBrief}
+          defaultTargetWords={brief.targetWords}
+          sourcesDataSource={brief.remote ? brief.sourcesDataSource : null}
+          searchSelection={searchSelection}
+          searchPageSettings={searchPageSettings} />
+      )}
+    </>
+  );
+}
+
 export const BriefTab: React.FC<BriefTabProps> = ({
+  isActive = true,
   dataSource,
+  modelCombo,
   assistantModelConfig,
   rerankerModel,
   searchSettings,
   semanticModelConfig,
   onResultClick,
+  searchSelection,
+  searchPageSettings,
 }) => {
   const auth = useAuth();
   // Logged-in users get their own saved-briefs bucket; anonymous users share one.
@@ -353,6 +405,7 @@ export const BriefTab: React.FC<BriefTabProps> = ({
   const brief = useBrief({
     apiBaseUrl: API_BASE_URL,
     dataSource,
+    modelCombo,
     assistantModelConfig,
     // Use the group's search settings only when logged in; anonymous briefs run
     // without reranking (the default cross-encoder is too slow for many queries).
@@ -371,6 +424,7 @@ export const BriefTab: React.FC<BriefTabProps> = ({
   const factCheck = useBriefFactCheck(
     checkableBriefId(loggedIn, brief.currentBriefId),
     brief.contentRevision,
+    modelCombo,
   );
   const {
     showComments,
@@ -409,17 +463,15 @@ export const BriefTab: React.FC<BriefTabProps> = ({
     [brief],
   );
 
-  // Keep the URL canonical: App's tab navigation pushes a bare /brief, which
-  // would strip the open brief's id (and break copy-from-address-bar links).
-  // Restore it whenever the workspace has a brief open. Runs on every render —
-  // pathname isn't reactive state — and is an idempotent replaceState.
+  // Returning to the Brief tab reopens the workspace kept in memory.
   useEffect(() => {
-    if (!loggedIn || !brief.currentBriefId || brief.stage === 'seed') return;
-    const want = briefPath(brief.currentBriefId);
-    if (window.location.pathname !== want && briefIdFromLocation() === null) {
-      window.history.replaceState(null, '', want);
+    if (!isActive || !loggedIn || !brief.currentBriefId || brief.stage === 'seed') return;
+    const url = new URL(window.location.href);
+    if (url.pathname.replace(/\/$/, '') === briefPath(null)) {
+      url.pathname = briefPath(brief.currentBriefId);
+      window.history.replaceState(window.history.state, '', url);
     }
-  });
+  }, [isActive, loggedIn, brief.currentBriefId, brief.stage]);
 
   const backToCentral = useCallback(() => {
     brief.reset();
@@ -434,11 +486,15 @@ export const BriefTab: React.FC<BriefTabProps> = ({
       brief.setNumHeadings(args.numHeadings);
       brief.setBriefVoiceId(args.voiceId);
       brief.setTargetWords(args.targetWords);
+      brief.setSourceFilters(args.sourceFilters);
+      brief.setBriefSettings(args.searchSettings);
       if (args.mode === 'ai') {
         void brief.generateOutline({
           topic: args.title,
           instructions: args.instructions,
           numHeadings: args.numHeadings,
+          sourceFilters: args.sourceFilters,
+          briefSettings: args.searchSettings,
         });
         return;
       }
@@ -473,58 +529,14 @@ export const BriefTab: React.FC<BriefTabProps> = ({
     [exportBusy, brief, dataSource],
   );
 
-  // The template draft when saving the open brief as a template: its headings
-  // with each section's text, prompt, voice and length, and the brief's own
-  // prompt, voice and length. The editor's switches decide what is kept.
-  const templateFromBrief: TemplateDraft = {
-    id: null,
-    fromBrief: true,
-    name: `${brief.briefTitle.slice(0, 40)} template`,
-    description: 'Saved from a brief',
-    headings: brief.sections.map((s) =>
-      draftHeading({
-        title: s.title,
-        sub: s.level === 2,
-        text: s.content || null,
-        prompt: s.guidance || null,
-        voice_profile_id: s.voiceId ?? null,
-        target_words: s.targetWords ?? null,
-      }),
-    ),
-    withText: false,
-    withSettings: true,
-    prompt: brief.instructions,
-    voiceId: brief.briefVoiceId,
-    targetWords: brief.targetWords,
-  };
-
-  // Logged-in outline generation runs from the New-brief modal — surface the
-  // live research activity instead of silently sitting on the landing page.
-  const landing = loggedIn ? (
-    brief.outlineLoading ? (
-      <>
-        {brief.error && <div className="brief-error brief-error-banner">{brief.error}</div>}
-        <BriefGeneratingPanel brief={brief} />
-      </>
-    ) : (
-      <>
-        {brief.error && <div className="brief-error brief-error-banner">{brief.error}</div>}
-        <BriefCentral
-          central={central}
-          onOpenBrief={openBrief}
-          onCreateBrief={createBrief}
-          defaultTargetWords={brief.targetWords}
-        />
-      </>
-    )
-  ) : (
-    <BriefSeed brief={brief} />
-  );
+  if (brief.openingSavedBrief) return isActive ? <WanderingSpinner /> : null;
 
   return (
     <div className={`brief-tab${brief.stage === 'seed' ? '' : ' brief-tab-full'}`}>
       {brief.stage === 'seed' ? (
-        landing
+        <BriefLanding brief={brief} loggedIn={loggedIn} central={central}
+          onOpenBrief={openBrief} onCreateBrief={createBrief} searchSelection={searchSelection}
+          searchPageSettings={searchPageSettings} />
       ) : (
         <BriefWorkspace
           brief={brief}
@@ -562,7 +574,7 @@ export const BriefTab: React.FC<BriefTabProps> = ({
       )}
       {workspaceModal === 'template' && (
         <BriefTemplateModal
-          draft={templateFromBrief}
+          draft={templateFromBrief(brief)}
           voices={brief.voices}
           onSave={async (d) => {
             await central.saveTemplate(null, draftToPayload(d));
@@ -578,7 +590,17 @@ export const BriefTab: React.FC<BriefTabProps> = ({
           instructions={brief.instructions}
           targetWords={brief.targetWords}
           hasSectionVoices={brief.sections.some((s) => !!s.voiceId)}
-          onSubmit={({ instructions, voiceId, targetWords, applyVoiceToAllSections }) => {
+          sourcesDataSource={brief.remote ? brief.sourcesDataSource : null}
+          sourceFilters={brief.sourceFilters}
+          sourceFilterInfo={brief.sourceFilterInfo}
+          onSubmit={({
+            instructions,
+            voiceId,
+            targetWords,
+            applyVoiceToAllSections,
+            sourceFilters,
+            searchSettings,
+          }) => {
             if (applyVoiceToAllSections) {
               brief.sections.forEach((s) => {
                 if (s.voiceId) brief.setSectionVoiceId(s.id, null);
@@ -587,7 +609,15 @@ export const BriefTab: React.FC<BriefTabProps> = ({
             setWorkspaceModal(null);
             // Passed explicitly: the research loop reads refs, which React
             // would not have updated from the setters by the time it starts.
-            void brief.startResearch({ instructions, voiceId, targetWords });
+            // Changed filters and settings are saved with the brief before
+            // the first section is researched: the API reads them from there.
+            void brief.startResearch({
+              instructions,
+              voiceId,
+              targetWords,
+              sourceFilters,
+              briefSettings: searchSettings,
+            });
           }}
           onClose={() => setWorkspaceModal(null)}
         />

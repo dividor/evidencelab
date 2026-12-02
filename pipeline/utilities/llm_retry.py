@@ -46,12 +46,18 @@ def _env_number(name: str, default: float, cast: Any) -> Any:
 
 
 def _retry_after_seconds(exc: Exception) -> Optional[float]:
-    """Return the provider's requested wait, if it sent one.
+    """Return the provider's requested wait, if it sent one."""
+    return retry_after_from_headers(
+        getattr(getattr(exc, "response", None), "headers", None)
+    )
+
+
+def retry_after_from_headers(headers: Any) -> Optional[float]:
+    """The wait a rate-limited response asks for, in seconds, if it names one.
 
     Handles both ``Retry-After`` (seconds) and ``retry-after-ms``. An HTTP-date
     ``Retry-After`` is not parsed; the caller then uses exponential backoff.
     """
-    headers = getattr(getattr(exc, "response", None), "headers", None)
     if headers is None or not hasattr(headers, "get"):
         return None
     for key, divisor in (("retry-after-ms", 1000.0), ("retry-after", 1.0)):
@@ -65,7 +71,7 @@ def _retry_after_seconds(exc: Exception) -> Optional[float]:
     return None
 
 
-def _delay_for_attempt(
+def delay_for_attempt(
     attempt: int, base: float, cap: float, retry_after: Optional[float]
 ) -> float:
     """Seconds to wait before the next attempt (1-based ``attempt``)."""
@@ -111,7 +117,7 @@ def invoke_with_retry(
                 )
                 raise
             retry_after = _retry_after_seconds(exc)
-            delay = _delay_for_attempt(attempt, base, cap, retry_after)
+            delay = delay_for_attempt(attempt, base, cap, retry_after)
             logger.warning(
                 "LLM invoke failed (attempt %d/%d), retrying in %.1fs%s: %s",
                 attempt,

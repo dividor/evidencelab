@@ -1,3 +1,4 @@
+import { WanderingSpinner } from './WanderingSpinner';
 import React from 'react';
 import { useDocumentLogs } from '../hooks/useDocumentLogs';
 
@@ -34,7 +35,7 @@ const LogsModal: React.FC<LogsModalProps> = ({
         <div className="modal-body">
           <div className="logs-doc-title">{docTitle || 'Untitled'}</div>
           {loading && (
-            <div className="logs-loading">Loading logs...</div>
+            <WanderingSpinner label="Loading logs" compact />
           )}
           {error && (
             <div className="logs-error">

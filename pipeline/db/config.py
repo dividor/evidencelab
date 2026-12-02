@@ -151,13 +151,30 @@ def _checked_price(model_name: str, price: Any) -> Dict[str, float]:
     return checked
 
 
+# What a model accepts, set on its ``supported_llms`` entry. Each is true
+# unless the entry says false.
+_LLM_FLAGS = ("supports_temperature", "supports_forced_tool_choice")
+
+
+def _checked_flag(model_name: str, flag: str, value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(
+            f"supported_llms.{model_name}.{flag} must be true or false; got {value!r}"
+        )
+    return value
+
+
 def _load_llms(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     """Build SUPPORTED_LLMS dict from supported_llms config.
 
     Optional per model: ``price_per_million`` (USD per million input and
-    output tokens, used instead of the built-in price table) and
+    output tokens, used instead of the built-in price table),
     ``supports_temperature`` (``false`` for a model that refuses a
-    temperature, which is then never sent).
+    temperature, which is then never sent) and
+    ``supports_forced_tool_choice`` (``false`` for a model that refuses a
+    request naming the tool it must call; it is then asked to call the tool
+    without being forced to). ``max_tokens`` sets the model's output ceiling
+    for API requests.
     """
     result: Dict[str, Dict[str, Any]] = {}
     for model_name, model_info in config.get("supported_llms", {}).items():
@@ -167,18 +184,20 @@ def _load_llms(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         }
         if "inference_provider" in model_info:
             llm_config["inference_provider"] = model_info.get("inference_provider")
+        if "max_tokens" in model_info:
+            tokens = model_info["max_tokens"]
+            if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 1:
+                raise ValueError(
+                    f"supported_llms.{model_name}.max_tokens must be a positive integer"
+                )
+            llm_config["max_tokens"] = tokens
         if "price_per_million" in model_info:
             llm_config["price_per_million"] = _checked_price(
                 model_name, model_info["price_per_million"]
             )
-        if "supports_temperature" in model_info:
-            supports = model_info["supports_temperature"]
-            if not isinstance(supports, bool):
-                raise ValueError(
-                    f"supported_llms.{model_name}.supports_temperature must be "
-                    f"true or false; got {supports!r}"
-                )
-            llm_config["supports_temperature"] = supports
+        for flag in _LLM_FLAGS:
+            if flag in model_info:
+                llm_config[flag] = _checked_flag(model_name, flag, model_info[flag])
         result[model_name] = llm_config
     return result
 

@@ -1,6 +1,8 @@
 import axios from 'axios';
 import API_BASE_URL from '../../config';
 import {
+  AdminTemplateItem,
+  AdminVoiceItem,
   BriefListItem,
   BriefShareTarget,
   BriefTemplate,
@@ -37,6 +39,18 @@ export const listSharedBriefs = async (): Promise<BriefListItem[]> => {
 export const listAllBriefs = async (): Promise<BriefListItem[]> => {
   const res = await axios.get(`${API_BASE_URL}/briefs/all`);
   return expectArray<BriefListItem>(res.data, 'all briefs');
+};
+
+/** Every template in the system, with its owner (administrators only). */
+export const listAllTemplates = async (): Promise<AdminTemplateItem[]> => {
+  const res = await axios.get(`${API_BASE_URL}/brief-templates/all`);
+  return expectArray<AdminTemplateItem>(res.data, 'all templates');
+};
+
+/** Every voice & tone profile in the system, with its owner (administrators only). */
+export const listAllVoiceProfiles = async (): Promise<AdminVoiceItem[]> => {
+  const res = await axios.get(`${API_BASE_URL}/voice-profiles/all`);
+  return expectArray<AdminVoiceItem>(res.data, 'all voice & tone profiles');
 };
 
 /** Copy a brief into a new one the user owns (their own, or any for admins). */
@@ -132,7 +146,7 @@ export interface TemplatePayload {
   targetWords: number | null;
 }
 
-const templateBody = (args: TemplatePayload) => ({
+export const templateBody = (args: TemplatePayload) => ({
   name: args.name,
   description: args.description,
   headings: args.headings,

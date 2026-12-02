@@ -15,8 +15,7 @@
         "tolerance": 0.25
       },
       "introductions": {
-        "target_words": 120,
-        "heading_retries": 1
+        "target_words": 120
       },
       "versions": {
         "merge_minutes": 5
@@ -24,6 +23,7 @@
     },
     "assistant": {
       "enabled": true,
+      "citation_check_model": "qwen3-next-80b-instruct",
       "max_search_results": 20,
       "max_iterations": 3,
       "max_queries": 4,
@@ -167,6 +167,52 @@
       "type": "dense",
       "max_tokens": 8192
     },
+    "aws_cohere_embed_v4_1536": {
+      "model_id": "cohere.embed-v4:0",
+      "size": 1536,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 128000,
+      "output_dimensionality": 1536
+    },
+    "aws_cohere_embed_v4": {
+      "model_id": "cohere.embed-v4:0",
+      "size": 1024,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 128000,
+      "output_dimensionality": 1024
+    },
+    "aws_cohere_embed_v4_512": {
+      "model_id": "cohere.embed-v4:0",
+      "size": 512,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 128000,
+      "output_dimensionality": 512
+    },
+    "aws_cohere_embed_v4_256": {
+      "model_id": "cohere.embed-v4:0",
+      "size": 256,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 128000,
+      "output_dimensionality": 256
+    },
+    "aws_cohere_embed_english_v3": {
+      "model_id": "cohere.embed-english-v3",
+      "size": 1024,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 512
+    },
+    "aws_cohere_embed_multilingual_v3": {
+      "model_id": "cohere.embed-multilingual-v3",
+      "size": 1024,
+      "source": "aws_bedrock",
+      "type": "dense",
+      "max_tokens": 512
+    },
     "openai_small": {
       "model_id": "text-embedding-3-small",
       "size": 1536,
@@ -179,7 +225,8 @@
     "qwen3-next-80b-instruct": {
       "model": "Qwen/Qwen3-Next-80B-A3B-Instruct",
       "provider": "huggingface",
-      "inference_provider": "deepinfra"
+      "inference_provider": "deepinfra",
+      "max_tokens": 2000
     },
     "llama-3.1-8b-instruct": {
       "model": "meta-llama/Llama-3.1-8B-Instruct",
@@ -193,6 +240,36 @@
       "model": "gemini-3.8-flash",
       "provider": "google_vertex",
       "max_tokens": 65536
+    },
+    "gemini-3.1-flash-lite": {
+      "model": "gemini-3.1-flash-lite",
+      "provider": "google_vertex",
+      "max_tokens": 65536,
+      "price_per_million": {"input": 0.25, "output": 1.5}
+    },
+    "gemini-4-argon": {
+      "model": "gemini-4-argon",
+      "provider": "google_vertex",
+      "max_tokens": 65536,
+      "price_per_million": {"input": 4.0, "output": 20.0}
+    },
+    "azure-claude-haiku-4.5": {
+      "model": "claude-haiku-4-5",
+      "provider": "anthropic",
+      "price_per_million": {"input": 1.0, "output": 5.0}
+    },
+    "azure-claude-haiku-5.5": {
+      "model": "claude-haiku-5-5",
+      "provider": "anthropic",
+      "supports_temperature": false,
+      "price_per_million": {"input": 0.1, "output": 0.5}
+    },
+    "azure-claude-opus-5.5-fast": {
+      "model": "claude-opus-5-5-fast",
+      "provider": "anthropic",
+      "supports_temperature": false,
+      "supports_forced_tool_choice": false,
+      "price_per_million": {"input": 8.0, "output": 40.0}
     },
     "nova-2-lite": {
       "model": "us.amazon.nova-2-lite-v1:0",

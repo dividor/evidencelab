@@ -1,13 +1,9 @@
-/**
- * Citations a brief's API could not match to a source come back as `[?n]`
- * (the research agent cited a number it was never given). The section text
- * shows each as a red `?n` badge, and the section's warning names them as
- * chips that jump to where they are cited.
- */
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { CitedMarkdown } from '../components/citations/CitedContent';
 import { UnresolvedCitationsWarning } from '../components/brief/BriefDocument';
+import { MissingCitationDialog } from '../components/brief/MissingCitationDialog';
+import type { SectionRunDetail } from '../components/brief/briefTypes';
 import { SourceReference } from '../types/api';
 
 const source: SourceReference = {
@@ -24,81 +20,88 @@ const source: SourceReference = {
 const SECTION_TEXT =
   'Teachers were trained [7][?143]. Committees met [1][?163]. Curricula changed [7][?143].';
 
-const renderSection = (onOpenLog?: () => void) =>
-  render(
-    <section className="brief-doc-section">
-      <UnresolvedCitationsWarning
-        unresolved={[
-          { n: 143, reason: 'no-source' },
-          { n: 163, reason: 'no-source' },
-        ]}
-        canOpenLog={onOpenLog !== undefined}
-        onOpenLog={onOpenLog}
-      />
-      <CitedMarkdown content={SECTION_TEXT} sources={[source]} />
-    </section>,
-  );
+const missing = [{ n: 143, reason: 'no-source' as const }];
+const run: SectionRunDetail = {
+  id: 'r2', sectionId: 's1', mode: 'generate', at: 1, status: 'current',
+  sourcesRetained: 'exact', unresolved: missing, mapping: { 7: 'source-2' },
+  sourceCount: 2, citedCount: 1, rejected: [], content: '', displayNumbers: { 7: 42 },
+  sources: [source, { ...source, index: 20, chunkId: 'c2', title: 'Community work', text: 'An unquoted passage on funding.' }],
+};
 
-describe('a citation with no source in the text', () => {
-  test('is a red ?n badge, not the literal [?n]', () => {
-    const { container } = render(
-      <CitedMarkdown content="Teachers were trained [7][?143]." sources={[source]} />,
-    );
-    const badge = container.querySelector('.citation-unmatched[data-unmatched="143"]');
-    expect(badge).not.toBeNull();
-    expect(badge!.textContent).toBe('?143');
-    expect(badge!.getAttribute('title')).toMatch(/never given/);
-    expect(container.textContent).not.toContain('[?143]');
-    // The matched citation beside it still renders as a normal citation.
-    expect(container.querySelector('.ai-summary-citation')!.textContent).toBe('7');
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
   });
 });
 
-describe('the unmatched-citation warning', () => {
-  let scrolled: Element[];
-  beforeEach(() => {
-    scrolled = [];
-    Element.prototype.scrollIntoView = jest.fn(function (this: Element) {
-      scrolled.push(this);
-    });
-  });
+test('both red pills open the inspector and the warning has no original-output link', () => {
+  const inspect = jest.fn();
+  render(<>
+    <UnresolvedCitationsWarning unresolved={missing} onInspect={inspect} />
+    <CitedMarkdown content={SECTION_TEXT} sources={[source]} onUnmatchedClick={inspect} />
+  </>);
+  const pills = screen.getAllByRole('button', { name: 'Inspect citation 143' });
+  expect(pills).toHaveLength(3);
+  pills.forEach(pill => fireEvent.click(pill));
+  expect(inspect.mock.calls).toEqual([[143], [143], [143]]);
+  expect(screen.queryByText(/original output/i)).toBeNull();
+  expect(screen.getByText('1 citation has no source')).toBeVisible();
+});
 
-  test('names each unmatched number as a chip', () => {
-    renderSection();
-    expect(screen.getByText('2 citations have no source')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '?143' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '?163' })).toBeInTheDocument();
-  });
+test('the dialog shows each cited claim and searches all saved results by text or number', () => {
+  const close = jest.fn();
+  render(<MissingCitationDialog number={143} content={SECTION_TEXT} detail={run} loadFailed={false} onClose={close} />);
+  expect(screen.getByRole('dialog', { name: 'Citation 143' })).toBeVisible();
+  expect(screen.getByText('Teachers were trained.', { selector: 'blockquote.claim-verbatim > q' })).toBeVisible();
+  expect(screen.getByText('Curricula changed.', { selector: 'blockquote.claim-verbatim > q' })).toBeVisible();
+  expect(screen.queryByText('Committees met.')).toBeNull();
+  expect(screen.getByText('Original: 7 · Final: 42')).toBeVisible();
+  expect(screen.getByText('Original: 20 · Final: Unassigned')).toBeVisible();
+  const search = screen.getByRole('searchbox', { name: 'Search original results' });
+  for (const query of ['FUNDING', 'Community', '20']) {
+    fireEvent.change(search, { target: { value: query } });
+    expect(screen.getByRole('heading', { name: /Community work/ })).toBeVisible();
+    expect(screen.queryByText(/Doc Seven/)).toBeNull();
+  }
+  fireEvent.change(search, { target: { value: '42' } });
+  expect(screen.getByText(/Doc Seven/)).toBeVisible();
+  fireEvent.change(search, { target: { value: 'nothing here' } });
+  expect(screen.getByText('No saved result matches your search.')).toBeVisible();
+  fireEvent.change(search, { target: { value: '' } });
+  expect(screen.getByText('2 of 2 results')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(close).toHaveBeenCalled();
+});
 
-  test('a chip jumps to its citation, then to its next use on each click', () => {
-    const { container } = renderSection();
-    const uses = container.querySelectorAll('section > :not([role="status"]) .citation-unmatched[data-unmatched="143"]');
-    expect(uses).toHaveLength(2);
+test('search opens matching passages, marks every literal hit and resets when cleared', () => {
+  const detail = { ...run, sources: [{ ...source, title: 'Plan [A]', text: 'First [a], then [A].', headings: ['Appendix [A]'] }] };
+  render(<MissingCitationDialog number={143} content={SECTION_TEXT} detail={detail} loadFailed={false} onClose={jest.fn()} />);
+  const search = screen.getByRole('searchbox');
+  const result = screen.getByRole('article');
+  expect(result.querySelector('details')).not.toHaveAttribute('open');
+  fireEvent.change(search, { target: { value: ' [a] ' } });
+  expect(result.querySelector('details')).toHaveAttribute('open');
+  expect(Array.from(result.querySelectorAll('mark'), hit => hit.textContent)).toEqual(['[A]', '[A]', '[a]', '[A]']);
+  fireEvent.change(search, { target: { value: '42' } });
+  expect(result.querySelector('details')).toHaveAttribute('open');
+  expect(screen.getByText('42', { selector: 'mark' })).toBeVisible();
+  fireEvent.change(search, { target: { value: '' } });
+  expect(result.querySelector('details')).not.toHaveAttribute('open');
+  expect(result.querySelector('mark')).toBeNull();
+});
 
-    fireEvent.click(screen.getByRole('button', { name: '?143' }));
-    expect(scrolled).toEqual([uses[0]]);
-    expect(uses[0]).toHaveClass('citation-unmatched-flash');
+test('shows the claim even when the saved results cannot be loaded', () => {
+  render(<MissingCitationDialog number={143} content="* **Training improved.** [7][?143] Attendance fell."
+    detail={null} loadFailed onClose={jest.fn()} />);
+  expect(screen.getByText('Training improved.')).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('original results are unavailable');
+});
 
-    fireEvent.click(screen.getByRole('button', { name: '?143' }));
-    fireEvent.click(screen.getByRole('button', { name: '?143' }));
-    expect(scrolled).toEqual([uses[0], uses[1], uses[0]]);
-  });
-
-  test('links to the original output when the section has a log', () => {
-    const onOpenLog = jest.fn();
-    renderSection(onOpenLog);
-    fireEvent.click(screen.getByRole('button', { name: 'See its original output' }));
-    expect(onOpenLog).toHaveBeenCalledTimes(1);
-  });
-
-  test('without a log, says where the original output is', () => {
-    renderSection();
-    expect(screen.queryByRole('button', { name: 'See its original output' })).toBeNull();
-    expect(screen.getByText(/Section History has its original output/)).toBeInTheDocument();
-  });
-
-  test('shows nothing when every citation has a source', () => {
-    const { container } = render(<UnresolvedCitationsWarning unresolved={[]} />);
-    expect(container).toBeEmptyDOMElement();
-  });
+test('no warning when all citations have sources, and standalone markdown still labels missing sources', () => {
+  const { container, rerender } = render(<UnresolvedCitationsWarning unresolved={[]} onInspect={jest.fn()} />);
+  expect(container).toBeEmptyDOMElement();
+  rerender(<CitedMarkdown content={SECTION_TEXT} sources={[source]} />);
+  expect(container.querySelector('.citation-unmatched')).toHaveTextContent('143 (no source)');
+  expect(container.querySelector('.ai-summary-citation')).toHaveTextContent('7');
 });
