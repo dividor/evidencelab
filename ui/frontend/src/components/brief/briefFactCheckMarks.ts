@@ -16,7 +16,7 @@ export const FACT_ID_ATTR = 'data-fact-id';
 
 // Inline citation badges and comment bubbles are not prose; an earlier
 // fact mark is skipped so a sentence that appears twice is found again.
-const SKIP = `.citation-group, .brief-comment-bubble, .${FACT_MARK_CLASS}`;
+const SKIP = `.citation-group, .citation-unmatched, .brief-comment-bubble, .${FACT_MARK_CLASS}`;
 
 /** Remove previously painted marks, restoring the original text. */
 export const clearFactMarks = (root: HTMLElement): void => {

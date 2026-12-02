@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { WanderingSpinner } from '../../WanderingSpinner';
+import React, { useCallback, useEffect, useState } from 'react';
+import { pollOneAtATime } from '../../../utils/pollOneAtATime';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
 import type { TestDataset, TestExperiment } from '../../../types/testing';
@@ -32,7 +34,6 @@ const ExperimentList: React.FC<ExperimentListProps> = ({
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TestExperiment | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchExperiments = useCallback(async () => {
     try {
@@ -65,21 +66,11 @@ const ExperimentList: React.FC<ExperimentListProps> = ({
     fetchDatasetNames();
   }, [fetchExperiments, fetchDatasetNames]);
 
-  // Poll while any experiment is still pending/running.
+  // While any experiment is pending or running, list them again: each time
+  // only after the last answer has arrived, and not in a hidden tab.
   useEffect(() => {
-    const anyActive = experiments.some(isActive);
-    if (anyActive && timerRef.current === null) {
-      timerRef.current = setInterval(fetchExperiments, POLL_INTERVAL_MS);
-    } else if (!anyActive && timerRef.current !== null) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    return () => {
-      if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
+    if (!experiments.some(isActive)) return undefined;
+    return pollOneAtATime(fetchExperiments, POLL_INTERVAL_MS);
   }, [experiments, fetchExperiments]);
 
   const handleRun = async (exp: TestExperiment) => {
@@ -124,7 +115,7 @@ const ExperimentList: React.FC<ExperimentListProps> = ({
   };
 
   const showClaims = dataset?.capability === 'brief' || experiments.some(e => datasets[e.dataset_id]?.capability === 'brief');
-  if (loading) return <div className="admin-loading">Loading...</div>;
+  if (loading) return <WanderingSpinner label="Loading experiments" />;
 
   return (
     <div className="admin-section testing-section">

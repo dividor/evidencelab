@@ -36,13 +36,23 @@ const BRIEF_OPTS = {
   now: () => new Date('2026-06-28T20:33:00Z'),
 };
 
-const documentXml = async (opts: typeof BRIEF_OPTS): Promise<string> => {
+const documentXml = async (opts: Parameters<typeof buildExportDocument>[0]): Promise<string> => {
   const buf = await Packer.toBuffer(buildExportDocument(opts));
   const zip = await JSZip.loadAsync(buf);
   return zip.file(DOC_XML)!.async('string');
 };
 
 describe('brief Word export', () => {
+  test('lists the brief filters on the cover, and nothing when it has none', async () => {
+    const withFilters = await documentXml({
+      ...BRIEF_OPTS,
+      briefFilters: ['Country: Benin', 'Year Published: 2022–2026'],
+    });
+    expect(withFilters).toContain('Filters: Country: Benin; Year Published: 2022–2026');
+    const without = await documentXml({ ...BRIEF_OPTS, briefFilters: [] });
+    expect(without).not.toContain('Filters:');
+  });
+
   test('uses the brief document title, topic heading and disclaimer box', async () => {
     const xml = await documentXml(BRIEF_OPTS);
     expect(xml).toContain('AI-generated Research Brief');

@@ -114,7 +114,7 @@ describe('DocsPage', () => {
 
   test('opens on Docs and lists only general guides', async () => {
     render(<DocsPage />);
-    expect(screen.getByText('Loading documentation...')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading documentation' })).toBeInTheDocument();
 
     const sidebar = await screen.findByRole('navigation', { name: DOCS_ARTICLES });
     expect(within(sidebar).getByRole('button', { name: 'Search' })).toHaveAttribute('aria-current', 'page');

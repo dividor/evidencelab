@@ -201,6 +201,7 @@ class SearchSettings(BaseModel):
     # Group Settings > LLMs: supported_llms keys that override config.json's
     # model for the search AI summary, Briefs and evaluation judging
     # (ui.backend.services.llm_choice).
+    embeddingModel: Optional[str] = None
     summaryModel: Optional[str] = None
     briefModel: Optional[str] = None
     judgeModel: Optional[str] = None
@@ -673,6 +674,53 @@ class BriefTemplateRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class LibraryHeadingRead(BaseModel):
+    """A template heading as a list card shows it: its number and title, and
+    whether it has a prompt. The heading's text and prompt are left out."""
+
+    num: str
+    title: str
+    sub: bool = False
+    has_prompt: bool = False
+
+
+class BriefTemplateAdminItem(BaseModel):
+    """A template in the administrators' "All Templates" list.
+
+    It holds what the card shows and nothing else: ``note`` is the line under
+    the headings, ready to show ("6 headings · 2 prompts · used 4 times").
+    """
+
+    id: uuid.UUID
+    name: str
+    description: Optional[str] = None
+    headings: List[LibraryHeadingRead]
+    note: str
+    owner_name: Optional[str] = None
+    owner_email: Optional[str] = None
+    share_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class VoiceProfileAdminItem(BaseModel):
+    """A voice & tone profile in the administrators' "All Voice & Tone" list.
+
+    ``instructions_opening`` is the start of the style instructions, already
+    cut to what the card shows.
+    """
+
+    id: uuid.UUID
+    name: str
+    description: Optional[str] = None
+    instructions_opening: str
+    owner_name: Optional[str] = None
+    owner_email: Optional[str] = None
+    share_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
 class EvaluationTemplateRead(BaseModel):
     id: uuid.UUID
     name: str
@@ -743,6 +791,15 @@ class BriefRunCreate(BaseModel):
     # its text was written against.
     based_on: Optional[Dict[str, str]] = None
     run_id: Optional[str] = Field(None, max_length=100)
+    # The Brief writing rules that were off for this run, from the stream's
+    # ``done`` event (Group Settings > Brief).
+    rules_off: Optional[list[str]] = None
+    # The brief's sources (search filters) this run was written with, as the
+    # labels the stream's ``done`` event reported. None or empty: none.
+    source_filters: Optional[list[str]] = Field(None, max_length=40)
+    # The search and content settings this run used, as the stream's ``done``
+    # event reported them. None: not recorded (runs before briefs had them).
+    search_settings: Optional[Dict[str, Any]] = None
     question: Optional[str] = Field(None, max_length=5000)
     instruction: Optional[str] = Field(None, max_length=BRIEF_PROMPT_MAX_CHARS)
     note: Optional[str] = Field(None, max_length=2000)
@@ -755,6 +812,32 @@ class BriefRunCreate(BaseModel):
     def validate_sources(cls, v: Optional[list]) -> Optional[list]:
         return _validate_research_jsonb(v)
 
+    @field_validator("source_filters")
+    @classmethod
+    def validate_source_filters(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        if v is not None and any(len(label) > 2000 for label in v):
+            raise ValueError("source_filters labels are at most 2,000 characters")
+        return v
+
+    @field_validator("search_settings")
+    @classmethod
+    def validate_search_settings(
+        cls, v: Optional[Dict[str, Any]]
+    ) -> Optional[Dict[str, Any]]:
+        from ui.backend.services.brief_search_settings import parse_search_settings
+
+        parse_search_settings(v)
+        return v
+
+    @field_validator("rules_off")
+    @classmethod
+    def validate_rules_off(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        from ui.backend.services.brief_rules import SWITCHABLE_KEYS
+
+        if v is not None and not set(v) <= SWITCHABLE_KEYS:
+            raise ValueError("rules_off names an unknown Brief writing rule")
+        return v
+
     def to_run(self) -> dict:
         """The run as ``brief_citations.record_run`` takes it."""
         run: dict = {
@@ -765,6 +848,9 @@ class BriefRunCreate(BaseModel):
         for key, value in (
             ("basedOn", self.based_on),
             ("runId", self.run_id),
+            ("rulesOff", self.rules_off),
+            ("sourceFilters", self.source_filters),
+            ("searchSettings", self.search_settings),
             ("question", self.question),
             ("instruction", self.instruction),
             ("note", self.note),
@@ -853,6 +939,26 @@ class BriefCommentRead(BaseModel):
     updated_at: datetime
 
 
+class BriefSourceFilterProblem(BaseModel):
+    """A saved filter field this library no longer has (or a malformed one)."""
+
+    field: str
+    message: str
+
+
+class BriefSearchSettingsDescribe(BaseModel):
+    """A new brief's search settings, before the brief is saved."""
+
+    data_source: str = Field(..., min_length=1, max_length=200)
+    search_settings: Dict[str, Any]
+
+
+class BriefSearchSettingsDescription(BaseModel):
+    """The settings that differ from the user's group defaults, in plain words."""
+
+    labels: List[str]
+
+
 class BriefRead(BaseModel):
     """Full brief returned by read endpoints."""
 
@@ -868,6 +974,18 @@ class BriefRead(BaseModel):
     shared_with: List[BriefShareTarget] = []
     # Number of whole-brief versions, for the Document History link.
     version_count: int = 0
+    # The brief's sources as display labels, and the saved filter fields this
+    # library no longer has (research refuses to run until they are removed).
+    source_filter_labels: List[str] = []
+    source_filter_problems: List[BriefSourceFilterProblem] = []
+    # Sections whose current text was written with other sources or search
+    # settings than the brief's current ones.
+    sections_with_other_sources: List[str] = []
+    # The search and content settings research uses: the brief's own over its
+    # owner's group defaults, every setting filled in. And the ones that differ
+    # from those defaults, in plain words, for the line under the title.
+    search_settings: Dict[str, Any] = {}
+    search_setting_labels: List[str] = []
     created_at: datetime
     updated_at: datetime
 
@@ -1074,6 +1192,11 @@ class BriefSurveyPrompt(BaseModel):
 
     topic: str = Field(..., min_length=1, max_length=BRIEF_TOPIC_MAX_CHARS)
     instructions: Optional[str] = Field(None, max_length=BRIEF_PROMPT_MAX_CHARS)
+    # The new brief's sources (search filters) and search settings, checked by
+    # the API as when the brief is saved; the brief doesn't exist yet when its
+    # outline is drafted.
+    source_filters: Optional[dict] = None
+    search_settings: Optional[dict] = None
 
 
 class AssistantChatRequest(BaseModel):
@@ -1123,6 +1246,10 @@ class AssistantChatRequest(BaseModel):
     # Brief only: the survey before an outline. As with ``brief_section``, the
     # API writes the prompt and ``query`` stays a short label (the topic).
     brief_survey: Optional[BriefSurveyPrompt] = None
+    # Brief section research only: the saved brief. The API applies that
+    # brief's sources (search filters), read from the stored brief, never
+    # from the page.
+    brief_id: Optional[uuid.UUID] = None
 
 
 class ThreadRenameRequest(BaseModel):

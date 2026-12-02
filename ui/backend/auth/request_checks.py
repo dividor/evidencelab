@@ -28,12 +28,21 @@ def is_exempt_path(path: str, prefixes: tuple[str, ...]) -> bool:
     return any(path_is_under(path, prefix) for prefix in prefixes)
 
 
+def session_user_id(token: str, secret: str) -> str | None:
+    """The user a session JWT signed with *secret* belongs to, or None when the
+    token is missing, forged, expired or for another audience."""
+    if not token or not secret:
+        return None
+    try:
+        claims = jwt.decode(
+            token, secret, algorithms=[JWT_ALGORITHM], audience=JWT_AUDIENCE
+        )
+    except jwt.PyJWTError:
+        return None
+    subject = claims.get("sub")
+    return subject if isinstance(subject, str) and subject else None
+
+
 def is_valid_session_token(token: str, secret: str) -> bool:
     """True if *token* is a session JWT signed with *secret* and not expired."""
-    if not token or not secret:
-        return False
-    try:
-        jwt.decode(token, secret, algorithms=[JWT_ALGORITHM], audience=JWT_AUDIENCE)
-    except jwt.PyJWTError:
-        return False
-    return True
+    return session_user_id(token, secret) is not None

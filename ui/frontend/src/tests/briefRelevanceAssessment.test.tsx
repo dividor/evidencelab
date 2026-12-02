@@ -76,3 +76,34 @@ test.each([
   fireEvent.click(reference);
   expect(within(block).getByText('Crews reported faster repairs.')).toBeVisible();
 });
+
+
+test('identifies a section-level technical error without attributing it to any claim', () => {
+  const message = 'The repetition judge could not verify its quoted text against both sections.';
+  render(<AssertionResultRow testResult={saved} result={{ type: 'brief_overlap', error: true, message }} />);
+  expect(screen.getByText('Cross-section repetition')).toBeVisible();
+  expect(screen.getByText('Section grading error')).toBeVisible();
+  expect(screen.getByText(message)).toBeVisible();
+});
+
+test('a check that could not be graded keeps its row, with an error pill, the reason and the error itself', () => {
+  const message = 'The repetition judge could not verify its quoted text against both sections.';
+  const error_detail = 'UnverifiedOverlapQuote: could not verify\nValidationError: 1 validation error for OverlapVerdict';
+  render(<AssertionResultRow testResult={saved} result={{ type: 'brief_overlap', error: true, message, error_detail }} />);
+
+  const pill = screen.getByText('error');
+  expect(pill).toHaveClass('testing-badge', 'testing-badge-error');
+  expect(screen.getByText('Cross-section repetition')).toBeVisible();
+  expect(screen.getByText(message)).toBeVisible();
+  const details = screen.getByText('Error details').closest('details')!;
+  expect(details).not.toHaveAttribute('open');
+  expect(within(details).getByText(/1 validation error for OverlapVerdict/)).toBeInTheDocument();
+});
+
+test('an errored check with no recorded error shows its reason and no empty details', () => {
+  render(<AssertionResultRow testResult={saved} result={{ type: 'brief_relevance', error: true, message: 'The judge timed out before returning a grade.' }} />);
+
+  expect(screen.getByText('error')).toHaveClass('testing-badge-error');
+  expect(screen.getByText('The judge timed out before returning a grade.')).toBeVisible();
+  expect(screen.queryByText('Error details')).not.toBeInTheDocument();
+});

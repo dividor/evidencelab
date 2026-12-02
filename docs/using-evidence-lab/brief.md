@@ -37,6 +37,40 @@ When an outline is generated, the brief name and headings are capitalised automa
 
 To see what the survey searched for, click **Outline analysis** under the title — it lists the queries run and the sources read. Use the **×** to close it.
 
+#### Filters and settings
+
+A signed-in brief keeps its own **filters** and its own **search and content settings**. The outline survey and every section's research use them.
+
+- **Filters** limit which reports can be found. They are the same filters as on the Search page, such as Country, Year Published, Document Type or Organization.
+- **Search settings** decide how the reports are searched. They are the Search page's settings that change what research finds: **Search Mode**, **Keyword Boost Short Queries**, **Enable Reranker**, **Boost Recent Reports**, **Wide Search** and **Field Level Boosting**.
+- **Content settings** decide which parts of the reports are read: **Min Chunk Size** and the **Section Type** list, such as Executive Summary, Findings or Conclusions.
+
+The Search page settings that only change how Search shows its results are not part of a brief: Semantic Highlighting, Min Score, Deduplicate, Group by document and the AI Summary settings.
+
+**When you create a brief**, the **Filters** box in the **New brief** dialog shows "All reports". Click it to open the **Filters and settings for this brief** dialog. It has three tabs:
+
+- **Filters** shows the library's filters with their counts, and how many reports match, for example "4 of 332 reports match". If you have filters set on the Search page, **Use my current Search filters** opens the dialog with those already ticked.
+- **Search settings** and **Content settings** start from your current Search page settings, and use the same controls.
+
+Click **Apply** to keep your choices. The box then shows the filters, and any setting that differs from your group's defaults, such as "Reranker: on" or "Sections: Findings". A new brief always saves its settings, even if you never open the dialog.
+
+**Later**, the bar under the brief's title shows the same: the filters, or "All reports", then the settings that differ from your group's defaults. Click the bar, or **Edit filters**, to change them. Sections already written keep their text. Each section written with different filters or settings says so under its heading, until you research it again. Changing them never starts research by itself.
+
+**When you regenerate every section**, the **Regenerate All** dialog shows the same **Filters** box, filled in with the brief's current filters and settings. Change them there to write the whole brief again from different reports in one step. Your changes are saved to the brief when you click **Regenerate all sections**, before the first section is researched, and the bar under the title then shows them. If you click **Cancel**, the brief keeps the filters and settings it had.
+
+A brief created before briefs had their own settings uses your group's default settings, the ones the Search page starts from, until you apply settings in the dialog.
+
+- **Years** are ticked one by one, as on the Search page. Consecutive years show as a span, such as "Year Published: 2022–2026". A filter field that holds numbers can take a from–to range instead.
+- **Section types:** leaving every type unticked searches all sections, as on the Search page.
+
+Filters decide which reports can be found, not what is relevant. A country filter also includes reports that cover several countries, as long as one of them is that country. So keep relevance in the section prompts, for example "only evidence directly relevant to Benin".
+
+Filters use the library's filter fields as they are when research runs. If the library stops offering a field a brief uses, the bar under the title marks it in red. Research doesn't run until you click **Remove** or choose another field, so a brief is never researched over the whole library without you knowing.
+
+The free-text **Document title** search isn't offered as a filter. A brief kept only in your browser (signed out) has no filters and no settings of its own.
+
+The Word export lists a brief's filters on its cover.
+
 ---
 
 ### 2. Build and edit the outline (Contents)
@@ -62,7 +96,7 @@ Each heading starts un-researched. To fill one in, open it and click **Research 
 
 ![Researching a heading with optional guidance](../images/brief/brief-research-section.png)
 
-Evidence Lab runs deep research scoped to that heading — its searches take into account the brief topic, the heading's parent section (for sub-headings), the brief prompt and the section's own guidance — then writes cited prose for the section. When a heading introduces subheadings, the research planner sees their titles in its initial search plan and its follow-up decisions. It looks for evidence that explains their shared subject. The brief prompt and each section's guidance are saved with the brief, so they still apply when you reopen it later. The research uses your Search settings, including **Wide Search**: with it on, each search spreads across documents (best excerpt of each first) instead of drawing many excerpts from one report. You can research sections one at a time, or click **Start deep research** to research the whole outline in sequence. **■ Stop** halts a run in progress.
+Evidence Lab runs deep research scoped to that heading — its searches take into account the brief topic, the heading's parent section (for sub-headings), the brief prompt and the section's own guidance — then writes cited prose for the section. When a heading introduces subheadings, the research planner sees their titles in its initial search plan and its follow-up decisions. It looks for evidence that explains their shared subject. The brief prompt and each section's guidance are saved with the brief, so they still apply when you reopen it later. A signed-in brief uses its own search and content settings, saved with it (see [Filters and settings](#filters-and-settings)). A brief kept only in your browser uses your Search page settings. With **Wide Search** on, each search spreads across documents (best excerpt of each first) instead of drawing many excerpts from one report. You can research sections one at a time, or click **Start deep research** to research the whole outline in sequence. **■ Stop** halts a run in progress.
 
 When a section finishes, it shows the written text with inline citations.
 
@@ -87,18 +121,15 @@ After any of these actions, the section shows its changes like tracked changes i
 
 The change waits for you to keep or reject it, even if you reload the page or come back later; doing anything else to the section accepts it. When you come back to it, the section shows just the new text; to keep or reject it then, click its row, marked *awaiting review*, in the Section History. A rejected change stays in the section's Section History, marked *rejected*, so it can still be viewed or restored.
 
-On wide screens the brief toolbar shows the whole-document AI actions as buttons. On small screens, open **Ask AI** to find them. **Regenerate All** runs the research for every section again, with the option to change the instructions, voice or length. **Get Updates for All Sections** updates every researched section. Review these changes in [Document History](#document-history).
+The brief toolbar keeps its actions on one row. When the toolbar is narrow, open **Ask AI** for whole-document AI actions and **More Actions** for sharing, saving a template, downloading the Word document, and viewing document history. **Regenerate All** runs the research for every section again, with the option to change the instructions, voice or length, and, for a signed-in brief, its [filters and settings](#filters-and-settings). **Get Updates for All Sections** updates every researched section. Review these changes in [Document History](#document-history).
 
 Each researched section shows its word count next to its heading, and the line under the brief title shows the total.
 
 #### Introductions to sub-headings
 
-A top-level heading that has sub-headings is written as a short **introduction**: it frames the theme and says what each sub-heading goes on to examine, and leaves the findings to the sub-sections. It never adds headings of its own, and it does not cover in detail what its sub-headings will.
+A top-level heading can introduce its sub-headings or answer a question of its own. The Brief writer follows the default writing prompt, the document instructions and the section instructions. More specific instructions take precedence. The writer also receives the selected voice and tone.
 
-- **Length** — an introduction inherits the smaller of the brief’s target and the introduction default (normally 120 words). A target you set directly on the introduction takes precedence. Administrators can change the default length (`target_words`) and the number of automatic re-runs (`heading_retries`) in `config.json` under `application.brief.introductions`; if the setting is left out, 120 words and one re-run are used.
-- **Order** — **Start deep research** and **Regenerate All** write each heading's sub-sections first and its introduction last, so the introduction can point to what the sub-sections actually say.
-- **Headings** — if an introduction still comes back with headings of its own, it is researched again automatically (once by default). If it still has them after that, it is kept as written, with a warning on the section and a note in its **Section History**, so you can edit them out or choose **Regenerate** under **Ask AI**.
-- **Edits** — **Edit** and **Get Updates** preserve the section's role as an introduction.
+**Start deep research** and **Regenerate All** write the sub-sections before the parent so it can draw on their findings. The section word target takes precedence over the document target. When neither has a target, introductions use the default length in `application.brief.introductions.target_words` (normally 120 words).
 
 #### How a section is drafted and revised
 
@@ -106,12 +137,24 @@ One click on **Research this section** can involve several model requests. Brief
 
 | What the writer needs to fix | What happens during generation |
 | --- | --- |
-| A sentence has a missing or incorrect citation | Brief looks for a retrieved passage that supports the whole sentence. The writer can revise the wording to match the evidence. Unsupported findings are left out. |
-| The draft is short | The writer measures the prose left after review and looks for supporting details. If the reviewed section is still short, it can add a paragraph. It looks first at retrieved passages the section has yet to cite and can revisit a cited passage for a new detail. Brief keeps the existing paragraphs and checks the addition for repetition and flow. A section can finish short when the evidence runs out. |
+| A sentence has a missing or incorrect citation | Brief looks for a retrieved passage that supports the whole sentence. The writer can revise the wording to match the evidence. Unsupported findings are left out. A line that introduces a list, such as “The programme should:”, needs no citation of its own. Each item in the list carries one. If none of the items is supported, the line goes with them. |
+| The draft is short | The writer measures the prose left after review and looks for supporting details. If the reviewed section is still short, it can add a paragraph. It looks first at retrieved passages the section has yet to cite and can revisit a cited passage for a new detail. Brief keeps the existing paragraphs and checks the addition for repetition and flow. An added paragraph goes under the heading it continues, so that heading appears once. A section can finish short when the evidence runs out. |
 | The draft is long | The writer receives the measured word count and target so it can condense the explanation. If further trimming is needed, Brief keeps sentences in their original order and stops at a sentence boundary. |
 | The prose is unclear or repeats another section | Brief checks the section in context. The writer can repair a dangling reference or unclear opening. To remove a repeated finding, the reviewer must identify earlier wording that already conveys it. |
 
-These revisions are automatic and limited. The writing review also runs when the group’s optional citation checker is off. By default, sections describe findings directly. To discuss what a study did not measure, ask for evidence limitations in the heading or writing instructions. The writer must cite the source documenting the limitation.
+These revisions are automatic and limited. An administrator can switch off each of these steps for a group, under **Writing rules** in Group Settings › Brief (see [User Administration](../admin/user-administration.md#writing-rules)). The description above is what happens with every rule on. The writing review also runs when the group’s optional citation checker is off. By default, sections describe findings directly. To discuss what a study did not measure, ask for evidence limitations in the heading or writing instructions. The writer must cite the source documenting the limitation.
+
+#### When a section is not written
+
+A section can finish its research with nothing to show. The page then says which step left it empty:
+
+| Message | What happened | What to check |
+| --- | --- | --- |
+| “Nothing was written: the search found no passages for this section.” | No passage in the library matched the searches. | The brief’s sources and search settings under **Filters and settings**: they may leave nothing to find. |
+| “Nothing was written: the search found 78 passages, and none fit this section’s instructions.” | The searches found passages, but none passed the check against the heading and its guidance, so the writer was not asked for a draft. | The section’s guidance. A common cause is guidance copied from another brief, for example a template that names one country in a brief about another. |
+| “Nothing was written: the search found 78 passages and the writer used 12, but no sentence of its draft passed the Brief’s checks.” | A draft was written, and every sentence was removed because it had no supporting passage or failed the review. | The **Writing rules** your administrator set, and whether the guidance asks for something the evidence doesn’t contain. |
+
+The numbers are the ones for your section. Administrators can find the same counts in the API log, on a line that starts “Brief section not written”.
 
 #### Section length
 
@@ -131,7 +174,7 @@ A section can finish short when additional text would go beyond the evidence. In
 
 Citations work like the rest of Evidence Lab: inline number badges link to the source document and page, an expandable **Evidence** panel lists the supporting documents for that section, and a compiled **References** list appears at the end of the brief. Citation numbers run consecutively across the whole brief in reading order (the first citation in the brief is `[1]`). By default there is one number per cited passage — the same numbering the Research Assistant uses, so a document cited from three pages carries three numbers. Two **Group by document** checkboxes above the References list change how the list is laid out, and the single-per-document option also changes the numbering itself (see [Export to Word](#5-export-to-word) below). The grouping you choose is saved with the brief.
 
-The numbering is computed and stored by the server when a section is researched, edited, moved or removed, so the saved brief, the Word export, the Activity log and the [citation check](../admin/evaluation.md#brief-citation-check) all carry exactly the numbers you see on screen. Occasionally the research agent cites a number it never returned a source for; such a citation keeps the agent's own number and is shown in the section text as a red badge, in line with the text, instead of a normal citation; hover it to see that the agent cited a number it was never given. The section also shows a warning such as **2 citations have no source**, listing each number as a red chip: click a chip to jump to where that citation is used, and click it again to step through its other uses. Section History explains it too, listing such numbers as `[?n]`, which is also how they are kept in the saved text, so a claim without a source is never hidden.
+The numbering is computed and stored by the server when a section is researched, edited, moved or removed, so the saved brief, the Word export, the Activity log and the [citation check](../admin/evaluation.md#brief-citation-check) all carry exactly the numbers you see on screen. If a citation has no matching source, its original number appears in red in the text and in the section warning. Click either red number to see the claim and the original source results. Each result shows its original citation number and its final number in the brief, if assigned. Search by title, passage text or citation number. Matching results expand and highlight the search text. Clear the search to see the full list again.
 
 #### Section history
 
@@ -167,6 +210,17 @@ Administrators see one more tab in Brief Central, **All Briefs (Admin)**, listin
 - **Copy** puts a copy in your own **Saved Briefs**, titled "… (copy)". The copy is private and yours to edit; the original's shares and comments stay with the original.
 
 Opening or copying a brief you neither own nor were sent is recorded in the audit log (see [User Administration](../admin/user-administration.md)).
+
+#### All Templates and All Voice & Tone (administrators)
+
+Administrators see two more tabs, **All Templates (Admin)** and **All Voice & Tone (Admin)**. Each lists every user's templates or voice & tone profiles with the owner's name and email. The search box filters the cards by name or by user.
+
+- A template card shows its numbered headings, which of them have a prompt, and how often it has been used. It does not show the headings' text or prompts.
+- A voice & tone card shows the start of the profile's style instructions.
+- **Copy** puts a copy in your own **Templates** or **Voice & tone** profiles, named "Copy of …". The copy is private and yours to edit, share and use.
+- A copied template may name voice & tone profiles that belong to its owner. Copies of those profiles are added to your own, and your copy of the template uses them, so the template works for you as it does for its owner.
+
+You cannot edit, share or delete someone else's template or profile. Copying one you neither own nor were given is recorded in the audit log (see [User Administration](../admin/user-administration.md)).
 
 ---
 

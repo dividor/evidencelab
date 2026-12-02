@@ -102,13 +102,10 @@ class TestReviseIntroductionRules:
 
     def test_an_introduction_revision_keeps_it_an_introduction(self):
         prompt = self._render(intro_sub_sections=SUBS)
-        assert (
-            "introduction to a heading whose detail is covered by its sub-sections"
-            in prompt
-        )
+        assert "Related sub-sections for context" in prompt
         for sub in SUBS:
             assert f"- {sub}" in prompt
-        assert "no headings of any level" in prompt
+        assert "Use the author's requested structure." in prompt
 
     def test_other_revisions_are_unchanged(self):
         assert "sub-sections" not in self._render(intro_sub_sections=[])

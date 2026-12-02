@@ -28,7 +28,9 @@ from ui.backend.schemas import (
 )
 from ui.backend.services import llm_service as llm_service_module
 from ui.backend.services.ai_daily_limit import require_ai_allowance
+from ui.backend.services.brief_section_prompt import brief_section_prompt_for_groups
 from ui.backend.services.data_source_access import settle_data_source
+from ui.backend.services.group_settings import user_groups
 from ui.backend.services.llm_choice import BRIEF, user_group_choice
 from ui.backend.services.usage_recorder import schedule_llm_usage_recording
 from ui.backend.utils.app_limits import get_rate_limits, limiter
@@ -210,7 +212,16 @@ async def revise_section(
 
     try:
         llm_service = _get_llm_service()
+        groups = (
+            await user_groups(session, user.id)
+            if session and getattr(user, "id", None)
+            else []
+        )
         revised, usage = await llm_service.revise_brief_section(
+            writing_guide=brief_section_prompt_for_groups(groups),
+            document_instructions=body.document_instructions,
+            section_instructions=body.section_instructions,
+            target_words=body.target_words,
             content=content,
             instruction=instruction,
             model_key=model_key,

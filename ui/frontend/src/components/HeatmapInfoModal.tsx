@@ -1,3 +1,4 @@
+import { WanderingSpinner } from './WanderingSpinner';
 import React, { useCallback, useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 
@@ -52,7 +53,7 @@ export const HeatmapInfoModal: React.FC<HeatmapInfoModalProps> = ({ isOpen, onCl
                 {content}
               </ReactMarkdown>
             ) : (
-              <p>Loading...</p>
+              <WanderingSpinner label="Loading heatmap details" compact />
             )}
           </div>
         </div>

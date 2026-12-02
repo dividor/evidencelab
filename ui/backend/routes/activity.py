@@ -21,6 +21,7 @@ from ui.backend.auth.schemas import (
     ActivitySummaryUpdateAnonymous,
 )
 from ui.backend.auth.users import current_superuser, optional_current_user
+from ui.backend.services.highlight_usage import not_usage_only
 from ui.backend.utils.excel_text import append_text_row
 from ui.backend.utils.llm_costs import compute_cost
 from ui.backend.utils.llm_footprint import set_footprint
@@ -389,8 +390,10 @@ async def list_all_activity(
     session: AsyncSession = Depends(get_async_session),
 ):
     """List all user activity with pagination (superuser only)."""
-    base = select(UserActivity, User).outerjoin(
-        User, UserActivity.user_id == User.id  # type: ignore[arg-type]
+    base = (
+        select(UserActivity, User)
+        .outerjoin(User, UserActivity.user_id == User.id)
+        .where(not_usage_only())
     )
 
     if search:
@@ -459,6 +462,7 @@ async def export_activity(
     stmt = (
         select(UserActivity, User)
         .outerjoin(User, UserActivity.user_id == User.id)
+        .where(not_usage_only())
         .order_by(UserActivity.created_at.desc())
     )
 

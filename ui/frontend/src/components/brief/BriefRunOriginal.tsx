@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -156,7 +157,7 @@ export const BriefRunOriginal: React.FC<{
         </div>
         {error && <div className="brief-error">{error}</div>}
         {!detail && !error && (
-          <div className="brief-modal-empty">Loading the stored original…</div>
+          <WanderingSpinner label="Loading the stored original" compact />
         )}
         {detail && (
           <div className="brief-original">
