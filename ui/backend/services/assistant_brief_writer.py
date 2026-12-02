@@ -26,7 +26,10 @@ from ui.backend.services.assistant_sentences import (
     restore_section_labels,
 )
 from ui.backend.services.assistant_settings import assistant_prompt_templates
-from ui.backend.services.brief_citation_model import cited_numbers_in_order
+from ui.backend.services.brief_citation_model import (
+    cited_numbers_in_order,
+    strip_leading_title,
+)
 from ui.backend.services.brief_evidence_selection import (
     brief_development_passages,
     select_brief_evidence,
@@ -531,7 +534,14 @@ async def write_grounded_brief(
         ]
         reply = await writer.ainvoke(messages, config=config)
         writing.drafts += 1
-        prose, labels = extract_section_labels(message_text(reply))
+        # The page shows the section's heading above its text. A model that
+        # repeats it as its first line would have it shown twice (measured in
+        # Demo E2E with GPT-4.1 mini: "### Warning signs of collusion in bid
+        # submissions" above the prose), so it is dropped here, before the
+        # text is checked.
+        prose, labels = extract_section_labels(
+            strip_leading_title(message_text(reply), focus["heading"])
+        )
         raw, retry_citations = await _match_draft_citations(
             prose,
             passages,
