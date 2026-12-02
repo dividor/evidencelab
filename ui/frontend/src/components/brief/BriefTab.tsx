@@ -1,6 +1,7 @@
+import { briefPath } from './briefPath';
 import { saveAs } from 'file-saver';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import API_BASE_URL, { APP_BASE_PATH, USER_MODULE } from '../../config';
+import API_BASE_URL, { USER_MODULE } from '../../config';
 import { useAuth } from '../../hooks/useAuth';
 import { SearchResult, SourceReference, SummaryModelConfig } from '../../types/api';
 import type { AssistantSearchSettings } from '../../utils/assistantStream';
@@ -41,12 +42,8 @@ import { DEFAULT_BRIEF_TITLE } from './briefTypes';
 import { useBrief, UseBriefReturn } from './useBrief';
 import { useBriefCentral } from './useBriefCentral';
 import './brief.css';
-
-// /brief/<server-uuid> deep links (share URLs). Base-path aware.
-const briefPath = (id: string | null): string => {
-  const suffix = id ? `/brief/${id}` : '/brief';
-  return `${APP_BASE_PATH || ''}${suffix}`;
-};
+import { SourceSelection } from './briefSources';
+import type { BriefSearchSettingsValues } from './briefTypes';
 
 const briefIdFromLocation = (): string | null => {
   const path = window.location.pathname;
@@ -236,6 +233,10 @@ interface BriefTabProps {
   semanticModelConfig?: SummaryModelConfig | null;
   // Opens the document preview (citations/footnotes click through to it).
   onResultClick?: (result: SearchResult) => void;
+  // The filters set on the Search page, offered for a new brief's sources.
+  searchSelection?: SourceSelection | null;
+  // The Search page's settings: a new brief starts from them.
+  searchPageSettings?: BriefSearchSettingsValues | null;
 }
 
 // The annotation layer over an open brief: the marked passage, the selection
@@ -297,7 +298,7 @@ const BriefAnnotationLayer: React.FC<{
  *  reader's grouping, and links pointing where the reader chose (each
  *  document's source, or its copy in Evidence Lab). */
 export const briefWordExportOptions = (
-  brief: Pick<UseBriefReturn, 'briefTitle' | 'referenceGrouping' | 'wordLinkTarget'>,
+  brief: Pick<UseBriefReturn, 'briefTitle' | 'referenceGrouping' | 'wordLinkTarget' | 'sourceFilterInfo'>,
   summary: string,
   results: SearchResult[],
   dataSource: string,
@@ -309,6 +310,7 @@ export const briefWordExportOptions = (
   documentTitle: 'AI-generated Research Brief',
   summaryHeading: brief.briefTitle || DEFAULT_BRIEF_TITLE,
   infoBox: BRIEF_DISCLAIMER,
+  briefFilters: brief.sourceFilterInfo.labels,
   tableOfContents: true,
   resultsSectionTitle: 'References',
   // The document mirrors the on-screen References section: inline [n]
@@ -353,12 +355,16 @@ const templateFromBrief = (brief: UseBriefReturn): TemplateDraft => ({
   targetWords: brief.targetWords,
 });
 
-function BriefLanding({ brief, loggedIn, central, onOpenBrief, onCreateBrief }: {
+function BriefLanding({
+  brief, loggedIn, central, onOpenBrief, onCreateBrief, searchSelection, searchPageSettings,
+}: {
   brief: UseBriefReturn;
   loggedIn: boolean;
   central: ReturnType<typeof useBriefCentral>;
   onOpenBrief: (id: string) => void;
   onCreateBrief: (args: NewBriefSubmit) => void;
+  searchSelection?: SourceSelection | null;
+  searchPageSettings?: BriefSearchSettingsValues | null;
 }) {
   if (!loggedIn) return <BriefSeed brief={brief} />;
   return (
@@ -366,7 +372,10 @@ function BriefLanding({ brief, loggedIn, central, onOpenBrief, onCreateBrief }: 
       {brief.error && <div className="brief-error brief-error-banner">{brief.error}</div>}
       {brief.outlineLoading ? <BriefGeneratingPanel brief={brief} /> : (
         <BriefCentral central={central} onOpenBrief={onOpenBrief} onCreateBrief={onCreateBrief}
-          defaultTargetWords={brief.targetWords} />
+          defaultTargetWords={brief.targetWords}
+          sourcesDataSource={brief.remote ? brief.sourcesDataSource : null}
+          searchSelection={searchSelection}
+          searchPageSettings={searchPageSettings} />
       )}
     </>
   );
@@ -381,6 +390,8 @@ export const BriefTab: React.FC<BriefTabProps> = ({
   searchSettings,
   semanticModelConfig,
   onResultClick,
+  searchSelection,
+  searchPageSettings,
 }) => {
   const auth = useAuth();
   // Logged-in users get their own saved-briefs bucket; anonymous users share one.
@@ -475,11 +486,15 @@ export const BriefTab: React.FC<BriefTabProps> = ({
       brief.setNumHeadings(args.numHeadings);
       brief.setBriefVoiceId(args.voiceId);
       brief.setTargetWords(args.targetWords);
+      brief.setSourceFilters(args.sourceFilters);
+      brief.setBriefSettings(args.searchSettings);
       if (args.mode === 'ai') {
         void brief.generateOutline({
           topic: args.title,
           instructions: args.instructions,
           numHeadings: args.numHeadings,
+          sourceFilters: args.sourceFilters,
+          briefSettings: args.searchSettings,
         });
         return;
       }
@@ -520,7 +535,8 @@ export const BriefTab: React.FC<BriefTabProps> = ({
     <div className={`brief-tab${brief.stage === 'seed' ? '' : ' brief-tab-full'}`}>
       {brief.stage === 'seed' ? (
         <BriefLanding brief={brief} loggedIn={loggedIn} central={central}
-          onOpenBrief={openBrief} onCreateBrief={createBrief} />
+          onOpenBrief={openBrief} onCreateBrief={createBrief} searchSelection={searchSelection}
+          searchPageSettings={searchPageSettings} />
       ) : (
         <BriefWorkspace
           brief={brief}
@@ -574,7 +590,17 @@ export const BriefTab: React.FC<BriefTabProps> = ({
           instructions={brief.instructions}
           targetWords={brief.targetWords}
           hasSectionVoices={brief.sections.some((s) => !!s.voiceId)}
-          onSubmit={({ instructions, voiceId, targetWords, applyVoiceToAllSections }) => {
+          sourcesDataSource={brief.remote ? brief.sourcesDataSource : null}
+          sourceFilters={brief.sourceFilters}
+          sourceFilterInfo={brief.sourceFilterInfo}
+          onSubmit={({
+            instructions,
+            voiceId,
+            targetWords,
+            applyVoiceToAllSections,
+            sourceFilters,
+            searchSettings,
+          }) => {
             if (applyVoiceToAllSections) {
               brief.sections.forEach((s) => {
                 if (s.voiceId) brief.setSectionVoiceId(s.id, null);
@@ -583,7 +609,15 @@ export const BriefTab: React.FC<BriefTabProps> = ({
             setWorkspaceModal(null);
             // Passed explicitly: the research loop reads refs, which React
             // would not have updated from the setters by the time it starts.
-            void brief.startResearch({ instructions, voiceId, targetWords });
+            // Changed filters and settings are saved with the brief before
+            // the first section is researched: the API reads them from there.
+            void brief.startResearch({
+              instructions,
+              voiceId,
+              targetWords,
+              sourceFilters,
+              briefSettings: searchSettings,
+            });
           }}
           onClose={() => setWorkspaceModal(null)}
         />

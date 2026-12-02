@@ -63,7 +63,7 @@ describe('UserManager', () => {
     // Don't resolve the promise immediately
     mockedAxios.get.mockReturnValue(new Promise(() => {}));
     render(<UserManager />);
-    expect(screen.getByText('Loading users...')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading users' })).toBeInTheDocument();
   });
 
   test('renders user list after loading', async () => {

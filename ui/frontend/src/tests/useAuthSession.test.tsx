@@ -61,12 +61,18 @@ import {
   autoSignInPaused,
   pauseAutoSignIn,
   startOAuthSignIn,
+  waitsForPersonToReturn,
 } from '../utils/oauthSignIn';
+import { announceSignIn, announceSignOut, recordActivity } from '../utils/sessionAcrossTabs';
 import type { AuthContextValue } from '../types/auth';
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
+
+// Every tab of a browser shares localStorage; each test starts with none of
+// another test's activity or announcements.
+beforeEach(() => window.localStorage.clear());
 
 let latestAuth: AuthContextValue;
 
@@ -526,6 +532,7 @@ describe('useAuthState — automatic sign-in after signing out', () => {
 
     expect(accountPickRequested()).toBe(true);
     expect(autoSignInPaused()).toBe(false);
+    expect(waitsForPersonToReturn()).toBe(false);
   });
 
   it('asks for the account picker when the session times out', async () => {
@@ -538,6 +545,7 @@ describe('useAuthState — automatic sign-in after signing out', () => {
 
     expect(latestAuth.sessionExpired).toBe(true);
     expect(accountPickRequested()).toBe(true);
+    expect(waitsForPersonToReturn()).toBe(true);
     jest.useRealTimers();
   });
 
@@ -553,6 +561,7 @@ describe('useAuthState — automatic sign-in after signing out', () => {
 
     expect(latestAuth.sessionExpired).toBe(true);
     expect(accountPickRequested()).toBe(true);
+    expect(waitsForPersonToReturn()).toBe(true);
   });
 
   it('holds a trip to the provider until the sign-out request has finished', async () => {
@@ -599,5 +608,138 @@ describe('useAuthState — automatic sign-in after signing out', () => {
 
     expect(screen.getByTestId('authenticated').textContent).toBe('false');
     expect(autoSignInPaused()).toBe(true);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/*  Tests — the browser's other tabs                                   */
+/* ------------------------------------------------------------------ */
+
+/** What another tab's write looks like to this tab: a "storage" event. */
+const fromAnotherTab = (key: string) =>
+  act(() => {
+    window.dispatchEvent(
+      new StorageEvent('storage', { key, newValue: window.localStorage.getItem(key) }),
+    );
+  });
+
+const signedOutRecord = () =>
+  JSON.parse(window.localStorage.getItem('evidencelab_signed_out') ?? 'null');
+
+describe('useAuthState — the browser\'s other tabs', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setupInterceptorMock();
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    (axios.get as jest.Mock).mockResolvedValue({ data: mockUser });
+    (axios.post as jest.Mock).mockResolvedValue({ data: {} });
+  });
+
+  it('does not time out while the person is active in another tab', async () => {
+    jest.useFakeTimers();
+    render(<AuthTestHarness />);
+    await flushPromises();
+
+    act(() => { jest.advanceTimersByTime(50 * 60 * 1000); });
+    recordActivity(Date.now());
+    await act(async () => { jest.advanceTimersByTime(15 * 60 * 1000); });
+
+    expect(screen.getByTestId('authenticated').textContent).toBe('true');
+    expect(axios.post).not.toHaveBeenCalledWith(
+      expect.stringContaining('/auth/cookie-login/logout'),
+      undefined,
+      expect.anything(),
+    );
+
+    // An hour after that activity, with none since in any tab, it times out.
+    await act(async () => { jest.advanceTimersByTime(45 * 60 * 1000 + 100); });
+    expect(screen.getByTestId('authenticated').textContent).toBe('false');
+    expect(screen.getByTestId('session-expired').textContent).toBe('true');
+    jest.useRealTimers();
+  });
+
+  it('records activity in this tab for the other tabs', async () => {
+    render(<AuthTestHarness />);
+    await flushPromises();
+
+    act(() => { window.dispatchEvent(new MouseEvent('mousedown')); });
+
+    expect(Number(window.localStorage.getItem('evidencelab_last_activity'))).toBeGreaterThan(0);
+  });
+
+  it('tells the other tabs when its session times out', async () => {
+    jest.useFakeTimers();
+    render(<AuthTestHarness />);
+    await flushPromises();
+
+    await act(async () => { jest.advanceTimersByTime(60 * 60 * 1000 + 100); });
+
+    expect(signedOutRecord()).toEqual(expect.objectContaining({ reason: 'timeout' }));
+    jest.useRealTimers();
+  });
+
+  it('tells the other tabs when someone signs out', async () => {
+    render(<AuthTestHarness />);
+    await flushPromises();
+
+    await act(async () => { await latestAuth.logout(); });
+
+    expect(signedOutRecord()).toEqual(expect.objectContaining({ reason: 'sign-out' }));
+  });
+
+  it('shows the login modal at once when another tab signs out, and waits for the person', async () => {
+    render(<AuthTestHarness />);
+    await flushPromises();
+    expect(latestAuth.isAuthenticated).toBe(true);
+    (axios.post as jest.Mock).mockClear();
+
+    announceSignOut('sign-out');
+    fromAnotherTab('evidencelab_signed_out');
+
+    expect(latestAuth.isAuthenticated).toBe(false);
+    expect(latestAuth.sessionExpired).toBe(false);
+    expect(waitsForPersonToReturn()).toBe(true);
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('says the session expired when another tab timed out', async () => {
+    render(<AuthTestHarness />);
+    await flushPromises();
+
+    announceSignOut('timeout');
+    fromAnotherTab('evidencelab_signed_out');
+
+    expect(latestAuth.isAuthenticated).toBe(false);
+    expect(latestAuth.sessionExpired).toBe(true);
+  });
+
+  it('comes back by itself when another tab signs in', async () => {
+    (axios.get as jest.Mock).mockRejectedValueOnce({ response: { status: 401 } });
+    render(<AuthTestHarness />);
+    await flushPromises();
+    expect(latestAuth.isAuthenticated).toBe(false);
+
+    announceSignIn();
+    fromAnotherTab('evidencelab_signed_in');
+    await flushPromises();
+
+    expect(latestAuth.isAuthenticated).toBe(true);
+    expect(latestAuth.sessionExpired).toBe(false);
+  });
+
+  it('tells the other tabs when a page load finds the person signed in', async () => {
+    render(<AuthTestHarness />);
+    await flushPromises();
+
+    expect(window.localStorage.getItem('evidencelab_signed_in')).not.toBeNull();
+  });
+
+  it('does not tell them when a page load finds no session', async () => {
+    (axios.get as jest.Mock).mockRejectedValue({ response: { status: 401 } });
+    render(<AuthTestHarness />);
+    await flushPromises();
+
+    expect(window.localStorage.getItem('evidencelab_signed_in')).toBeNull();
   });
 });

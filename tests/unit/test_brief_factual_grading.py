@@ -298,7 +298,8 @@ async def test_completed_grade_without_evidence_fails_even_at_zero_threshold(
     result = evaluate_assertion(check, o, grade)
     if not sources:
         assert (
-            result["error"] and result["claim_grades"][0]["outcome"] == "missing_source"
+            result["passed"] is False
+            and result["claim_grades"][0]["outcome"] == "missing_excerpt"
         )
         assert call.await_count == 1
     else:
@@ -453,3 +454,70 @@ async def test_malformed_repair_retains_the_previous_assessed_evidence_failure(
     assert failed["outcome"] == "unverified_evidence" and failed["score"] == 0
     assert "nonexistent quotation" in failed["reason"]
     assert '"claim":2' in call.await_args.args[2]
+
+
+async def test_factual_judge_reads_the_words_of_headings_and_keeps_their_claim_ids(
+    monkeypatch,
+):
+    source_text = "### Attendance records\n\n### Attendance doubled"
+    draft = {**output(), "summary": source_text}
+    check = {"type": "brief_factual", "rubric": RUBRIC}
+    grades = [
+        dict(
+            claim=1,
+            factual=False,
+            score=1,
+            reason="Names a topic.",
+            unmet=[],
+            supporting_quotes=[],
+        ),
+        dict(
+            claim=2,
+            factual=True,
+            score=0,
+            reason="No evidence for the increase.",
+            unmet=["doubled"],
+            supporting_quotes=[],
+        ),
+    ]
+    call = AsyncMock(return_value=(json.dumps({"claims": grades}), {}))
+    monkeypatch.setattr(test_runner, "_judge_call", call)
+    result = evaluate_assertion(
+        check, draft, await judge_brief(draft, [check], "model")
+    )
+    prompt = call.await_args.args[0]
+    assert "### Attendance" not in prompt
+    assert "Attendance records" in prompt and "Attendance doubled" in prompt
+    assert [(g["claim"], g["outcome"]) for g in result["claim_grades"]] == [
+        (1, "nonfactual"),
+        (2, "uncited"),
+    ]
+    assert draft["summary"] == source_text
+
+
+async def test_unmatched_marker_fails_factual_support_even_at_zero_threshold(
+    monkeypatch,
+):
+    draft = {**output(), "summary": "Costs fell [?273]."}
+    call = AsyncMock(return_value=reply([(1, 1, "The costs decreased.")]))
+    monkeypatch.setattr(test_runner, "_judge_call", call)
+    check = dict(type="brief_factual", rubric=RUBRIC, threshold=0)
+    result = evaluate_assertion(
+        check, draft, await judge_brief(draft, [check], "model")
+    )
+    [grade] = result["claim_grades"]
+    assert grade["verdict"] == "unsupported"
+    assert grade["score"] == 0 and grade["passed"] is False
+    assert "273" in grade["reason"] and not result.get("error")
+    assert not result["passed"]
+
+
+async def test_timeout_retries_only_the_current_claim_batch(monkeypatch):
+    draft = {**output(), "summary": "Costs fell [4]."}
+    call = AsyncMock(side_effect=[TimeoutError(), reply([(1, 1, "Costs fell.")])])
+    monkeypatch.setattr(test_runner, "_judge_call", call)
+    check = dict(type="brief_factual", rubric=RUBRIC)
+    result = evaluate_assertion(
+        check, draft, await judge_brief(draft, [check], "model")
+    )
+    assert result["passed"] and call.await_count == 2

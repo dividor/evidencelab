@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../config';
@@ -167,7 +168,7 @@ const McpAuditLog: React.FC = () => {
       )}
 
       {loading ? (
-        <p style={{ color: '#6b7280' }}>Loading...</p>
+        <WanderingSpinner label="Loading audit log" />
       ) : rows.length === 0 ? (
         <p style={{ color: '#9ca3af', fontSize: 14 }}>No entries found.</p>
       ) : (

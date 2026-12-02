@@ -51,7 +51,7 @@ import { applyDeploymentFacts, contactEmail } from './utils/deploymentText';
 import FeedbackButton from './components/feedback/FeedbackButton';
 import SavedResearchModal from './components/SavedResearchModal';
 import { AuthContext, useAuthState } from './hooks/useAuth';
-import { useGroupDefaults } from './hooks/useGroupDefaults';
+import { groupSearchModel, useGroupDefaults } from './hooks/useGroupDefaults';
 import { selectSummaryResults } from './utils/summarySelection';
 import { areSearchModelsReady } from './utils/searchModelsReady';
 import { getSessionId, useActivityLogging } from './hooks/useActivityLogging';
@@ -62,13 +62,14 @@ import AdminPanel from './components/admin/AdminPanel';
 import { AssistantTab } from './components/assistant/AssistantTab';
 import { WanderingSpinner } from './components/WanderingSpinner';
 import { BriefTab } from './components/brief/BriefTab';
+import { selectionFromSearch } from './components/brief/briefSources';
+import type { BriefSearchSettingsValues } from './components/brief/briefTypes';
 import { AuthGate } from './components/auth/AuthGate';
 import { DEFAULT_SECTION_TYPES, DEFAULT_FIELD_BOOST_FIELDS, buildSearchURL, getSearchStateFromURL } from './utils/searchUrl';
 import { streamAiSummary } from './utils/aiSummaryStream';
 import {
   highlightTextWithAPI,
   findSemanticMatches,
-  setHighlightSearchContext,
   TextMatch
 } from './utils/textHighlighting';
 // datasource config is now fetched dynamically
@@ -485,7 +486,7 @@ function App() {
   const [selectedModelCombo, setSelectedModelCombo] = useState<string | null>(
     initialSearchState.modelCombo
   );
-  const [searchModel, setSearchModel] = useState<string | null>(initialSearchState.model);
+  const [requestedSearchModel, setSearchModel] = useState<string | null>(initialSearchState.model);
   const [summaryModelConfig, setSummaryModelConfig] = useState<SummaryModelConfig | null>(null);
   const [assistantModelConfig, setAssistantModelConfig] = useState<SummaryModelConfig | null>(null);
   const [semanticHighlightModelConfig, setSemanticHighlightModelConfig] =
@@ -865,6 +866,7 @@ function App() {
     briefTargetWords: setBriefTargetWords,
     greetingMessage: setGreetingMessage,
   });
+  const searchModel = groupSearchModel(groupDefaults, requestedSearchModel);
 
   // Resolve which main tabs to show and their labels. The chat tab additionally
   // requires the global ASSISTANT_ENABLED config flag.
@@ -1057,6 +1059,35 @@ function App() {
 
   // Range filters for numerical fields (min/max inputs)
   const [rangeFilters, setRangeFilters] = useState<Record<string, { min: string; max: string }>>(initialSearchState.rangeFilters);
+  // The Search page's filters, offered as a new brief's sources.
+  const briefSearchSelection = useMemo(
+    () => selectionFromSearch(selectedFilters, rangeFilters),
+    [selectedFilters, rangeFilters],
+  );
+  // The Search page's settings that change what research finds; a new brief
+  // starts from them and keeps its own copy.
+  const briefSearchPageSettings = useMemo<BriefSearchSettingsValues>(
+    () => ({
+      denseWeight: searchDenseWeight,
+      keywordBoostShortQueries,
+      rerank: rerankEnabled,
+      recencyBoost: recencyBoostEnabled,
+      recencyWeight,
+      recencyScaleDays,
+      fieldBoost: fieldBoostEnabled,
+      fieldBoostFields,
+      wideSearch,
+      wideGroupSize,
+      wideLimit,
+      minChunkSize,
+      sectionTypes,
+    }),
+    [
+      searchDenseWeight, keywordBoostShortQueries, rerankEnabled, recencyBoostEnabled,
+      recencyWeight, recencyScaleDays, fieldBoostEnabled, fieldBoostFields, wideSearch,
+      wideGroupSize, wideLimit, minChunkSize, sectionTypes,
+    ],
+  );
 
   // Sync selectedFilters when facets load with new config-driven fields
   useEffect(() => {
@@ -2287,9 +2318,6 @@ function App() {
         });
         activitySearchIdRef.current = searchId;
       }
-      // Semantic-highlight LLM calls made while viewing these results record
-      // their token usage against this search (server-side).
-      setHighlightSearchContext(searchId);
 
       // Reload facets to reflect search result distribution (with query)
       loadFacets({ includeQuery: true, queryValue: query });
@@ -2729,7 +2757,7 @@ function App() {
 
   const pipelineLoadingContent = (
     <div className="main-content">
-      <div style={{ padding: '2rem', textAlign: 'center' }}>Loading processing stats ...</div>
+      <WanderingSpinner label="Loading processing stats" />
     </div>
   );
 
@@ -3135,6 +3163,8 @@ function App() {
               briefTargetWords,
             }}
             onResultClick={handleResultClick}
+            searchSelection={briefSearchSelection}
+            searchPageSettings={briefSearchPageSettings}
           />
         ) : activeTab === 'brief' && <WanderingSpinner />}
         heatmapTab={heatmapTab}

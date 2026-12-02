@@ -91,7 +91,7 @@ describe('GroupManager', () => {
   test('shows loading state initially', () => {
     mockedAxios.get.mockReturnValue(new Promise(() => {}));
     render(<GroupManager />);
-    expect(screen.getByText('Loading groups...')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading groups' })).toBeInTheDocument();
   });
 
   test('renders group list after loading', async () => {

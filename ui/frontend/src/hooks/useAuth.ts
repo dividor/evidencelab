@@ -5,8 +5,17 @@ import type { AuthContextValue, AuthState, AuthUser, LoginCredentials, RegisterD
 import {
   holdSignInUntilSignedOut,
   pickAccountNextTime,
+  pickAccountWhenBack,
   resumeAutoSignIn,
 } from '../utils/oauthSignIn';
+import {
+  announceSignIn,
+  announceSignOut,
+  lastActivityInAnyTab,
+  listenToOtherTabs,
+  recordActivity,
+} from '../utils/sessionAcrossTabs';
+import { pollOneAtATime } from '../utils/pollOneAtATime';
 
 /**
  * Auth uses httpOnly cookies (set by the backend) — the browser sends the
@@ -98,8 +107,9 @@ export function useAuthState(): AuthContextValue {
   const stateRef = useRef(state);
   useEffect(() => { stateRef.current = state; }, [state]);
 
-  // Timestamp of the user's last interaction — drives both the sliding
-  // refresh and the idle-logout timer.
+  // Timestamp of the user's last interaction in this tab. With the other
+  // tabs' (lastActivityInAnyTab), it drives both the sliding refresh and the
+  // idle-logout timer, so a tab left alone does not sign out one in use.
   const lastActivityRef = useRef<number>(Date.now());
 
   // Promise-based coordination: when a 401 is caught, pending requests wait
@@ -143,8 +153,8 @@ export function useAuthState(): AuthContextValue {
           // Only show "session expired" if user was previously authenticated
           // (not on initial visit before first login)
           if (stateRef.current.isAuthenticated) {
+            pickAccountWhenBack();
             setSessionExpired(true);
-            pickAccountNextTime();
           }
           setState({
             user: null,
@@ -171,16 +181,21 @@ export function useAuthState(): AuthContextValue {
   }, [getAuthPromise]);
 
   // ---- Idle logout ----------------------------------------------------
-  // After `idleTimeoutMs` with no user interaction, expire the session and
-  // show the login modal.  The server-side cookie is also cleared (best-
-  // effort).  Active users never reach this — the sliding-refresh effect
-  // below keeps their token fresh.
+  // After `idleTimeoutMs` with no user interaction in any of the browser's
+  // tabs, expire the session and show the login modal.  The server-side
+  // cookie is also cleared (best-effort), and the other tabs are told, so
+  // they show the login modal too.  Active users never reach this — the
+  // sliding-refresh effect below keeps their token fresh.
   useEffect(() => {
     if (!USER_MODULE || !state.isAuthenticated) return;
 
     let timeoutId: ReturnType<typeof setTimeout>;
 
     const handleTimeout = async () => {
+      // The only sign-in provider would sign them straight back in, and the
+      // person may be away: the trip to it asks for the account picker and
+      // waits until they are back. Set first: the login modal reads it.
+      pickAccountWhenBack();
       // End the client session first — expiring the UI must not wait on (or
       // be blocked by) the network.
       setSessionExpired(true);
@@ -190,8 +205,7 @@ export function useAuthState(): AuthContextValue {
         isLoading: false,
         isAuthenticated: false,
       });
-      // The only sign-in provider would sign them straight back in.
-      pickAccountNextTime();
+      announceSignOut('timeout');
       // Clear the server-side cookie (best-effort — may already be expired)
       const request = axios.post(`${API_BASE_URL}/auth/cookie-login/logout`, undefined, {
         timeout: 10000,
@@ -204,16 +218,34 @@ export function useAuthState(): AuthContextValue {
       }
     };
 
+    // When the timer fires, someone may have been active in another tab since:
+    // then it waits for the rest of the idle time from that activity.
+    const checkIdle = () => {
+      const idleFor = Date.now() - lastActivityInAnyTab(lastActivityRef.current);
+      if (idleFor >= sessionConfig.idleTimeoutMs) {
+        handleTimeout();
+        return;
+      }
+      timeoutId = setTimeout(checkIdle, sessionConfig.idleTimeoutMs - idleFor);
+    };
+
+    const startClock = () => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(checkIdle, sessionConfig.idleTimeoutMs);
+    };
+
     const resetTimer = () => {
       lastActivityRef.current = Date.now();
-      clearTimeout(timeoutId);
-      timeoutId = setTimeout(handleTimeout, sessionConfig.idleTimeoutMs);
+      recordActivity(lastActivityRef.current);
+      startClock();
     };
 
     for (const evt of ACTIVITY_EVENTS) {
       window.addEventListener(evt, resetTimer, { passive: true });
     }
-    resetTimer(); // start the clock
+    // Start the clock. Loading the page is not activity the other tabs count.
+    lastActivityRef.current = Date.now();
+    startClock();
 
     return () => {
       clearTimeout(timeoutId);
@@ -245,7 +277,10 @@ export function useAuthState(): AuthContextValue {
     const tick = async () => {
       // Skip only when the session has gone fully idle — the idle-logout effect
       // above owns ending it.  Otherwise keep the cookie fresh.
-      if (Date.now() - lastActivityRef.current >= sessionConfig.idleTimeoutMs) {
+      if (
+        Date.now() - lastActivityInAnyTab(lastActivityRef.current) >=
+        sessionConfig.idleTimeoutMs
+      ) {
         return;
       }
       try {
@@ -257,8 +292,8 @@ export function useAuthState(): AuthContextValue {
     };
 
     tick(); // re-slide immediately; don't wait a full interval to start
-    const intervalId = setInterval(tick, intervalMs);
-    return () => clearInterval(intervalId);
+    // In a hidden tab too: the session must outlast a look at another window.
+    return pollOneAtATime(tick, intervalMs, { whileHidden: true });
   }, [
     state.isAuthenticated,
     sessionConfig.tokenLifetimeMs,
@@ -273,16 +308,55 @@ export function useAuthState(): AuthContextValue {
     setResetPasswordToken(null);
   }, []);
 
-  const refreshUser = useCallback(async () => {
+  // Whether the session cookie is valid. When it is, the other tabs are told,
+  // so a tab waiting at the login modal comes back by itself.
+  const checkSession = useCallback(async (): Promise<boolean> => {
     try {
       const resp = await axios.get<AuthUser>(`${API_BASE_URL}/users/me`);
       setState({ user: resp.data, token: null, isLoading: false, isAuthenticated: true });
       resumeAutoSignIn();
+      announceSignIn();
+      return true;
     } catch {
       // No valid session cookie — user is not logged in
       setState({ user: null, token: null, isLoading: false, isAuthenticated: false });
+      return false;
     }
   }, []);
+
+  const refreshUser = useCallback(async () => {
+    await checkSession();
+  }, [checkSession]);
+
+  // ---- Other tabs -----------------------------------------------------
+  // The browser's tabs share one session cookie. When another tab signs out,
+  // this one shows the login modal at once instead of the person's data;
+  // its trip to the provider waits until they are back (pickAccountWhenBack).
+  // When another tab signs in, this one checks the cookie and comes back.
+  useEffect(() => {
+    if (!USER_MODULE) return undefined;
+    return listenToOtherTabs({
+      onSignedOut: (reason) => {
+        if (!stateRef.current.isAuthenticated) return;
+        pickAccountWhenBack();
+        setSessionExpired(reason === 'timeout');
+        setState({ user: null, token: null, isLoading: false, isAuthenticated: false });
+        if (reason === 'sign-out' && authPromiseRef.current) {
+          authPromiseRef.current.resolve(false);
+          authPromiseRef.current = null;
+        }
+      },
+      onSignedIn: async () => {
+        if (stateRef.current.isAuthenticated) return;
+        if (!(await checkSession())) return;
+        setSessionExpired(false);
+        if (authPromiseRef.current) {
+          authPromiseRef.current.resolve(true);
+          authPromiseRef.current = null;
+        }
+      },
+    });
+  }, [checkSession]);
 
   // Check auth status on mount
   useEffect(() => {
@@ -382,6 +456,7 @@ export function useAuthState(): AuthContextValue {
     const userResp = await axios.get<AuthUser>(`${API_BASE_URL}/users/me`);
     setState({ user: userResp.data, token: null, isLoading: false, isAuthenticated: true });
     resumeAutoSignIn();
+    announceSignIn();
 
     // Clear session expired state
     setSessionExpired(false);
@@ -407,6 +482,8 @@ export function useAuthState(): AuthContextValue {
     // Where one provider is the only way in, the sign-in screen goes to its
     // account picker: going to it plainly would sign them in again at once.
     pickAccountNextTime();
+    // Every tab shares the session: the others show the login modal too.
+    announceSignOut('sign-out');
 
     // Reject any pending 401 retries — user chose to log out
     if (authPromiseRef.current) {

@@ -6,6 +6,7 @@ import pytest
 from ui.backend.schemas.testing import TestResultRead as ResultRead
 from ui.backend.services.brief_grading_errors import (
     brief_grading_error,
+    grading_error_detail,
     grading_error_reason,
 )
 from ui.backend.services.test_evaluators import UnverifiedOverlapQuote
@@ -18,7 +19,7 @@ def test_row_explains_the_ungraded_check_separately_from_the_failed_claim():
         {
             "type": "brief_overlap",
             "error": True,
-            "message": str(UnverifiedOverlapQuote()),
+            "message": grading_error_reason(TimeoutError()),
         },
         {
             "type": "brief_factual",
@@ -41,7 +42,7 @@ def test_row_explains_the_ungraded_check_separately_from_the_failed_claim():
     )
     assert row.error_message == brief_grading_error(checks)
     assert (
-        "Cross-section repetition: The repetition judge could not verify"
+        "Cross-section repetition: The judge timed out before returning a grade."
         in row.error_message
     )
     assert "Also failed: Factual support from citations (claim 9)." in row.error_message
@@ -66,3 +67,29 @@ def test_custom_error_names_and_messages_are_safe():
         )
         == "House style: Timed out."
     )
+
+
+def test_error_detail_names_the_error_and_what_caused_it_without_a_traceback():
+    try:
+        try:
+            raise KeyError("verdict")
+        except KeyError as cause:
+            raise UnverifiedOverlapQuote() from cause
+    except UnverifiedOverlapQuote as exc:
+        detail = grading_error_detail(exc)
+
+    assert detail.splitlines() == [
+        f"UnverifiedOverlapQuote: {UnverifiedOverlapQuote()}",
+        "KeyError: 'verdict'",
+    ]
+    assert "Traceback" not in detail and ".py" not in detail
+
+
+def test_error_detail_when_the_error_has_no_message_then_names_its_type():
+    assert grading_error_detail(TimeoutError()) == "TimeoutError"
+
+
+def test_error_detail_when_very_long_then_cut_short():
+    detail = grading_error_detail(ValueError("x" * 10_000))
+
+    assert len(detail) < 4100 and detail.endswith("…")

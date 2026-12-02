@@ -67,6 +67,7 @@ export interface DocumentSummaryDefaults {
  * override config.json's model for each AI job. Unset keys use config.json.
  */
 export interface GroupLlmChoices {
+  embeddingModel?: string;
   /** The model that writes the search AI summary. */
   summaryModel?: string;
   /** The model that writes Briefs (outline, sections and edits). */
@@ -100,7 +101,7 @@ export interface AssistantGroupSettings {
  * the backend; see components/layout/tabConfig.ts). Kept separate from
  * SearchSettings so `tabs` doesn't leak into the search-defaults setters.
  */
-export interface EffectiveSettings extends SearchSettings, DocumentSummaryDefaults {
+export interface EffectiveSettings extends SearchSettings, DocumentSummaryDefaults, GroupLlmChoices {
   tabs?: Record<string, { enabled?: boolean; label?: string | null }>;
   personalEnvironmentalImpact?: boolean;
   assistantDeepResearchByDefault?: boolean;
@@ -118,6 +119,8 @@ export interface UserGroup {
     assistant?: AssistantGroupSettings;
     briefSectionPrompt?: string;
     briefCitationCheck?: boolean;
+    // Group Settings > Brief: the writing rules an administrator switched, by rule key.
+    briefRules?: Record<string, boolean>;
   }) | null;
   summary_prompt?: string | null;
 }

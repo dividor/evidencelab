@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React from 'react';
 
 interface ChunksModalProps {
@@ -54,7 +55,7 @@ const ChunksModalBody: React.FC<{
   if (loading) {
     return (
       <div className="chunks-modal-content">
-        <div className="chunks-loading">Loading chunks...</div>
+        <WanderingSpinner label="Loading chunks" compact />
       </div>
     );
   }

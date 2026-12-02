@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   docsArticleUrl,
@@ -85,15 +86,11 @@ const DocsPage: React.FC<DocsPageProps> = ({ basePath = '', initialPath }) => {
                 onNavigate={handleNavigate}
               />
             ) : (
-              <div className="docs-content" role="status">
-                {article?.failed ? 'This document could not be loaded.' : 'Loading…'}
-              </div>
+              article?.failed ? <div className="docs-content" role="alert">This document could not be loaded.</div> : <WanderingSpinner label="Loading document" />
             )}
           </>
         ) : (
-          <div className="docs-loading" role="status">
-            {failed ? 'Documentation could not be loaded.' : 'Loading documentation...'}
-          </div>
+          failed ? <div className="docs-loading" role="alert">Documentation could not be loaded.</div> : <WanderingSpinner label="Loading documentation" />
         )}
       </div>
     </div>

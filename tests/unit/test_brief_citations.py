@@ -177,6 +177,27 @@ class TestNumbering:
         )
         assert display_content(brief, "a") == "One [1]. Two [1]."
 
+    def test_renaming_an_older_section_keeps_its_original_title_out_of_the_body(self):
+        brief = empty_brief("a")
+        section = bc.find_section(brief, "a")
+        bc.record_run(
+            brief,
+            "a",
+            run(
+                "## Section a\n\n### Methods\n\nWe counted visits [1].", [src(1, "c1")]
+            ),
+        )
+        del section["runs"][0]["sectionTitle"]
+        bc.apply_structure(brief, {"sections": [{"id": "a", "title": "Clinic visits"}]})
+        assert display_content(brief, "a") == "### Methods\n\nWe counted visits [1]."
+
+    def test_saving_preserves_the_first_subheading_of_the_section_body(self):
+        brief = empty_brief("a")
+        bc.find_section(brief, "a")["title"] = "Training in schools"
+        body = "### Who participated\n\nTeachers led the lessons [1]."
+        bc.record_run(brief, "a", run(body, [src(1, "c1")]))
+        assert display_content(brief, "a") == body
+
     def test_source_count_is_every_registered_record(self):
         brief = empty_brief("a")
         bc.record_run(brief, "a", run("Only [1].", [src(1, "c1"), src(2, "c2")]))
@@ -361,6 +382,31 @@ class TestStability:
 
 
 class TestRunsAndRetention:
+    def test_record_run_when_rules_off_and_sources_given_then_run_keeps_both(self):
+        brief = empty_brief("a")
+        labels = ["Country: Benin", "Year Published: 2022–2026"]
+        bc.record_run(
+            brief,
+            "a",
+            run(
+                "Draft [1].",
+                [src(1, "c1")],
+                rulesOff=["cutToTarget"],
+                sourceFilters=labels,
+            ),
+            now_ms=1,
+        )
+        stored = bc.find_section(brief, "a")["runs"][0]
+        assert stored["rulesOff"] == ["cutToTarget"]
+        assert stored["sourceFilters"] == labels
+
+    def test_record_run_without_rules_or_sources_then_run_has_neither(self):
+        brief = empty_brief("a")
+        bc.record_run(brief, "a", run("Draft [1].", [src(1, "c1")]), now_ms=1)
+        stored = bc.find_section(brief, "a")["runs"][0]
+        assert "rulesOff" not in stored
+        assert "sourceFilters" not in stored
+
     def test_edit_inherits_sources_and_records_before_after(self):
         brief = empty_brief("a")
         bc.record_run(brief, "a", run("Draft [1].", [src(1, "c1")]), now_ms=1)

@@ -5,8 +5,8 @@ import json
 import pytest
 
 from ui.backend.auth.schemas import BriefOutlineSection, BriefSectionPrompt
-from ui.backend.services.assistant_brief_writer import _review_finding_scope
 from ui.backend.services.assistant_grounding import TruncatedAssistantResponse
+from ui.backend.services.brief_finding_scope import review_finding_scope
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -49,7 +49,7 @@ async def test_long_scope_review_checks_each_id_in_its_batch(batch_problem):
             return schema.validate_python(decisions[0])
         return schema.validate_python({"reviews": decisions})
 
-    result = _review_finding_scope(
+    result = review_finding_scope(
         draft,
         section,
         {1: {"title": "Probe log", "brief_subject_evidence": "Probe readings"}},
@@ -81,7 +81,7 @@ async def test_truncated_individual_scope_review_still_reports_an_error():
         raise TruncatedAssistantResponse("Batch exceeded its output limit")
 
     with pytest.raises(TruncatedAssistantResponse, match="Individual sentence"):
-        await _review_finding_scope(
+        await review_finding_scope(
             draft,
             section,
             {1: {"title": "Probe log", "brief_subject_evidence": "Probe log"}},
