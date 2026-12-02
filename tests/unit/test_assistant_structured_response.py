@@ -1,15 +1,28 @@
+import json
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from botocore.exceptions import ClientError
 from langchain_core.messages import AIMessage
-from pydantic import TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 
-from ui.backend.services.assistant_grounding import MalformedAssistantToolResponse
+from ui.backend.services import assistant_research_plan as research_plans
+from ui.backend.services.assistant_grounding import (
+    BRIEF_PROSE_CHECK,
+    InvalidAssistantResponse,
+    MalformedAssistantToolResponse,
+    _citation_check_schema,
+)
 from ui.backend.services.assistant_settings import assistant_prompt_templates
 from ui.backend.services.assistant_structured_response import (
+    _tool_parameters,
     request_structured_response,
 )
+from ui.backend.services.brief_evidence_selection import _EVIDENCE_SELECTION
+from ui.backend.services.brief_excerpt_citations import _MATCHES
+from ui.backend.services.brief_finding_scope import _FINDING_SCOPE, _SINGLE_FINDING
+from ui.backend.services.brief_repetition import _BRIEF_REPETITION_CHECK
+from ui.backend.services.brief_section_prompt import BRIEF_SECTION_SCOPE
 
 pytestmark = pytest.mark.unit
 
@@ -209,3 +222,170 @@ def test_a_rejected_duplicate_plan_explains_what_the_model_must_change():
     )
     _, errors = _result_errors(response, TypeAdapter(StreamPlan), False)
     assert any("distinct" in message for _, message in errors)
+
+
+# --- The tool's parameters are sent without references -----------------------
+#
+# pydantic describes a nested model once, under "$defs", and points to it with
+# "$ref". A forced call to a tool whose parameters hold a "$ref" is aborted by
+# DeepInfra (Qwen3-Next-80B through the Hugging Face router), so every
+# definition is written out where it is used.
+
+
+class _Stream(BaseModel):
+    topic: str
+    query: str
+
+
+class _Streams(BaseModel):
+    streams: list[_Stream] = Field(min_length=2)
+
+
+class _Queries(BaseModel):
+    queries: list[str]
+
+
+class _Lead(BaseModel):
+    first: _Stream = Field(description="The stream to search first")
+
+
+class _Folder(BaseModel):
+    name: str
+    folders: list["_Folder"] = []
+
+
+_NO_TOOL_CALL = AIMessage(content="")
+
+
+async def _sent_parameters(schema: TypeAdapter) -> dict:
+    """The parameters of the tool the model is given for SCHEMA."""
+    model, _ = _model(_NO_TOOL_CALL, _NO_TOOL_CALL)
+    with pytest.raises(InvalidAssistantResponse):
+        await request_structured_response(
+            model,
+            "Plan the research.",
+            "Plan the next searches.",
+            [],
+            {},
+            schema,
+            assistant_prompt_templates.get_template("assistant_research_request.j2"),
+            force_tool_choice=True,
+        )
+    return model.bind_tools.call_args.args[0][0]["parameters"]
+
+
+def _schema(model) -> dict:
+    return TypeAdapter(model).json_schema()
+
+
+@pytest.mark.asyncio
+async def test_request_when_result_is_one_of_two_models_then_each_is_written_out():
+    parameters = await _sent_parameters(TypeAdapter(_Queries | _Streams))
+
+    assert "$ref" not in json.dumps(parameters)
+    assert "$defs" not in parameters
+    queries, streams = parameters["properties"]["result"]["anyOf"]
+    assert queries == _schema(_Queries)
+    assert streams["title"] == "_Streams"
+    assert streams["properties"]["streams"]["minItems"] == 2
+    assert streams["properties"]["streams"]["items"] == _schema(_Stream)
+
+
+@pytest.mark.asyncio
+async def test_request_when_result_has_a_nested_model_then_it_is_written_out_in_place():
+    parameters = await _sent_parameters(TypeAdapter(_Streams))
+
+    assert "$defs" not in parameters
+    assert parameters["properties"]["streams"]["items"] == _schema(_Stream)
+    assert parameters["required"] == ["streams"]
+
+
+@pytest.mark.asyncio
+async def test_request_when_a_reference_has_its_own_keys_then_they_are_kept():
+    # pydantic writes a described field as {"$ref": ..., "description": ...}.
+    assert "$ref" in json.dumps(_schema(_Lead))
+
+    parameters = await _sent_parameters(TypeAdapter(_Lead))
+
+    assert parameters["properties"]["first"] == {
+        **_schema(_Stream),
+        "description": "The stream to search first",
+    }
+
+
+@pytest.mark.asyncio
+async def test_request_when_result_has_no_nested_model_then_schema_is_sent_as_it_is():
+    assert await _sent_parameters(TypeAdapter(_Queries)) == _schema(_Queries)
+
+
+@pytest.mark.asyncio
+async def test_request_when_a_model_contains_itself_then_it_is_refused():
+    model, invoke = _model(_NO_TOOL_CALL)
+
+    with pytest.raises(ValueError, match="_Folder contains itself"):
+        await request_structured_response(
+            model,
+            "List the folders.",
+            "List them.",
+            [],
+            {},
+            TypeAdapter(_Folder),
+            assistant_prompt_templates.get_template("assistant_research_request.j2"),
+            force_tool_choice=True,
+        )
+
+    model.bind_tools.assert_not_called()
+    invoke.assert_not_awaited()
+
+
+def test_tool_parameters_when_a_reference_points_nowhere_then_it_is_refused():
+    schema = {"type": "object", "properties": {"a": {"$ref": "#/$defs/Missing"}}}
+
+    with pytest.raises(ValueError, match="Unknown reference.*Missing"):
+        _tool_parameters(schema, wrapped=False)
+
+
+def test_tool_parameters_when_a_field_is_named_like_a_keyword_then_it_is_kept():
+    # A property called "$ref" is a field of the result, not a reference.
+    schema = {"type": "object", "properties": {"$ref": {"type": "string"}}}
+
+    assert _tool_parameters(schema, wrapped=False) == schema
+
+
+_APP_SCHEMAS = {
+    "context plan": research_plans.CONTEXT_PLAN,
+    "initial plan": research_plans.INITIAL_PLAN,
+    "deep plan": research_plans.DEEP_PLAN,
+    "follow-up plan": research_plans.FOLLOW_UP,
+    "stream follow-up plan": research_plans.STREAM_FOLLOW_UP,
+    "brief section scope": BRIEF_SECTION_SCOPE,
+    "brief prose check": BRIEF_PROSE_CHECK,
+    "brief evidence selection": _EVIDENCE_SELECTION,
+    "brief repetition check": _BRIEF_REPETITION_CHECK,
+    "finding scope review": _FINDING_SCOPE,
+    "single finding": _SINGLE_FINDING,
+    "excerpt matches": _MATCHES,
+    "citation check batch": _citation_check_schema([1, 2]),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", _APP_SCHEMAS)
+async def test_request_when_app_schema_then_tool_parameters_hold_no_reference(name):
+    parameters = await _sent_parameters(_APP_SCHEMAS[name])
+
+    sent = json.dumps(parameters)
+    assert "$ref" not in sent
+    assert "$defs" not in sent
+    assert parameters["type"] == "object"
+
+
+def test_app_schemas_when_read_then_some_use_references():
+    # Guards the test above: if no schema had a reference it would prove nothing.
+    with_references = [
+        name
+        for name, schema in _APP_SCHEMAS.items()
+        if "$ref" in json.dumps(schema.json_schema())
+    ]
+
+    assert {"initial plan", "deep plan", "citation check batch"} <= set(with_references)

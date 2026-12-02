@@ -42,6 +42,55 @@ def _result_parameters(schema: dict) -> dict:
     return parameters
 
 
+def _tool_parameters(reply_schema: dict, wrapped: bool) -> dict:
+    """The result tool's parameters, each shared definition written out where
+    it is used.
+
+    pydantic describes a nested model once, under ``$defs``, and points to it
+    with ``$ref``. Not every provider follows those references. Measured with
+    Qwen3-Next-80B on DeepInfra through the Hugging Face router: a forced call
+    to a tool whose parameters hold a ``$ref`` ends at once with the finish
+    reason ``abort``, which the router reports as a 422. The same parameters
+    without references are answered. The two forms describe the same JSON.
+    """
+    parameters = _result_parameters(reply_schema) if wrapped else reply_schema
+    return _written_out(parameters, parameters.get("$defs", {}), ())
+
+
+_DEFINITION = "#/$defs/"
+
+
+def _written_out(node, definitions: dict, inside: tuple[str, ...]):
+    """NODE with every reference replaced by the definition it points to.
+
+    ``inside`` names the definitions being written out around NODE. A model
+    that contains itself has no finite written-out form, so it is refused.
+    """
+    if isinstance(node, list):
+        return [_written_out(item, definitions, inside) for item in node]
+    if not isinstance(node, dict):
+        return node
+    reference = node.get("$ref")
+    own = {
+        key: _written_out(value, definitions, inside)
+        for key, value in node.items()
+        if key != "$defs" and not (key == "$ref" and isinstance(value, str))
+    }
+    if not isinstance(reference, str):
+        return own
+    name = reference.removeprefix(_DEFINITION)
+    if not reference.startswith(_DEFINITION) or name not in definitions:
+        raise ValueError(
+            f"Unknown reference in a structured result schema: {reference}"
+        )
+    if name in inside:
+        raise ValueError(
+            f"The structured result schema's {name} contains itself, so it cannot "
+            "be sent as tool parameters"
+        )
+    return {**_written_out(definitions[name], definitions, (*inside, name)), **own}
+
+
 def _tool_instruction(wrapped: bool, forced: bool) -> str:
     if forced:
         if wrapped:
@@ -117,7 +166,7 @@ async def request_structured_response(
     tool = {
         "name": _RESULT_TOOL,
         "description": "Return the requested structured result.",
-        "parameters": _result_parameters(reply_schema) if wrapped else reply_schema,
+        "parameters": _tool_parameters(reply_schema, wrapped),
     }
     structured_model = (
         model.bind_tools([tool], tool_choice=_RESULT_TOOL)
