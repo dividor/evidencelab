@@ -1,9 +1,10 @@
 """Tests for per-group model choices (Group Settings > LLMs): which model each
 AI job uses, how choices are validated, config.json prices, and models that
-refuse a temperature."""
+refuse a temperature or a forced tool choice."""
 
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -33,6 +34,7 @@ LLMS = {
         "model": "eu.anthropic.sonnet-x",
         "provider": "aws_bedrock",
         "supports_temperature": False,
+        "supports_forced_tool_choice": False,
     },
 }
 COMBO = {
@@ -239,6 +241,22 @@ class TestConfigPrices:
                 {"supported_llms": {"m": {"model": "x", "supports_temperature": "no"}}}
             )
 
+    def test_load_when_tool_choice_flag_not_boolean_then_refused(self):
+        entry = {"model": "x", "supports_forced_tool_choice": 0}
+        with pytest.raises(ValueError, match="supports_forced_tool_choice"):
+            db_config._load_llms({"supported_llms": {"m": entry}})
+
+    def test_load_when_flags_set_then_kept(self):
+        entry = {
+            "model": "x",
+            "supports_temperature": False,
+            "supports_forced_tool_choice": False,
+        }
+        loaded = db_config._load_llms({"supported_llms": {"m": entry, "n": {}}})
+        assert loaded["m"]["supports_temperature"] is False
+        assert loaded["m"]["supports_forced_tool_choice"] is False
+        assert "supports_forced_tool_choice" not in loaded["n"]
+
 
 class TestTemperatureFlag:
     @pytest.fixture
@@ -260,6 +278,57 @@ class TestTemperatureFlag:
     def test_get_llm_when_model_takes_temperature_then_sent(self, created):
         llm_factory.get_llm(model="nova-pro", temperature=0.2, max_tokens=100)
         assert created == [{"model": "eu.amazon.nova-pro-v1:0", "temperature": 0.2}]
+
+
+class TestForcedToolChoiceFlag:
+    def test_flag_when_entry_says_false_then_not_forced(self):
+        assert llm_factory.supports_forced_tool_choice("sonnet") is False
+
+    def test_flag_when_named_by_model_id_then_entry_found(self):
+        assert llm_factory.supports_forced_tool_choice("eu.anthropic.sonnet-x") is False
+
+    def test_flag_when_entry_has_no_flag_then_forced(self):
+        assert llm_factory.supports_forced_tool_choice("nova-pro") is True
+
+    def test_flag_when_model_not_in_config_then_forced(self):
+        assert llm_factory.supports_forced_tool_choice("not-listed") is True
+
+    def test_flag_when_no_model_named_then_default_model_decides(self, monkeypatch):
+        monkeypatch.setattr(llm_factory, "default_model_name", lambda: "sonnet")
+        assert llm_factory.supports_forced_tool_choice(None) is False
+
+    @pytest.mark.asyncio
+    async def test_research_when_models_differ_then_each_gets_its_own_setting(
+        self, monkeypatch
+    ):
+        from ui.backend.services import assistant_service
+        from ui.backend.utils import app_state
+
+        seen = {}
+
+        def fake_agent(*_args, **kwargs):
+            seen.update(kwargs)
+            raise RuntimeError("stop once the models are chosen")
+
+        monkeypatch.setattr(app_state, "validate_data_source", lambda name: name)
+        monkeypatch.setattr(
+            assistant_service, "_get_llm", lambda *_args, **_kwargs: MagicMock()
+        )
+        monkeypatch.setattr(assistant_service, "build_research_agent", fake_agent)
+
+        events = [
+            event
+            async for event in assistant_service.stream_research_response(
+                "school feeding",
+                "wfp",
+                model_key="sonnet",
+                citation_model_key="nova-pro",
+            )
+        ]
+
+        assert events[-1]["type"] == "error"
+        assert seen["force_tool_choice"] is False
+        assert seen["citation_force_tool_choice"] is True
 
 
 def _choice(model):

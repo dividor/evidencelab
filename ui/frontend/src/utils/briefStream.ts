@@ -326,7 +326,10 @@ export const runDeepResearch = async ({
       },
       onDone: (data) => {
         if (data.sectionWritten === false) {
-          handlers.onError('Research did not produce a verified section.');
+          // The API says which step left the section empty, when it knows.
+          handlers.onError(
+            data.sectionUnwrittenReason || 'Research did not produce a verified section.',
+          );
           return;
         }
         handlers.onProgress(100);

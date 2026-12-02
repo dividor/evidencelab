@@ -3,10 +3,24 @@
 import json
 import logging
 import os
+import time
 from typing import Any, Dict, List, Optional
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from pipeline.utilities.llm_retry import delay_for_attempt, retry_after_from_headers
+
 logger = logging.getLogger(__name__)
+
+# Azure Foundry's Cohere reranker allows few requests a minute (20 at capacity
+# 20, measured 2026-12-02). Several searches at once, such as a Brief section's
+# research streams, use that up, and Azure answers HTTP 429 with
+# ``retry-after-ms`` (about 1.3 s). Waiting as asked gets the call through: with
+# the window used up, four callers got through after 2 to 4 tries, within 3 to
+# 9 seconds. This is the longest a call waits in total before it fails.
+MAX_WAIT_SETTING = "AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS"
+DEFAULT_MAX_WAIT_SECONDS = 30.0
+_FIRST_BACKOFF_SECONDS = 1.0
 
 
 def _get_azure_foundry_rerank_endpoint(config: Dict[str, Any], deployment: str) -> str:
@@ -128,6 +142,64 @@ def rerank_with_azure_foundry(
         headers={"api-key": api_key, "Content-Type": "application/json"},
         method="POST",
     )
-    with urlopen(request, timeout=10) as response:
-        response_text = response.read().decode("utf-8")
+    response_text = _post_waiting_out_rate_limits(request, deployment)
     return parse_azure_rerank_response(response_text, len(documents))
+
+
+def max_wait_seconds() -> float:
+    """The total wait allowed for a rate-limited call; ``0`` turns waiting off."""
+    raw = os.getenv(MAX_WAIT_SETTING)
+    if raw is None or not raw.strip():
+        return DEFAULT_MAX_WAIT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"{MAX_WAIT_SETTING} must be a number of seconds, got {raw!r}")
+    if value < 0:
+        raise ValueError(f"{MAX_WAIT_SETTING} must not be negative, got {raw!r}")
+    return value
+
+
+def _post_waiting_out_rate_limits(request: Request, deployment: str) -> str:
+    """POST REQUEST; on HTTP 429 wait as Azure asks and send it again.
+
+    Only a rate limit is waited out. Any other error, and a 429 once the total
+    wait would pass ``max_wait_seconds()``, is raised as before.
+    """
+    budget = max_wait_seconds()
+    waited = 0.0
+    attempt = 0
+    while True:
+        try:
+            with urlopen(request, timeout=10) as response:
+                return response.read().decode("utf-8")
+        except HTTPError as exc:
+            if exc.code != 429:
+                raise
+            attempt += 1
+            delay = delay_for_attempt(
+                attempt,
+                base=_FIRST_BACKOFF_SECONDS,
+                cap=max(budget, _FIRST_BACKOFF_SECONDS),
+                retry_after=retry_after_from_headers(exc.headers),
+            )
+            if waited + delay > budget:
+                logger.error(
+                    "Azure Foundry reranker %s still rate-limited (HTTP 429) after "
+                    "waiting %.1fs of the %.0fs allowed by %s; giving up",
+                    deployment,
+                    waited,
+                    budget,
+                    MAX_WAIT_SETTING,
+                )
+                raise
+            logger.warning(
+                "Azure Foundry reranker %s is rate-limited (HTTP 429); trying again "
+                "in %.1fs (waited %.1fs of %.0fs)",
+                deployment,
+                delay,
+                waited,
+                budget,
+            )
+            time.sleep(delay)
+            waited += delay

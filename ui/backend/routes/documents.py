@@ -20,6 +20,7 @@ from ui.backend.auth.optional_user import resolve_optional_user
 from ui.backend.schemas import DocumentMetadataUpdate, TocUpdate
 from ui.backend.services import translation_service
 from ui.backend.services.ai_daily_limit import AiDailyLimitReached
+from ui.backend.services.data_source_grants import check_request_grant
 from ui.backend.services.translation_providers import (
     TranslationConfigError,
     TranslationDisabledError,
@@ -925,13 +926,17 @@ async def serve_file(file_path: str):
         # Verify the resolved path is under the allowed base directory
         allowed_base = (app_root / "data").resolve()
         try:
-            full_path.relative_to(allowed_base)
+            relative = full_path.relative_to(allowed_base)
         except ValueError:
             # Path is not under the allowed base directory
             logger.warning(
                 f"Path traversal attempt blocked (outside data dir): {file_path}"
             )
             raise HTTPException(status_code=403, detail="Access denied")
+
+        # The first folder under data/ is the data source's storage name
+        # (data_subdir): a signed-in user sees only their groups' images.
+        check_request_grant(relative.parts[0] if relative.parts else "")
 
         # Verify file extension is allowed
         if full_path.suffix.lower() not in ALLOWED_FILE_EXTENSIONS:

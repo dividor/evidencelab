@@ -449,6 +449,8 @@ def build_research_agent(
     citation_llm=None,
     brief_rules: BriefRules = ALL_ON,
     source_filters: Optional[PreparedSourceFilters] = None,
+    force_tool_choice: bool = True,
+    citation_force_tool_choice: bool = True,
 ) -> tuple:
     """Build the same evidence workflow with the selected research budget."""
     default_searches, default_per_stream = assistant_search_defaults(deep_research)
@@ -516,5 +518,7 @@ def build_research_agent(
         check_citations=check_citations,
         citation_llm=citation_llm,
         brief_rules=brief_rules,
+        force_tool_choice=force_tool_choice,
+        citation_force_tool_choice=citation_force_tool_choice,
     )
     return agent, tracker, max_queries

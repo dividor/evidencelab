@@ -70,10 +70,10 @@ const useSettingLabels = (dataSource: string, settings: BriefSearchSettingsValue
   return { labels, failed };
 };
 
-/** New brief dialog: the filters and settings every section's research uses.
- *  It is a full-width box like the dialog's other fields: the current filters
- *  (or "All reports") and changed settings on the left, "Edit filters" on the
- *  right. */
+/** The filters and settings every section's research uses, as a field in a
+ *  dialog (New brief, Regenerate all sections). It is a full-width box like
+ *  the dialog's other fields: the current filters (or "All reports") and
+ *  changed settings on the left, "Edit filters" on the right. */
 export const BriefSourcesField: React.FC<{
   dataSource: string;
   value: BriefSourceFilters | null;
@@ -81,27 +81,31 @@ export const BriefSourcesField: React.FC<{
   settings: BriefSearchSettingsValues;
   // The filters set on the Search page, offered as a starting point.
   searchSelection?: SourceSelection | null;
+  // Start of the field's element ids, so two dialogs' fields never share one.
+  idPrefix?: string;
   onChange: (
     value: BriefSourceFilters | null,
     chips: string[],
     settings: BriefSearchSettingsValues,
   ) => void;
-}> = ({ dataSource, value, chips, settings, searchSelection, onChange }) => {
+}> = ({ dataSource, value, chips, settings, searchSelection, idPrefix = 'bc-new-filters', onChange }) => {
   const [dialogFrom, setDialogFrom] = useState<SourceSelection | null>(null);
   const described = useSettingLabels(dataSource, settings);
+  const labelId = `${idPrefix}-label`;
+  const valueId = `${idPrefix}-value`;
   return (
     <div className="bc-field brief-sources-field">
-      <span className="brief-label brief-label-spaced" id="bc-new-filters-label">
+      <span className="brief-label brief-label-spaced" id={labelId}>
         Filters <span className="brief-label-hint">(optional — limits the reports every section searches)</span>
       </span>
       <button
         type="button"
         className="bc-select bc-filter-picker"
         aria-label="Edit filters"
-        aria-describedby="bc-new-filters-label bc-new-filters-value"
+        aria-describedby={`${labelId} ${valueId}`}
         onClick={() => setDialogFrom(toSelection(value))}
       >
-        <span className="bc-filter-picker-value" id="bc-new-filters-value" aria-live="polite">
+        <span className="bc-filter-picker-value" id={valueId} aria-live="polite">
           <FiltersSummary filters={chips} settings={described.labels} />
         </span>
         <span className="bc-filter-picker-action" aria-hidden="true">
@@ -138,32 +142,48 @@ export const BriefSourcesField: React.FC<{
   );
 };
 
-/** The New brief dialog's filters and settings: what its field shows, and
- *  what the new brief saves. Settings start from the Search page's. */
-export const useNewBriefFilters = (searchPageSettings: BriefSearchSettingsValues | null | undefined) => {
-  const [filters, setFilters] = useState<BriefSourceFilters | null>(null);
-  const [chips, setChips] = useState<string[]>([]);
-  const [settings, setSettings] = useState<BriefSearchSettingsValues | null>(searchPageSettings ?? null);
+/** A dialog's own copy of a brief's filters and settings: what its field
+ *  shows, and what is saved if the dialog is confirmed. Closing the dialog
+ *  leaves the brief as it was. `changed` is true once the filters dialog has
+ *  been applied. */
+export const useBriefFiltersDraft = (initial: {
+  filters: BriefSourceFilters | null;
+  chips: string[];
+  settings: BriefSearchSettingsValues | null;
+}) => {
+  const [filters, setFilters] = useState<BriefSourceFilters | null>(initial.filters);
+  const [chips, setChips] = useState<string[]>(initial.chips);
+  const [settings, setSettings] = useState<BriefSearchSettingsValues | null>(initial.settings);
+  const [changed, setChanged] = useState(false);
   return {
     filters,
     chips,
     settings,
+    changed,
     // Null for a brief kept in this browser only, which has no settings.
     savedSettings: settings ? toSavedSettings(settings) : null,
     change: (next: BriefSourceFilters | null, nextChips: string[], nextSettings: BriefSearchSettingsValues) => {
       setFilters(next);
       setChips(nextChips);
       setSettings(nextSettings);
+      setChanged(true);
     },
   };
 };
 
-/** The field in the New brief dialog, when the brief can have filters. */
+/** The New brief dialog's filters and settings: what its field shows, and
+ *  what the new brief saves. Settings start from the Search page's. */
+export const useNewBriefFilters = (searchPageSettings: BriefSearchSettingsValues | null | undefined) =>
+  useBriefFiltersDraft({ filters: null, chips: [], settings: searchPageSettings ?? null });
+
+/** The field in a dialog (New brief, Regenerate all sections), when the brief
+ *  can have filters. */
 export const NewBriefFiltersField: React.FC<{
   dataSource: string | null | undefined;
   searchSelection?: SourceSelection | null;
-  state: ReturnType<typeof useNewBriefFilters>;
-}> = ({ dataSource, searchSelection, state }) =>
+  idPrefix?: string;
+  state: ReturnType<typeof useBriefFiltersDraft>;
+}> = ({ dataSource, searchSelection, idPrefix, state }) =>
   dataSource && state.settings ? (
     <BriefSourcesField
       dataSource={dataSource}
@@ -171,6 +191,7 @@ export const NewBriefFiltersField: React.FC<{
       chips={state.chips}
       settings={state.settings}
       searchSelection={searchSelection}
+      idPrefix={idPrefix}
       onChange={state.change}
     />
   ) : null;
