@@ -225,7 +225,7 @@ def _check_brief_section(combo, auth, heading, target, section):
         and not extra_headings,
         f"phases={phases}, section_written={written}, "
         f"stream_completed={_stream_completed(events)}, errors={errors}, "
-        f"extra_headings={extra_headings}",
+        f"extra_headings={extra_headings}, text starts: {draft[:400]!r}",
     )
     check(f"{heading} meets the Brief word target", length["passed"], length["message"])
     check(f"{heading} cites real sources", bool(markers) and markers == citations)
