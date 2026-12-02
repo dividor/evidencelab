@@ -11,6 +11,8 @@ owner owns, with the same people and groups, so a team receives the template
 whole; a voice added to a shared template later is shared the same way.
 Voices someone else owns cannot be passed on. Stopping a template share
 leaves its voices shared, since they may be shared for their own sake.
+Copying a template brings its voices: one the copier cannot use is replaced
+by a copy of their own (see services/brief_voices.py).
 """
 
 import copy
@@ -51,7 +53,6 @@ from ui.backend.services.brief_library_admin import all_templates, all_voice_pro
 from ui.backend.services.brief_sharing import (
     ShareTarget,
     add_share,
-    ensure_share,
     item_share_targets,
     list_accessible,
     load_accessible,
@@ -59,6 +60,13 @@ from ui.backend.services.brief_sharing import (
     remove_share,
     share_counts,
     share_targets,
+)
+from ui.backend.services.brief_voices import (
+    relink_headings,
+    relinked,
+    share_owned_voices,
+    template_voice_ids,
+    voices_for_owner,
 )
 from ui.backend.utils.app_limits import get_rate_limits, limiter
 
@@ -246,22 +254,6 @@ async def _audit_admin_copy(
     )
 
 
-def _voice_ids(
-    headings: list[dict[str, Any]], template_voice: uuid.UUID | None
-) -> set[uuid.UUID]:
-    """Every voice profile a template names, at template or heading level.
-
-    ``headings`` is the stored JSON form, where ids are strings.
-    """
-    ids = {template_voice} if template_voice else set()
-    ids.update(
-        uuid.UUID(str(h["voice_profile_id"]))
-        for h in headings
-        if h.get("voice_profile_id")
-    )
-    return ids
-
-
 def _headings_json(headings: list[BriefTemplateHeading]) -> list[dict[str, Any]]:
     """Headings as stored in the JSONB column (ids as strings)."""
     return [h.model_dump(mode="json") for h in headings]
@@ -296,23 +288,12 @@ async def _share_template_voices(
     targets: list[ShareTarget],
 ) -> None:
     """Share the voices a template uses, that its owner owns, with ``targets``."""
-    voice_ids = _voice_ids(template.headings, template.voice_profile_id)
-    if not voice_ids or not targets:
-        return
-    owned = await session.execute(
-        select(VoiceProfile.id).where(
-            VoiceProfile.id.in_(voice_ids), VoiceProfile.user_id == owner.id
-        )
+    await share_owned_voices(
+        session,
+        owner,
+        template_voice_ids(template.headings, template.voice_profile_id),
+        targets,
     )
-    for voice_id in owned.scalars().all():
-        for target in targets:
-            await ensure_share(
-                session,
-                VoiceProfileShare,
-                VoiceProfileShare.voice_profile_id,
-                voice_id,
-                target,
-            )
     await session.commit()
 
 
@@ -388,7 +369,7 @@ async def create_template(
     """Create a brief template."""
     headings = _headings_json(body.headings)
     await _require_usable_voices(
-        session, user, _voice_ids(headings, body.voice_profile_id)
+        session, user, template_voice_ids(headings, body.voice_profile_id)
     )
     template = BriefTemplate(
         user_id=user.id,
@@ -464,8 +445,8 @@ async def _save_template(session, template, body, user):
     sent = body.model_fields_set
     headings = _headings_json(body.headings) if body.headings is not None else None
     new_voice = body.voice_profile_id if "voice_profile_id" in sent else None
-    named = _voice_ids(headings or [], new_voice)
-    already = _voice_ids(template.headings, template.voice_profile_id)
+    named = template_voice_ids(headings or [], new_voice)
+    already = template_voice_ids(template.headings, template.voice_profile_id)
     await _require_usable_voices(session, user, named - already)
     if body.name is not None:
         template.name = body.name
@@ -569,7 +550,7 @@ async def evaluation_template_voices(
 ):
     template, owner = await _evaluation_template_owner(session, template_id)
     profiles = await list_voice_profiles(owner, session)
-    missing = _voice_ids(template.headings, template.voice_profile_id) - {
+    missing = template_voice_ids(template.headings, template.voice_profile_id) - {
         p.id for p in profiles
     }
     if missing:
@@ -625,7 +606,9 @@ async def copy_template(
 
     Anyone may copy a template they own or were given. An administrator may
     copy any template; the voices it names that they cannot use are copied
-    with it, and the copy is recorded in the audit log.
+    with it, and the copy is recorded in the audit log. For everyone else, a
+    voice the new owner cannot use is replaced by one of their own (see
+    services/brief_voices.py).
     """
     source, as_admin = await _copy_source(
         session,
@@ -640,17 +623,20 @@ async def copy_template(
     voice_id = source.voice_profile_id
     if as_admin:
         copies = await _own_copies_of_voices(
-            session, user, _voice_ids(headings, voice_id)
+            session, user, template_voice_ids(headings, voice_id)
         )
         headings, voice_id = _with_copied_voices(headings, voice_id, copies)
+    voices = await voices_for_owner(
+        session, user, template_voice_ids(headings, voice_id)
+    )
     template = BriefTemplate(
         user_id=user.id,
         name=_copy_name(source.name),
         description=source.description,
-        headings=headings,
+        headings=relink_headings(headings, voices),
         with_text=source.with_text,
         prompt=source.prompt,
-        voice_profile_id=voice_id,
+        voice_profile_id=relinked(voice_id, voices),
         target_words=source.target_words,
     )
     session.add(template)

@@ -52,6 +52,7 @@ from ui.backend.services.brief_sources import (
     prepare_source_filters,
     validate_saved_source_filters,
 )
+from ui.backend.services.brief_voices import voice_for_writing
 from ui.backend.services.data_source_access import settle_data_source
 from ui.backend.services.group_settings import (
     CITATION_CHECK_DEFAULT,
@@ -140,6 +141,19 @@ class _StoredResearch:
 
     filters: Any
     settings: Any
+
+
+async def _apply_section_voice(body: AssistantChatRequest, user, session) -> None:
+    """Fill in the voice a Brief section is written with, from its profile.
+
+    A profile the user cannot use is refused rather than written without
+    (services/brief_voices.py)."""
+    section = body.brief_section
+    if section is None:
+        return
+    section.voice_instructions = await voice_for_writing(
+        session, user, section.voice_profile_id, page_text=section.voice_instructions
+    )
 
 
 async def _stored_research(body: AssistantChatRequest, user, session):
@@ -518,6 +532,7 @@ async def stream_assistant_chat(
     in a loop, streaming progress events at each phase.
     """
     body.data_source = await settle_data_source(body.data_source, user, session)
+    await _apply_section_voice(body, user, session)
     stored = await _stored_research(body, user, session)
     source_filters = await _brief_source_filters(body, stored)
     brief_settings = await _brief_search_settings(body, stored, user, session)

@@ -198,7 +198,7 @@ Versions are written by the server with every change, so they never depend on th
 
 Choose **Brief Central** above the contents to return to your briefs. Briefs save automatically as you research. Signed in, they are stored against your account (so they follow you between browsers) and listed under **Saved Briefs** in Brief Central. Each card shows the topic, section and source counts, the voice profile in use, and who it is shared with.
 
-Each card has **Open Brief** and, for your own briefs, **Share** and **Delete**. Cards for briefs shared with you have **Copy** instead, which puts a private copy, titled "… (copy)", in your own **Saved Briefs** for you to edit. **New brief** opens the New brief dialog (see [Start a brief](#1-start-a-brief)). The other tabs list briefs **Shared with me**, your **Templates** and your **Voice & tone** profiles, including those others have shared with you.
+Each card has **Open Brief** and, for your own briefs, **Share** and **Delete**. Cards for briefs shared with you have **Copy** instead, which puts a private copy, titled "… (copy)", in your own **Saved Briefs** for you to edit. The copy keeps the brief's voice & tone profiles (see [Voices go with the brief or template](#9-share-templates-and-voice--tone-profiles)). **New brief** opens the New brief dialog (see [Start a brief](#1-start-a-brief)). The other tabs list briefs **Shared with me**, your **Templates** and your **Voice & tone** profiles, including those others have shared with you.
 
 > Signed out, briefs are kept in your browser's local storage instead, and sharing, templates, voice profiles, comments, Section History and Document History are unavailable.
 
@@ -305,15 +305,17 @@ Templates and voice & tone profiles can be shared, so a team writes to the same 
 
 - **Share** — click **Share** on a template or profile you own, then add people by name or email address, or a whole group by name, exactly as for a brief: pick a suggestion to share with it straight away.
 - **What recipients can do** — shared templates and profiles appear in their Brief Central, labelled with the owner's name, and in every template and voice picker. In Brief Central, recipients can use them and the owner can edit, delete or share them. Evaluation administrators can also edit an original template from a Brief evaluation dataset. People using the template see those edits. See [Brief evaluation templates](../admin/evaluation.md#compare-generated-brief-sections).
-- **Make a copy** — click **Copy** on any template or profile to make your own private copy, which you can edit and share. Copying is how you adapt a shared template without changing the original.
+- **Make a copy** — click **Copy** on any template or profile to make your own private copy, which you can edit and share. Copying is how you adapt a shared template without changing the original. A copied template keeps its voices, as described below.
 - **Stop sharing** — open **Share** and remove the person or group. It disappears from their lists.
 
-**Voices go with the template.** Sharing a template also shares the voice & tone profiles it uses that you own, with the same people and groups, so they receive it whole. A voice you add to the template later is shared with them too. Two limits:
+**Voices go with the brief or template.** A brief or template names a voice & tone profile for the whole document, and each section or heading can name its own.
 
-- A voice someone else shared with you cannot be passed on. Recipients see **Unavailable voice & tone profile** there until its owner shares it with them.
-- Stopping a template share leaves its voices shared, because you may have shared them for their own sake. Stop sharing a voice from its own **Share** dialog.
+- **Sharing** a brief or a template also shares the profiles it uses that you own, with the same people and groups, so they receive it whole. A profile you add to it later is shared with them too.
+- **Copying** a brief or a template keeps each profile you can already use, so later changes by its owner still apply. A profile you cannot use is copied into your **Voice & tone** tab under the same name, and your copy of the brief or template uses it. If you already have a profile with the same name and the same instructions, that one is used instead of making another.
+- A profile someone else shared with you cannot be passed on when you share. Readers see **Unavailable voice & tone profile** there until its owner shares it with them. If they copy the brief or template, they get their own copy of that profile.
+- Stopping a share leaves its profiles shared, because you may have shared them for their own sake. Stop sharing a profile from its own **Share** dialog.
 
-A section whose voice is unavailable, because it was unshared or deleted, is written without a voice, and its Research panel says so until you pick another profile.
+A section whose profile you cannot use, because it was unshared or deleted, is not written without it. **Research**, **Regenerate** and **Edit** stop with a message naming the profile, and the section's panel asks you to pick another profile.
 
 **Where recipients find things.** Briefs shared with you are under **Shared with me** in Brief Central. Shared templates and voice & tone profiles are in your **Templates** and **Voice & tone** tabs, marked *Shared by* and the owner's name, and in every template and voice picker.
 

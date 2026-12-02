@@ -176,29 +176,30 @@ def check_brief_survey(combo, auth):
 
 
 def check_brief_generation(combo, auth):
-    """Write two sections of different lengths from the demo library."""
+    """Write two sections of different lengths from the demo library.
+
+    The demo runs signed out, so there are no voice & tone profiles to write
+    with; tests/integration/test_brief_library_db.py covers them.
+    """
     cases = (
         (
             "Warning signs of collusion in bid submissions",
             150,
             "Describe warning signs in bidding. Leave digital detection to the other section.",
-            "Write in plain English for a reader who is new to procurement.",
         ),
         (
             "Digital detection of fraud in public spending",
             250,
             "Describe how digital tools detect and flag fraud. Leave bidding to the other section.",
-            "Use a formal audit voice. Use third person and attribute findings to the reports.",
         ),
     )
     outline = [{"title": heading} for heading, *_ in cases]
-    for current, (heading, target, focus, voice) in enumerate(cases):
+    for current, (heading, target, focus) in enumerate(cases):
         section = {
             "topic": "Recognising fraud risks in public procurement",
             "outline": outline,
             "current": current,
             "focus": focus,
-            "voice_instructions": voice,
         }
         _check_brief_section(combo, auth, heading, target, section)
 

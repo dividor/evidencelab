@@ -21,7 +21,7 @@ describe('sectionPromptParts', () => {
         briefTopic: 'cash transfers',
         briefInstructions: 'prioritise RCTs since 2018',
         context: 'emphasise rural areas',
-        voiceInstructions: 'Plain English.',
+        voiceProfileId: 'voice-1',
       }),
     ).toEqual({
       outline: OUTLINE,
@@ -33,7 +33,7 @@ describe('sectionPromptParts', () => {
       draft: undefined,
       instruction: undefined,
       published_after: undefined,
-      voice_instructions: 'Plain English.',
+      voice_profile_id: 'voice-1',
     });
   });
 
@@ -65,7 +65,7 @@ describe('sectionPromptParts', () => {
       currentIndex: 0,
       briefTopic: '',
       briefInstructions: null,
-      voiceInstructions: '',
+      voiceProfileId: '',
     });
     expect(JSON.parse(JSON.stringify(parts))).toEqual({ outline: OUTLINE, current: 0, mode: 'generate' });
   });
@@ -89,7 +89,7 @@ describe('researchBriefSection request', () => {
       currentIndex: 1,
       mode: 'update',
       existingContent: draft,
-      voiceInstructions: 'v'.repeat(6000),
+      voiceProfileId: 'voice-1',
       handlers: {
         onActivity: jest.fn(),
         onProgress: jest.fn(),
@@ -103,7 +103,9 @@ describe('researchBriefSection request', () => {
     // The question stays short; the API's 5,000-character limit on it holds.
     expect(body.query).toBe(HEADING);
     expect(body.brief_section.draft).toBe(draft);
-    expect(body.brief_section.voice_instructions).toHaveLength(6000);
+    // The API looks the profile up; the page never sends its text.
+    expect(body.brief_section.voice_profile_id).toBe('voice-1');
+    expect(body.brief_section).not.toHaveProperty('voice_instructions');
     expect(body.brief_section.current).toBe(1);
     expect(body.brief_section.outline).toEqual(OUTLINE);
   });
