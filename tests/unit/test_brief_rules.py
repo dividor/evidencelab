@@ -615,19 +615,21 @@ async def test_write_grounded_brief_when_a_draft_is_written_then_counts_the_pass
 
 @pytest.mark.asyncio
 async def test_write_grounded_brief_when_every_rule_is_on_then_uncited_sentence_is_dropped():
-    raw = f"### 1. Findings\n\n{CITED} Teachers were pleased."
+    # A numbered subheading. The section's own title, "Findings", would be
+    # dropped as a repeat (test_brief_repeated_title.py).
+    raw = f"### 1. Attendance\n\n{CITED} Teachers were pleased."
     with applying_brief_rules(ALL_ON):
         text, calls = await write_section(raw)
-    assert text == "### 1. Findings\n\nAttendance rose by a tenth in 2023 [7]."
+    assert text == "### 1. Attendance\n\nAttendance rose by a tenth in 2023 [7]."
     assert calls == 1
 
 
 @pytest.mark.asyncio
 async def test_write_grounded_brief_when_every_rule_is_off_then_a_section_is_still_written():
-    raw = f"### 1. Findings\n\n{CITED} Teachers were pleased. {CITED}"
+    raw = f"### 1. Attendance\n\n{CITED} Teachers were pleased. {CITED}"
     with rules_off(*SWITCHABLE_KEYS):
         text, calls = await write_section(raw)
-    assert text.startswith("### 1. Findings\n\n")
+    assert text.startswith("### 1. Attendance\n\n")
     assert "Teachers were pleased." in text
     assert text.count("Attendance rose") == 2
     assert calls == 1
