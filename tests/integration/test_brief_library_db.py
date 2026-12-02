@@ -182,7 +182,7 @@ async def test_recipient_can_use_and_copy_but_not_change_the_original(session):
         template_id=template.id, user=reader, session=session
     )
     copied = await brief_library.copy_template(
-        template_id=template.id, user=reader, session=session
+        request=NO_REQUEST, template_id=template.id, user=reader, session=session
     )
 
     assert (used.use_count, used.can_edit) == (1, False)
@@ -236,7 +236,10 @@ async def test_revoking_a_share_removes_access(session):
     assert await brief_library.list_templates(user=reader, session=session) == []
     await _expect_404(
         brief_library.copy_template(
-            template_id=template.id, user=reader, session=session
+            request=NO_REQUEST,
+            template_id=template.id,
+            user=reader,
+            session=session,
         )
     )
 
@@ -318,7 +321,7 @@ async def test_copy_keeps_a_voice_the_copier_cannot_see_and_stays_editable(sessi
     await _share_template(session, owner, template.id, reader.email)
 
     copied = await brief_library.copy_template(
-        template_id=template.id, user=reader, session=session
+        request=NO_REQUEST, template_id=template.id, user=reader, session=session
     )
     renamed = await brief_library.update_template(
         template_id=copied.id,
@@ -499,7 +502,7 @@ async def test_voice_shared_with_group_is_usable_by_members(session):
         (voice.id, False, "Plain English, findings first.")
     ]
     copied = await brief_library.copy_voice_profile(
-        profile_id=voice.id, user=member, session=session
+        request=NO_REQUEST, profile_id=voice.id, user=member, session=session
     )
     assert (copied.name, copied.can_edit) == ("Copy of Donor memo", True)
     await _expect_404(

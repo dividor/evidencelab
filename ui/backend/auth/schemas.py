@@ -674,6 +674,53 @@ class BriefTemplateRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class LibraryHeadingRead(BaseModel):
+    """A template heading as a list card shows it: its number and title, and
+    whether it has a prompt. The heading's text and prompt are left out."""
+
+    num: str
+    title: str
+    sub: bool = False
+    has_prompt: bool = False
+
+
+class BriefTemplateAdminItem(BaseModel):
+    """A template in the administrators' "All Templates" list.
+
+    It holds what the card shows and nothing else: ``note`` is the line under
+    the headings, ready to show ("6 headings · 2 prompts · used 4 times").
+    """
+
+    id: uuid.UUID
+    name: str
+    description: Optional[str] = None
+    headings: List[LibraryHeadingRead]
+    note: str
+    owner_name: Optional[str] = None
+    owner_email: Optional[str] = None
+    share_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class VoiceProfileAdminItem(BaseModel):
+    """A voice & tone profile in the administrators' "All Voice & Tone" list.
+
+    ``instructions_opening`` is the start of the style instructions, already
+    cut to what the card shows.
+    """
+
+    id: uuid.UUID
+    name: str
+    description: Optional[str] = None
+    instructions_opening: str
+    owner_name: Optional[str] = None
+    owner_email: Optional[str] = None
+    share_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
 class EvaluationTemplateRead(BaseModel):
     id: uuid.UUID
     name: str

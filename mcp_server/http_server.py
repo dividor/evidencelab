@@ -28,6 +28,7 @@ from mcp_server.consent import (
     handle_complete_get,
     handle_complete_post,
 )
+from mcp_server.data_source_access import limit_to_principal
 from mcp_server.oauth import (
     MAX_REGISTRATION_BYTES,
     build_authorize_redirect,
@@ -395,6 +396,7 @@ class MCPApp:
                         a2a_auth_info or {"type": "unknown", "user_id": "unknown"}
                     )
                     request_client_ip.set(_get_client_ip(scope))
+                    await limit_to_principal(a2a_auth_info)
                 except PermissionError as exc:
                     logger.warning("A2A auth DENIED: %s", exc)
                     body = json.dumps({"detail": str(exc)}).encode()
@@ -442,6 +444,7 @@ class MCPApp:
                         principal or {"type": "unknown", "user_id": "unknown"}
                     )
                     request_client_ip.set(_get_client_ip(scope))
+                    await limit_to_principal(principal or {})
                     logger.info("MCP auth OK: %s", principal)
                 except PermissionError as exc:
                     logger.warning("MCP auth DENIED: %s", exc)
