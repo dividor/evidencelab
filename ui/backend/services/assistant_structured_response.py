@@ -42,6 +42,55 @@ def _result_parameters(schema: dict) -> dict:
     return parameters
 
 
+def _tool_parameters(reply_schema: dict, wrapped: bool) -> dict:
+    """The result tool's parameters, each shared definition written out where
+    it is used.
+
+    pydantic describes a nested model once, under ``$defs``, and points to it
+    with ``$ref``. Not every provider follows those references. Measured with
+    Qwen3-Next-80B on DeepInfra through the Hugging Face router: a forced call
+    to a tool whose parameters hold a ``$ref`` ends at once with the finish
+    reason ``abort``, which the router reports as a 422. The same parameters
+    without references are answered. The two forms describe the same JSON.
+    """
+    parameters = _result_parameters(reply_schema) if wrapped else reply_schema
+    return _written_out(parameters, parameters.get("$defs", {}), ())
+
+
+_DEFINITION = "#/$defs/"
+
+
+def _written_out(node, definitions: dict, inside: tuple[str, ...]):
+    """NODE with every reference replaced by the definition it points to.
+
+    ``inside`` names the definitions being written out around NODE. A model
+    that contains itself has no finite written-out form, so it is refused.
+    """
+    if isinstance(node, list):
+        return [_written_out(item, definitions, inside) for item in node]
+    if not isinstance(node, dict):
+        return node
+    reference = node.get("$ref")
+    own = {
+        key: _written_out(value, definitions, inside)
+        for key, value in node.items()
+        if key != "$defs" and not (key == "$ref" and isinstance(value, str))
+    }
+    if not isinstance(reference, str):
+        return own
+    name = reference.removeprefix(_DEFINITION)
+    if not reference.startswith(_DEFINITION) or name not in definitions:
+        raise ValueError(
+            f"Unknown reference in a structured result schema: {reference}"
+        )
+    if name in inside:
+        raise ValueError(
+            f"The structured result schema's {name} contains itself, so it cannot "
+            "be sent as tool parameters"
+        )
+    return {**_written_out(definitions[name], definitions, (*inside, name)), **own}
+
+
 def _tool_instruction(wrapped: bool, forced: bool) -> str:
     if forced:
         if wrapped:
@@ -72,13 +121,34 @@ def _stop_reason(response: AIMessage) -> str:
     ).lower()
 
 
+def _misplaced_arguments(arguments: dict) -> list[tuple[tuple, str]]:
+    """Errors for a wrapped result's arguments other than the one ``result``.
+
+    Each names the stray field and where it belongs, so the correction says
+    what to change. Measured with GPT-4.1 mini on the research plan: 1 reply
+    in 30 put the plan's ``reason`` beside ``result`` instead of inside it,
+    and the earlier correction, "invalid_result_tool_arguments", did not say
+    so; in Demo E2E the second reply did the same and the research failed.
+    """
+    errors = [
+        ((key,), f"{key} is not an argument of submit_result; put it inside result")
+        for key in sorted(arguments)
+        if key != "result"
+    ]
+    if "result" not in arguments:
+        errors.append((("result",), "missing; put the whole JSON value in result"))
+    return errors
+
+
 def _result_errors(response: AIMessage, schema: TypeAdapter[_Result], wrapped: bool):
     calls = response.tool_calls
     if response.invalid_tool_calls or len(calls) != 1:
         return None, [((), "expected_one_result_tool_call")]
     call = calls[0]
-    if call["name"] != _RESULT_TOOL or (wrapped and call["args"].keys() != {"result"}):
+    if call["name"] != _RESULT_TOOL:
         return None, [((), "invalid_result_tool_arguments")]
+    if wrapped and (misplaced := _misplaced_arguments(call["args"])):
+        return None, misplaced
     arguments = call["args"]
     try:
         return schema.validate_python(arguments["result"] if wrapped else arguments), []
@@ -117,7 +187,7 @@ async def request_structured_response(
     tool = {
         "name": _RESULT_TOOL,
         "description": "Return the requested structured result.",
-        "parameters": _result_parameters(reply_schema) if wrapped else reply_schema,
+        "parameters": _tool_parameters(reply_schema, wrapped),
     }
     structured_model = (
         model.bind_tools([tool], tool_choice=_RESULT_TOOL)
