@@ -212,13 +212,20 @@ def _check_brief_section(combo, auth, heading, target, section):
     length = eval_brief_length(
         {}, {"written": written, "assignment": {"target_words": target}, "words": words}
     )
+    # Say which part failed: the message used to list only the phases, so a
+    # failure with the section written did not show whether the stream ended in
+    # an error or the text held a heading.
+    extra_headings = re.findall(r"(?m)^#{1,6}\s.*$", draft)
+    errors = [event.get("error") for event in events if event["type"] == "error"]
     check(
         f"{heading} produced reviewed prose without extra headings",
         _stream_completed(events)
         and written
         and "checking_citations" in phases
-        and not re.search(r"(?m)^#{1,6}\s", draft),
-        f"phases={phases}, section_written={written}",
+        and not extra_headings,
+        f"phases={phases}, section_written={written}, "
+        f"stream_completed={_stream_completed(events)}, errors={errors}, "
+        f"extra_headings={extra_headings}",
     )
     check(f"{heading} meets the Brief word target", length["passed"], length["message"])
     check(f"{heading} cites real sources", bool(markers) and markers == citations)
