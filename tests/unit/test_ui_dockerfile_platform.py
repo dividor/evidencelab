@@ -135,6 +135,14 @@ def test_upgrade_stage_when_read_then_upgrades_openssl():
     assert {"libcrypto3", "libssl3"} <= set(upgrade)
 
 
+def test_upgrade_stage_when_read_then_upgrades_busybox():
+    # nginx:alpine-slim had BusyBox 1.37.0-r31, whose high-severity advisory
+    # (CVE-2026-140044) is in all three of its packages and failed the image scan.
+    words = _runs("nginx-updated")[0].split()
+    upgrade = words[words.index("add") :]
+    assert {"busybox", "busybox-binsh", "ssl_client"} <= set(upgrade)
+
+
 def test_production_stage_when_read_then_takes_the_upgraded_files_first():
     # Straight after FROM, so the app's own files are laid on top of them.
     assert STAGE["production"][1] == UPGRADED_FILES

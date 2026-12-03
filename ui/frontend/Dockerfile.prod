@@ -98,23 +98,29 @@ RUN npm run build
 # of the image.
 FROM nginx:alpine-slim AS nginx-base
 
-# Stage 3: the nginx image's files with Alpine's current openssl
+# Stage 3: the nginx image's files with Alpine's current openssl and BusyBox
 # nginx:alpine-slim is rebuilt only from time to time, so it can be behind
-# Alpine's security fixes. On 1 December 2026 it still had openssl 3.5.9-r1,
-# which has a high-severity advisory (CVE-2026-124709, fixed in 3.5.9-r2) and
-# fails the web image's container scan.
+# Alpine's security fixes, and each one it lacks fails the web image's
+# container scan:
+# - openssl 3.5.9-r1 (1 December 2026): CVE-2026-124709, fixed in 3.5.9-r2;
+# - BusyBox 1.37.0-r31 (3 December 2026): CVE-2026-140044, fixed in
+#   1.37.0-r32, in busybox, busybox-binsh and ssl_client.
 # This stage runs on the build machine's platform. apk upgrades the copy of the
 # nginx image under /target, whichever platform that copy is for, so it needs
 # no emulation. --no-scripts, because a package's install script would be a
-# program for the image's platform; libcrypto3 and libssl3 have none.
+# program for the image's platform. libcrypto3 and libssl3 have none. BusyBox's
+# only sets up its command links, which the base image already has and which
+# point at /bin/busybox, so the new binary keeps them (checked: the same 304
+# links, and /bin/sh runs, on amd64 and arm64).
 FROM --platform=$BUILDPLATFORM nginx:alpine-slim AS nginx-updated
 COPY --from=nginx-base / /target
-RUN apk --root /target --no-cache --no-scripts add --upgrade libcrypto3 libssl3
+RUN apk --root /target --no-cache --no-scripts add --upgrade \
+    libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
 # Stage 4: Production server with nginx
 FROM nginx:alpine-slim AS production
 
-# The nginx image's files again, with the upgraded openssl in place of the
+# The nginx image's files again, with the upgraded packages in place of the
 # base's.
 COPY --from=nginx-updated /target/ /
 
