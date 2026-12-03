@@ -32,6 +32,8 @@ const toggled = (set: Set<string>, key: string): Set<string> => {
   return next;
 };
 
+const LOAD_ERROR = 'Could not load the filters for this library.';
+
 type DialogTab = 'filters' | 'search' | 'content';
 const DIALOG_TABS: { id: DialogTab; label: string }[] = [
   { id: 'filters', label: 'Filters' },
@@ -106,20 +108,44 @@ export const BriefSourcesDialog: React.FC<{
   const [tab, setTab] = useState<DialogTab>('filters');
   const [selection, setSelection] = useState<SourceSelection>(initial);
   const [settings, setSettings] = useState<BriefSearchSettingsValues>(initialSettings);
-  const [facets, setFacets] = useState<Facets | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Two answers, as on the Search page. The library's own values, with nothing
+  // ticked, make the lists: the API narrows a field's values to what is
+  // ticked, so a list built from the ticked answer showed only the one year
+  // already chosen and no second could be added. The ticked answer gives the
+  // number of matching reports.
+  const [libraryFacets, setLibraryFacets] = useState<Facets | null>(null);
+  const [matchFacets, setMatchFacets] = useState<Facets | null>(null);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [countError, setCountError] = useState<string | null>(null);
+  const error = libraryError ?? countError;
   // Only the newest request's answer is shown.
   const requestRef = useRef(0);
 
   useEffect(() => {
-    const request = ++requestRef.current;
-    setError(null);
-    fetchSourceFacets(dataSource, selection)
+    let current = true;
+    setLibraryFacets(null);
+    setLibraryError(null);
+    fetchSourceFacets(dataSource, EMPTY_SELECTION)
       .then((data) => {
-        if (request === requestRef.current) setFacets(sourceFacets(data));
+        if (current) setLibraryFacets(sourceFacets(data));
       })
       .catch(() => {
-        if (request === requestRef.current) setError('Could not load the filters for this library.');
+        if (current) setLibraryError(LOAD_ERROR);
+      });
+    return () => {
+      current = false;
+    };
+  }, [dataSource]);
+
+  useEffect(() => {
+    const request = ++requestRef.current;
+    setCountError(null);
+    fetchSourceFacets(dataSource, selection)
+      .then((data) => {
+        if (request === requestRef.current) setMatchFacets(data);
+      })
+      .catch(() => {
+        if (request === requestRef.current) setCountError(LOAD_ERROR);
       });
   }, [dataSource, selection]);
 
@@ -132,9 +158,10 @@ export const BriefSourcesDialog: React.FC<{
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  const facets = libraryFacets;
   const chips = useMemo(() => selectionChips(facets, selection), [facets, selection]);
-  const matching = facets?.matching_documents;
-  const total = facets?.total_documents;
+  const matching = matchFacets?.matching_documents;
+  const total = matchFacets?.total_documents;
   const changeSettings = (patch: Partial<BriefSearchSettingsValues>) =>
     setSettings((prev) => ({ ...prev, ...patch }));
 

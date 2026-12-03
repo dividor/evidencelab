@@ -21,6 +21,7 @@ const EDIT_FILTERS = 'Edit filters';
 const BENIN_LABEL = 'Country: Benin';
 const ALL_MATCH = '333 of 333 reports match';
 const SEARCH_TAB = 'Search settings';
+const YEAR_FIELD = 'Year Published';
 const RERANKER_ON = 'Reranker: on';
 
 jest.mock('axios');
@@ -43,7 +44,7 @@ const facets = (matching: number) => ({
     ],
     title: [],
   },
-  filter_fields: { title: 'Document Title', published_year: 'Year Published', country: 'Country' },
+  filter_fields: { title: 'Document Title', published_year: YEAR_FIELD, country: 'Country' },
   range_fields: {},
   matching_documents: matching,
   total_documents: 333,
@@ -186,6 +187,76 @@ describe('brief filters dialog', () => {
     expect(await screen.findByText(ALL_MATCH)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: APPLY }));
     expect(onApply).toHaveBeenCalledWith(null, [], SETTINGS);
+  });
+});
+
+describe('brief filters dialog: several values of one field', () => {
+  // The API narrows a field's values to what is ticked: with 2023 ticked it
+  // lists only 2023 under Year Published. This fake does the same.
+  const YEARS = [
+    { value: '2024', count: 42 },
+    { value: '2023', count: 50 },
+    { value: '2022', count: 30 },
+  ];
+  const narrowingFacets = (url: string) => {
+    const ticked = new URLSearchParams(url.split('?')[1]).get('published_year');
+    const years = ticked ? YEARS.filter((y) => ticked.split(',').includes(y.value)) : YEARS;
+    return {
+      ...facets(years.reduce((sum, y) => sum + y.count, 0)),
+      facets: { ...facets(0).facets, published_year: years },
+    };
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedAxios.get.mockImplementation(async (url: string) => ({ data: narrowingFacets(url) }));
+  });
+
+  test('every year stays listed after one is ticked, so several can be chosen, as on Search', async () => {
+    const onApply = jest.fn();
+    openDialog(onApply);
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    expect(await within(dialog).findByText('122 of 333 reports match')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByText(YEAR_FIELD));
+
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /2023/ }));
+    expect(await within(dialog).findByText('50 of 333 reports match')).toBeInTheDocument();
+    // The API's answer for 2023 lists only 2023; the other years must stay.
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /2022/ }));
+    expect(await within(dialog).findByText('80 of 333 reports match')).toBeInTheDocument();
+    expect(within(dialog).getByRole('checkbox', { name: /2024/ })).not.toBeChecked();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
+    expect(onApply).toHaveBeenCalledWith(
+      { version: 1, values: { published_year: ['2023', '2022'] }, ranges: {} },
+      ['Year Published: 2023, 2022'],
+      SETTINGS,
+    );
+  });
+
+  test('the lists come from one request with nothing ticked; each tick asks only for the count', async () => {
+    openDialog();
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    await within(dialog).findByText('122 of 333 reports match');
+    fireEvent.click(within(dialog).getByText(YEAR_FIELD));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /2024/ }));
+    await within(dialog).findByText('42 of 333 reports match');
+
+    const urls = mockedAxios.get.mock.calls.map(([url]) => url as string);
+    const unfiltered = urls.filter((url) => !url.includes('published_year='));
+    const ticked = urls.filter((url) => url.includes('published_year=2024'));
+    expect(unfiltered.length).toBeGreaterThanOrEqual(1);
+    expect(ticked).toHaveLength(1);
+  });
+
+  test('a library that cannot be loaded says so, and Apply stays off', async () => {
+    mockedAxios.get.mockRejectedValue(new Error('down'));
+    openDialog();
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Could not load the filters for this library.',
+    );
+    expect(within(dialog).getByRole('button', { name: APPLY })).toBeDisabled();
   });
 });
 
