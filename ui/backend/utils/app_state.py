@@ -8,6 +8,7 @@ from typing import Optional, Set
 
 from pipeline.db import Database, get_db, resolve_data_source
 from pipeline.db.postgres_client import PostgresClient
+from ui.backend.services.data_source_grants import check_request_grant
 
 _db_cache: dict[str, Database] = {}
 _pg_cache: dict[str, PostgresClient] = {}
@@ -41,8 +42,14 @@ def _get_valid_data_sources() -> Set[str]:
 
 
 def validate_data_source(data_source: Optional[str]) -> str:
-    """Validate and normalize data source parameter."""
+    """Validate and normalize data source parameter.
+
+    Refuses (403) a data source the signed-in user's groups weren't given, before
+    saying whether it exists, so the error never lists data sources they can't
+    use (see services/data_source_grants.py).
+    """
     source = resolve_data_source(data_source)
+    check_request_grant(source)
     valid_sources = _get_valid_data_sources()
 
     if source not in valid_sources:

@@ -1,3 +1,4 @@
+import { WanderingSpinner } from './WanderingSpinner';
 import React, { useState, useEffect } from 'react';
 import { usePipelineData } from '../hooks/usePipelineData';
 // @ts-ignore
@@ -184,31 +185,6 @@ const filterTimelineData = (
     ),
   };
 };
-
-const PipelineLoading = () => (
-  <div className="statistics-container">
-    <div className="statistics-loading">
-      <div className="stats-loading-animation">
-        <div className="dot-wave">
-          {[1, 2, 3, 4].map((dot) => (
-            <div key={dot} className={`dot dot-${dot}`}></div>
-          ))}
-        </div>
-      </div>
-      <span className="generating-text">
-        {'Loading pipeline data ...'.split('').map((char, index) => (
-          <span
-            key={index}
-            className="wave-char"
-            style={{ animationDelay: `${index * 0.05}s` }}
-          >
-            {char === ' ' ? '\u00A0' : char}
-          </span>
-        ))}
-      </span>
-    </div>
-  </div>
-);
 
 const PipelineError = ({ error }: { error: string }) => (
   <div className="statistics-container">
@@ -691,7 +667,8 @@ export const Pipeline: React.FC<PipelineProps> = ({ dataSource = '' }) => {
 
     let currentStep = 0;
 
-    const timer = setInterval(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const step = () => {
       currentStep++;
       const progress = currentStep / steps;
       const easeOutQuad = 1 - Math.pow(1 - progress, 3); // Ease out cubic
@@ -702,19 +679,21 @@ export const Pipeline: React.FC<PipelineProps> = ({ dataSource = '' }) => {
       setAnimatedSuccessRate(successRateTarget * easeOutQuad);
 
       if (currentStep >= steps) {
-        clearInterval(timer);
         setAnimatedTotalDocs(totalDocsTarget);
         setAnimatedIndexedDocs(indexedDocsTarget);
         setAnimatedAgencies(agenciesTarget);
         setAnimatedSuccessRate(successRateTarget);
+        return;
       }
-    }, interval);
+      timer = setTimeout(step, interval);
+    };
+    timer = setTimeout(step, interval);
 
-    return () => clearInterval(timer);
+    return () => clearTimeout(timer);
   }, [stats]);
 
   if (loading) {
-    return <PipelineLoading />;
+    return <WanderingSpinner label="Loading pipeline data" />;
   }
 
   if (error) {
@@ -879,7 +858,7 @@ export const Processing: React.FC<PipelineProps> = ({ dataSource = '' }) => {
   );
 
   if (loading) {
-    return <PipelineLoading />;
+    return <WanderingSpinner label="Loading pipeline data" />;
   }
 
   if (error) {

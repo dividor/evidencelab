@@ -24,7 +24,7 @@ describe('ApiKeyManager', () => {
   test('shows loading state initially', () => {
     mockedAxios.get.mockReturnValue(new Promise(() => {}));
     render(<ApiKeyManager />);
-    expect(screen.getByText('Loading...')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading API keys' })).toBeInTheDocument();
   });
 
   test('shows Generate button and disabled Copy when no key exists', async () => {

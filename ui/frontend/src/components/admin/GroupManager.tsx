@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../config';
@@ -187,7 +188,7 @@ const GroupManager: React.FC = () => {
   const memberIds = new Set(members.map((m) => m.id));
   const availableUsers = allUsers.filter((u) => !memberIds.has(u.id));
 
-  if (loading) return <div className="admin-loading">Loading groups...</div>;
+  if (loading) return <WanderingSpinner label="Loading groups" />;
 
   return (
     <div className="admin-section">

@@ -114,7 +114,7 @@ const ScoreSlider = ({
   </div>
 );
 
-const RecencyControls = ({
+export const RecencyControls = ({
   recencyBoostEnabled,
   onRecencyBoostToggle,
   recencyWeight,
@@ -372,7 +372,206 @@ export const AiSummaryControls = ({
   </>
 );
 
-const SectionTypesSelector = ({
+/** "Search Mode": the keyword–semantic slider. */
+export const SearchModeControl = ({
+  denseWeight,
+  onChange,
+}: {
+  denseWeight: number;
+  onChange: (value: number) => void;
+}) => (
+  <ScoreSlider
+    label="Search Mode"
+    value={denseWeight}
+    min={0}
+    max={1}
+    step={0.1}
+    onChange={onChange}
+    gradient={`linear-gradient(to right,
+      #93c5fd ${denseWeight * 100}%,
+      #0066cc ${denseWeight * 100}%)`}
+    leftLabel="Keyword"
+    rightLabel="Semantic"
+  />
+);
+
+/** A Search Settings checkbox with its ⓘ explanation. */
+const SettingCheckbox = ({
+  label,
+  help,
+  checked,
+  onChange,
+}: {
+  label: string;
+  help: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) => (
+  <label className="rerank-checkbox-label">
+    <input
+      type="checkbox"
+      checked={checked}
+      onChange={(event) => onChange(event.target.checked)}
+      className="rerank-checkbox"
+    />
+    <span>{label}</span>
+    <span className="rerank-tooltip" title={help}>
+      ⓘ
+    </span>
+  </label>
+);
+
+export const KeywordBoostControl = ({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) => (
+  <SettingCheckbox
+    label="Keyword Boost Short Queries"
+    help="When enabled, queries with 2 words or less automatically use lower semantic weight for better keyword matching."
+    checked={checked}
+    onChange={onChange}
+  />
+);
+
+export const RerankControl = ({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) => (
+  <SettingCheckbox
+    label="Enable Reranker"
+    help="Use a cross-encoder model to rerank results for better relevance. May be slower."
+    checked={checked}
+    onChange={onChange}
+  />
+);
+
+/** "Field Level Boosting" with a weight per field this library can boost. */
+export const FieldBoostControls = ({
+  fieldBoostEnabled,
+  onFieldBoostToggle,
+  fieldBoostFields,
+  onFieldBoostFieldsChange,
+  availableBoostFields,
+}: {
+  fieldBoostEnabled: boolean;
+  onFieldBoostToggle: (value: boolean) => void;
+  fieldBoostFields: Record<string, number>;
+  onFieldBoostFieldsChange: (fields: Record<string, number>) => void;
+  availableBoostFields: string[];
+}) => (
+  <div className={fieldBoostEnabled ? SUBSETTINGS_GROUP_CLASS : undefined}>
+    <SettingCheckbox
+      label="Field Level Boosting"
+      help="Boost fields such as organization and country if configured for this data source"
+      checked={fieldBoostEnabled}
+      onChange={onFieldBoostToggle}
+    />
+    {fieldBoostEnabled && (
+      <div className="field-boost-fields">
+        {BOOST_FIELD_OPTIONS
+          .filter(({ value }) => availableBoostFields.includes(value))
+          .map(({ value, label }) => {
+            const isChecked = value in fieldBoostFields;
+            const weight = fieldBoostFields[value] ?? 0.5;
+            return (
+              <div key={value} className="field-boost-row">
+                <label className="section-type-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    onChange={(event) => {
+                      if (event.target.checked) {
+                        onFieldBoostFieldsChange({ ...fieldBoostFields, [value]: 0.5 });
+                      } else {
+                        const next = { ...fieldBoostFields };
+                        delete next[value];
+                        onFieldBoostFieldsChange(next);
+                      }
+                    }}
+                  />
+                  <span>{label}</span>
+                </label>
+                {isChecked && (
+                  <input
+                    type="number"
+                    min="0.1"
+                    max="2.0"
+                    step="0.1"
+                    value={weight}
+                    aria-label={`${label} boost weight`}
+                    onChange={(event) => {
+                      const v = parseFloat(event.target.value);
+                      if (!isNaN(v)) {
+                        onFieldBoostFieldsChange({
+                          ...fieldBoostFields,
+                          [value]: v,
+                        });
+                      }
+                    }}
+                    className="field-boost-input"
+                  />
+                )}
+              </div>
+            );
+          })}
+      </div>
+    )}
+  </div>
+);
+
+/** "Min Chunk Size": passages shorter than this are left out. */
+export const MinChunkSizeControl = ({
+  minChunkSize,
+  onChange,
+}: {
+  minChunkSize: number;
+  onChange: (value: number) => void;
+}) => (
+  <div
+    className="search-settings-group"
+    style={{ marginBottom: '15px', paddingBottom: '15px', borderBottom: '1px solid #e5e7eb' }}
+  >
+    <label
+      className="search-settings-label"
+      title="Filter out chunks with fewer characters than this value. Default is 100 chars."
+    >
+      Min Chunk Size: {minChunkSize} chars
+      <span
+        className="rerank-tooltip"
+        title="Filter out chunks with fewer characters than this value. Helps remove noise like headers, footers, and fragmented sentences."
+      >
+        ⓘ
+      </span>
+    </label>
+    <input
+      type="range"
+      min="0"
+      max="1000"
+      step="50"
+      value={minChunkSize}
+      aria-label="Min Chunk Size"
+      onChange={(event) => onChange(parseInt(event.target.value, 10))}
+      className="score-slider"
+      style={{
+        background: `linear-gradient(to right,
+          #93c5fd ${(minChunkSize / 1000) * 100}%,
+          #e5e7eb ${(minChunkSize / 1000) * 100}%)`,
+      }}
+    />
+    <div className="score-range-labels">
+      <span>0 (All)</span>
+      <span>1000</span>
+    </div>
+  </div>
+);
+
+export const SectionTypesSelector = ({
   sectionTypes,
   onSectionTypesChange,
 }: {
@@ -488,49 +687,14 @@ export const SearchSettingsPanel = ({
       </div>
       {collapsedFilters.has('search_settings') && (
         <div className="filter-section-content">
-          <ScoreSlider
-            label="Search Mode"
-            value={searchDenseWeight}
-            min={0}
-            max={1}
-            step={0.1}
-            onChange={onSearchDenseWeightChange}
-            gradient={`linear-gradient(to right,
-              #93c5fd ${searchDenseWeight * 100}%,
-              #0066cc ${searchDenseWeight * 100}%)`}
-            leftLabel="Keyword"
-            rightLabel="Semantic"
+          <SearchModeControl denseWeight={searchDenseWeight} onChange={onSearchDenseWeightChange} />
+          <KeywordBoostControl checked={keywordBoostShortQueries} onChange={onKeywordBoostChange} />
+          <SettingCheckbox
+            label="Semantic Highlighting"
+            help="Use advanced AI to highlight semantically relevant phrases in search results."
+            checked={semanticHighlighting}
+            onChange={onSemanticHighlightingChange}
           />
-          <label className="rerank-checkbox-label">
-            <input
-              type="checkbox"
-              checked={keywordBoostShortQueries}
-              onChange={(event) => onKeywordBoostChange(event.target.checked)}
-              className="rerank-checkbox"
-            />
-            <span>Keyword Boost Short Queries</span>
-            <span
-              className="rerank-tooltip"
-              title="When enabled, queries with 2 words or less automatically use lower semantic weight for better keyword matching."
-            >
-              ⓘ
-            </span>
-          </label>
-          <label className="rerank-checkbox-label">
-            <input
-              type="checkbox"
-              checked={semanticHighlighting}
-              onChange={(event) => onSemanticHighlightingChange(event.target.checked)}
-              className="rerank-checkbox"
-            />
-            <span>Semantic Highlighting</span>
-            <span
-              className="rerank-tooltip"
-              title="Use advanced AI to highlight semantically relevant phrases in search results."
-            >
-              ⓘ
-            </span>
-          </label>
           <div className="search-settings-group">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
               <label className="search-settings-label">Min Score{!autoMinScore && `: ${minScore.toFixed(3)}`}</label>
@@ -574,21 +738,7 @@ export const SearchSettingsPanel = ({
               </div>
             )}
           </div>
-          <label className="rerank-checkbox-label">
-            <input
-              type="checkbox"
-              checked={rerankEnabled}
-              onChange={(event) => onRerankToggle(event.target.checked)}
-              className="rerank-checkbox"
-            />
-            <span>Enable Reranker</span>
-            <span
-              className="rerank-tooltip"
-              title="Use a cross-encoder model to rerank results for better relevance. May be slower."
-            >
-              ⓘ
-            </span>
-          </label>
+          <RerankControl checked={rerankEnabled} onChange={onRerankToggle} />
           <RecencyControls
             recencyBoostEnabled={recencyBoostEnabled}
             onRecencyBoostToggle={onRecencyBoostToggle}
@@ -597,21 +747,12 @@ export const SearchSettingsPanel = ({
             recencyScaleDays={recencyScaleDays}
             onRecencyScaleDaysChange={onRecencyScaleDaysChange}
           />
-          <label className="rerank-checkbox-label">
-            <input
-              type="checkbox"
-              checked={deduplicateEnabled}
-              onChange={(event) => onDeduplicateToggle(event.target.checked)}
-              className="rerank-checkbox"
-            />
-            <span>Deduplicate</span>
-            <span
-              className="rerank-tooltip"
-              title="Deduplicate content found in multiple reports"
-            >
-              ⓘ
-            </span>
-          </label>
+          <SettingCheckbox
+            label="Deduplicate"
+            help="Deduplicate content found in multiple reports"
+            checked={deduplicateEnabled}
+            onChange={onDeduplicateToggle}
+          />
           <WideSearchControls
             wideSearch={wideSearch}
             onWideSearchToggle={onWideSearchToggle}
@@ -624,72 +765,13 @@ export const SearchSettingsPanel = ({
             groupByDocument={groupByDocument}
             onGroupByDocumentToggle={onGroupByDocumentToggle}
           />
-          <div className={fieldBoostEnabled ? SUBSETTINGS_GROUP_CLASS : undefined}>
-          <label className="rerank-checkbox-label">
-            <input
-              type="checkbox"
-              checked={fieldBoostEnabled}
-              onChange={(event) => onFieldBoostToggle(event.target.checked)}
-              className="rerank-checkbox"
-            />
-            <span>Field Level Boosting</span>
-            <span
-              className="rerank-tooltip"
-              title="Boost fields such as organization and country if configured for this data source"
-            >
-              ⓘ
-            </span>
-          </label>
-          {fieldBoostEnabled && (
-            <div className="field-boost-fields">
-              {BOOST_FIELD_OPTIONS
-                .filter(({ value }) => availableBoostFields.includes(value))
-                .map(({ value, label }) => {
-                  const isChecked = value in fieldBoostFields;
-                  const weight = fieldBoostFields[value] ?? 0.5;
-                  return (
-                    <div key={value} className="field-boost-row">
-                      <label className="section-type-checkbox">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={(event) => {
-                            if (event.target.checked) {
-                              onFieldBoostFieldsChange({ ...fieldBoostFields, [value]: 0.5 });
-                            } else {
-                              const next = { ...fieldBoostFields };
-                              delete next[value];
-                              onFieldBoostFieldsChange(next);
-                            }
-                          }}
-                        />
-                        <span>{label}</span>
-                      </label>
-                      {isChecked && (
-                        <input
-                          type="number"
-                          min="0.1"
-                          max="2.0"
-                          step="0.1"
-                          value={weight}
-                          onChange={(event) => {
-                            const v = parseFloat(event.target.value);
-                            if (!isNaN(v)) {
-                              onFieldBoostFieldsChange({
-                                ...fieldBoostFields,
-                                [value]: v,
-                              });
-                            }
-                          }}
-                          className="field-boost-input"
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-            </div>
-          )}
-          </div>
+          <FieldBoostControls
+            fieldBoostEnabled={fieldBoostEnabled}
+            onFieldBoostToggle={onFieldBoostToggle}
+            fieldBoostFields={fieldBoostFields}
+            onFieldBoostFieldsChange={onFieldBoostFieldsChange}
+            availableBoostFields={availableBoostFields}
+          />
         </div>
       )}
     </div>
@@ -703,41 +785,7 @@ export const SearchSettingsPanel = ({
       </div>
       {collapsedFilters.has('content_settings') && (
         <div className="filter-section-content">
-          <div
-            className="search-settings-group"
-            style={{ marginBottom: '15px', paddingBottom: '15px', borderBottom: '1px solid #e5e7eb' }}
-          >
-            <label
-              className="search-settings-label"
-              title="Filter out chunks with fewer characters than this value. Default is 100 chars."
-            >
-              Min Chunk Size: {minChunkSize} chars
-              <span
-                className="rerank-tooltip"
-                title="Filter out chunks with fewer characters than this value. Helps remove noise like headers, footers, and fragmented sentences."
-              >
-                ⓘ
-              </span>
-            </label>
-            <input
-              type="range"
-              min="0"
-              max="1000"
-              step="50"
-              value={minChunkSize}
-              onChange={(event) => onMinChunkSizeChange(parseInt(event.target.value, 10))}
-              className="score-slider"
-              style={{
-                background: `linear-gradient(to right,
-                  #93c5fd ${(minChunkSize / 1000) * 100}%,
-                  #e5e7eb ${(minChunkSize / 1000) * 100}%)`,
-              }}
-            />
-            <div className="score-range-labels">
-              <span>0 (All)</span>
-              <span>1000</span>
-            </div>
-          </div>
+          <MinChunkSizeControl minChunkSize={minChunkSize} onChange={onMinChunkSizeChange} />
           <SectionTypesSelector
             sectionTypes={sectionTypes}
             onSectionTypesChange={onSectionTypesChange}

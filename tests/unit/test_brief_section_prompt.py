@@ -1,5 +1,6 @@
 """Unit tests for the Brief section research prompt the API writes."""
 
+import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -16,6 +17,7 @@ from ui.backend.auth.schemas import (
     BriefSurveyPrompt,
 )
 from ui.backend.services.assistant_settings import AssistantSettings
+from ui.backend.services.brief_rules import ALL_ON, BriefRules
 from ui.backend.services.brief_section_prompt import (
     BriefSectionScope,
     apply_brief_section_scope,
@@ -52,7 +54,7 @@ def test_brief_author_guidance_can_select_one_lettered_part_of_a_question():
     )
     system, request, common, choices = brief_section_scope_request(section)
     assert len(choices) == 4
-    assert "choose\nthe detail for the assigned heading" in system
+    assert "Select every instruction block relevant" in system
     assert "access for displaced pupils" in request
     scoped = apply_brief_section_scope(
         section, common, choices, BriefSectionScope(selected=[4])
@@ -108,6 +110,7 @@ async def test_brief_overrides_are_resolved_only_for_brief_research():
         search_settings={
             "briefSectionPrompt": "Explain the method.",
             "briefCitationCheck": False,
+            "briefRules": {"cutToTarget": False},
         }
     )
     user = SimpleNamespace(id="test-user")
@@ -127,13 +130,14 @@ async def test_brief_overrides_are_resolved_only_for_brief_research():
         ) == (
             "Explain the method.",
             False,
+            BriefRules(frozenset({"cutToTarget"})),
         )
         assert await assistant._research_preferences(
             AssistantChatRequest(query="What works?"),
             user,
             session,
             AssistantSettings(citationCheck=False),
-        ) == (None, False)
+        ) == (None, False, ALL_ON)
     get_groups.assert_awaited_once_with(session, user.id)
 
 
@@ -162,8 +166,7 @@ def _prompt(current=0, outline=None, **parts) -> str:
 
 def _context(current: int, outline=None) -> str:
     return outline_context(
-        BriefSectionPrompt(outline=outline or OUTLINE, current=current).outline,
-        current,
+        BriefSectionPrompt(outline=outline or OUTLINE, current=current)
     )
 
 
@@ -202,7 +205,8 @@ class TestBuildSectionPrompt:
         )
         assert "The assigned section is “Background”." in prompt
         assert (
-            "Leave out standalone labels, repeated titles, and side topics." in prompt
+            "Apply the document instructions, then the more specific section instructions"
+            in prompt
         )
 
     def test_research_focus_keeps_scoped_guidance_and_leaves_out_the_draft(self):
@@ -249,13 +253,19 @@ class TestBuildSectionPrompt:
 
     def test_parent_section_assignment_introduces_its_child_headings(self):
         prompt = _prompt(2, topic="cash transfers")
+        assert "Related child sections: Cost efficiency, Outcomes" in prompt
+        assert "Use the outline to locate the assigned subject" in prompt
+
+    def test_assigned_parent_answers_its_own_question_with_children_in_outline(self):
+        prompt = _prompt(2, focus="Compare the share of each intervention category.")
+
         assert (
-            "short introduction to these child sections: Cost efficiency, Outcomes"
+            "Focus for this section: Compare the share of each intervention category."
             in prompt
         )
-        assert (
-            "leave their evidence, examples, and detailed questions to them" in prompt
-        )
+        assert "more specific section instructions" in prompt
+        assert "  - Cost efficiency" in prompt
+        assert "short introduction" not in prompt
 
     def test_prompt_when_voice_then_includes_voice_before_the_assignment(self):
         prompt = _prompt(0, voice_instructions="Plain, short sentences.")
@@ -295,8 +305,8 @@ class TestOutlineContext:
 
     def test_context_when_heading_has_sub_sections_then_asks_for_introduction(self):
         ctx = _context(2)
-        assert "sub-sections (Cost efficiency; Outcomes)" in ctx
-        assert "high-level introduction" in ctx
+        assert "  - Cost efficiency" in ctx and "  - Outcomes" in ctx
+        assert "high-level introduction" not in ctx
 
     def test_context_when_sub_section_or_leaf_then_no_introduction_rule(self):
         assert "high-level introduction" not in _context(3)
@@ -399,7 +409,7 @@ class TestBuildSurveyPrompt:
 class TestReviseInstructionLimit:
     """The Edit box's instruction has the same limit as the other prompts."""
 
-    async def _revise(self, instruction: str):
+    async def _revise(self, instruction: str, **extra):
         from starlette.requests import Request
 
         from ui.backend.routes import brief as brief_routes
@@ -418,7 +428,7 @@ class TestReviseInstructionLimit:
             }
         )
         body = BriefReviseRequest(
-            content="Text [1].", instruction=instruction, data_source="wfp"
+            content="Text [1].", instruction=instruction, data_source="wfp", **extra
         )
         # No model configured: a request that clears the limit stops with 503.
         with patch.object(
@@ -440,3 +450,15 @@ class TestReviseInstructionLimit:
         err = await self._revise("x" * (BRIEF_PROMPT_MAX_CHARS + 1))
         assert err.status_code == 400
         assert err.detail == "instruction is too long"
+
+    @pytest.mark.asyncio
+    async def test_revise_when_page_sends_voice_text_then_refused(self):
+        err = await self._revise("Shorter", voice_instructions="Plain English.")
+        assert err.status_code == 400
+        assert "Reload" in err.detail
+
+    @pytest.mark.asyncio
+    async def test_revise_when_voice_profile_signed_out_then_refused(self):
+        err = await self._revise("Shorter", voice_profile_id=uuid.uuid4())
+        assert err.status_code == 400
+        assert "Sign in" in err.detail

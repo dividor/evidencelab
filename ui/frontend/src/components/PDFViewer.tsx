@@ -1,3 +1,4 @@
+import { WanderingSpinner } from './WanderingSpinner';
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import API_BASE_URL, { PDF_SEMANTIC_HIGHLIGHTS } from '../config';
@@ -1424,7 +1425,7 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({
   if (loading) {
     return (
       <div className="pdf-viewer-container">
-        <div className="pdf-viewer-loading">Loading PDF...</div>
+        <WanderingSpinner label="Loading PDF" />
       </div>
     );
   }

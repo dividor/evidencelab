@@ -28,6 +28,7 @@ from ui.backend.services.assistant_settings import (
     assistant_site_defaults,
     validate_assistant_settings,
 )
+from ui.backend.services.brief_rules import brief_rules_listing, validate_brief_rules
 from ui.backend.services.brief_section_prompt import (
     brief_section_prompt_default,
     validate_brief_citation_check,
@@ -38,6 +39,7 @@ from ui.backend.services.group_settings import (
     PERSONAL_IMPACT_SETTING,
 )
 from ui.backend.services.llm_choice import validate_group_model_choices
+from ui.backend.services.llm_service import default_summary_prompt
 
 router = APIRouter()
 
@@ -127,6 +129,19 @@ def get_brief_defaults() -> dict[str, str | bool]:
     }
 
 
+@router.get("/brief-rules", dependencies=[Depends(current_superuser)], tags=["groups"])
+def get_brief_rules() -> list[dict]:
+    """The Brief writer's rules that Group Settings > Brief can switch off."""
+    return brief_rules_listing()
+
+
+@router.get(
+    "/summary-defaults", dependencies=[Depends(current_superuser)], tags=["groups"]
+)
+def get_summary_defaults() -> dict[str, str]:
+    return {"systemPrompt": default_summary_prompt()}
+
+
 @router.get("/datasource-keys", tags=["groups"])
 async def list_datasource_keys(
     admin: User = Depends(current_superuser),
@@ -184,6 +199,7 @@ async def update_group(
         validate_assistant_settings(body.search_settings)
         validate_brief_section_prompt(body.search_settings)
         validate_brief_citation_check(body.search_settings)
+        validate_brief_rules(body.search_settings)
         group.search_settings = body.search_settings if body.search_settings else None
         flag_modified(group, "search_settings")
     if body.summary_prompt is not None:

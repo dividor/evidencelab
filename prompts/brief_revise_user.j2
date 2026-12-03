@@ -2,15 +2,20 @@
     ampersands in the instruction/content are not turned into entities (&#34;)
     that the model would echo back into the revised section. -#}
 {% autoescape false -%}
-Instruction: {{ instruction }}
+Default writing guidance: {{ writing_guide }}
+{% if document_instructions %}Document instructions: {{ document_instructions }}{% endif %}
+{% if section_instructions %}Section instructions: {{ section_instructions }}{% endif %}
+Apply the most specific instruction for each choice. Preserve compatible requirements and the selected voice.
+{% if target_words %}Word target for the revised section: {{ target_words }}. This setting governs length. Use the voice profile for tone and presentation.{% endif %}
+Edit requested for this section: {{ instruction }}
 {% if voice_instructions %}
 Voice & tone profile (apply to any text you rewrite; do not rewrite untouched text just to restyle it):
 {{ voice_instructions }}
 {% endif %}
 {% if intro_sub_sections %}
-This section is the introduction to a heading whose detail is covered by its sub-sections:
+Related sub-sections for context:
 {% for sub in intro_sub_sections %}- {{ sub }}
-{% endfor %}Keep it an introduction while applying the instruction: no headings of any level, and do not add findings, figures, examples or cases that belong in those sub-sections.
+{% endfor %}Use the author's requested structure.
 {% endif %}
 
 Current section markdown:

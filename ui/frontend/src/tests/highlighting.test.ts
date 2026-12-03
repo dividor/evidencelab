@@ -51,9 +51,11 @@ describe('Semantic Highlighting', () => {
       highlight_type: 'semantic',
       semantic_threshold: threshold
     });
-    // Usage-recording context (anonymous session id) rides along so the
-    // backend can attribute semantic-highlight token usage server-side.
+    // The session id rides along so the API can add this call's token usage
+    // to the visitor's total for the day. No search id is sent: a highlight
+    // call is not logged as activity of its own.
     expect(typeof sentBody.session_id).toBe('string');
+    expect(sentBody).not.toHaveProperty('search_id');
   });
 
   test('findSemanticMatches handles empty response', async () => {

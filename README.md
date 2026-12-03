@@ -6,6 +6,8 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/12335/badge)](https://www.bestpractices.dev/projects/12335)
 
 > 📖 **Comprehensive documentation** is available at [evidencelab.ai/docs](https://evidencelab.ai/docs), sourced from the [`docs/`](docs/) folder in this repository.
+>
+> 📰 **More about the project**, a walkthrough video and news of each release are at [astrobagel.com/projects/evidence-lab](https://www.astrobagel.com/projects/evidence-lab/).
 
 ## Introduction
 
@@ -33,7 +35,9 @@ Some lofty, often conflicting, goals! Always a work in progress, and low-cost hi
 
 ## Features
 
-<a href="https://www.loom.com/share/b3043d80834e44b3b935b7db7a086a1d"><img src="https://cdn.loom.com/sessions/thumbnails/b3043d80834e44b3b935b7db7a086a1d-04eb569ecf17a386-full-play.gif" alt="Watch overview video" width="400"></a>
+<a href="https://www.astrobagel.com/projects/evidence-lab/#walkthrough"><img src="docs/images/demo/evidence-lab-cover.jpg" alt="Watch the Evidence Lab walkthrough" width="600"></a>
+
+[▶ Watch the walkthrough](https://www.astrobagel.com/projects/evidence-lab/#walkthrough) (5 minutes)
 
 ### Document pipeline
 
@@ -46,9 +50,23 @@ Some lofty, often conflicting, goals! Always a work in progress, and low-cost hi
 
 ### User interface
 
-| Search | Research Assistant | Brief | Heatmapper | Pipeline |
-|:---:|:---:|:---:|:---:|:---:|
-| <img src="docs/images/search-guide/search-results-full.png" alt="Search" height="200"> | <img src="docs/images/assistant/assistant-response.png" alt="Research Assistant" height="200"> | <img src="docs/images/brief/brief-workspace.png" alt="Brief" height="200"> | <img src="docs/images/heatmapper-overview.png" alt="Heatmapper" height="200"> | <img src="docs/images/monitor/pipeline-view.png" alt="Pipeline" height="200"> |
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/search.gif" alt="Search results with an AI summary, then a result opening at the cited page with the passage highlighted" width="280"><br><b>Search</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/research-assistant.gif" alt="The Research Assistant answering how UNICEF helped children return to school after the 2021 earthquake in Haiti, with citations" width="280"><br><b>Research Assistant</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/brief.gif" alt="A brief on keeping displaced children in school, with AI researching each section of its outline" width="280"><br><b>Brief</b></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/heatmapper.gif" alt="Heatmapper counting documents by organization and year, then opening one cell's documents with their AI summaries" width="280"><br><b>Heatmapper</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/environment.gif" alt="LLM usage by user, and the estimated electricity, emissions and water behind it" width="280"><br><b>Environmental impact</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/pipeline.gif" alt="The document pipeline status page: totals, and documents flowing through each processing stage" width="280"><br><b>Pipeline</b></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/evaluation.gif" alt="AI evaluation of a brief: each section's check, then each passage's verdict against its sources" width="280"><br><b>Evaluation</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/documents.gif" alt="The document library, opening a report's AI-generated summary" width="280"><br><b>Manage your docs</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/admin.gif" alt="Search settings in Admin, such as the balance of keyword and semantic search and the reranker" width="280"><br><b>Admin</b></td>
+  </tr>
+</table>
 
 #### Search
 

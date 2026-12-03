@@ -1,3 +1,4 @@
+import { WanderingSpinner } from './WanderingSpinner';
 import React, { useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL, { USER_FEEDBACK } from '../config';
@@ -421,7 +422,7 @@ const TocModal: React.FC<TocModalProps> = ({
         </div>
         <div className="modal-body">
           {loading ? (
-            <div className="summary-content">Loading table of contents...</div>
+            <WanderingSpinner label="Loading table of contents" compact />
           ) : !toc ? (
             <div className="summary-content">No table of contents available for this document.</div>
           ) : (

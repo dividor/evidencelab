@@ -17,6 +17,7 @@ import {
   BriefSurveyPrompt,
   streamAssistantChat,
 } from './assistantStream';
+import type { BriefSearchSettingsValues } from '../components/brief/briefTypes';
 
 const getCsrfToken = (): string | null => {
   const match = document.cookie.match(/(?:^|;\s*)evidencelab_csrf=([^;]*)/);
@@ -123,7 +124,10 @@ export const requestBriefRevise = async ({
   content,
   instruction,
   model,
-  voiceInstructions,
+  voiceProfileId,
+  documentInstructions,
+  sectionInstructions,
+  targetWords,
   introducesSubSections = null,
   activityId,
   signal,
@@ -133,7 +137,11 @@ export const requestBriefRevise = async ({
   content: string;
   instruction: string;
   model?: string | null;
-  voiceInstructions?: string | null;
+  documentInstructions?: string | null;
+  sectionInstructions?: string | null;
+  targetWords?: number | null;
+  // The voice & tone profile; the API looks it up and refuses one the user cannot use.
+  voiceProfileId?: string | null;
   // Sub-headings the section introduces; keeps a revision an introduction.
   introducesSubSections?: string[] | null;
   // Usage-recording context (see RequestOutlineOptions).
@@ -149,7 +157,10 @@ export const requestBriefRevise = async ({
       instruction,
       data_source: dataSource,
       model: model ?? null,
-      voice_instructions: voiceInstructions ?? null,
+      document_instructions: documentInstructions || undefined,
+      section_instructions: sectionInstructions || undefined,
+      target_words: targetWords ?? undefined,
+      voice_profile_id: voiceProfileId ?? null,
       introduces_sub_sections: introducesSubSections?.length ? introducesSubSections : null,
       activity_id: activityId ?? null,
       session_id: getSessionId(),
@@ -186,7 +197,14 @@ export interface BriefSectionHandlers {
   // own `[n]` markers, its sources as streamed, and the agent run id. The
   // browser records it with the API as the section's original; the API
   // numbers it across the brief.
-  onDone: (result: { content: string; sources: SourceReference[]; runId?: string }) => void;
+  onDone: (result: {
+    content: string;
+    sources: SourceReference[];
+    runId?: string;
+    rulesOff?: string[];
+    sourceFilters?: string[];
+    searchSettings?: BriefSearchSettingsValues;
+  }) => void;
   onError: (message: string) => void;
 }
 
@@ -203,6 +221,8 @@ const PHASE_PROGRESS: Record<string, number> = {
 
 export interface RunDeepResearchOptions {
   apiBaseUrl: string;
+  // Section research for a saved brief: the API applies that brief's sources.
+  briefId?: string | null;
   dataSource: string;
   query: string;
   doneLabel?: string;
@@ -249,6 +269,7 @@ export const runDeepResearch = async ({
   introducesSubSections = null,
   briefSection = null,
   briefSurvey = null,
+  briefId = null,
   handlers,
   signal,
 }: RunDeepResearchOptions): Promise<void> => {
@@ -271,6 +292,7 @@ export const runDeepResearch = async ({
     introducesSubSections,
     briefSection,
     briefSurvey,
+    briefId,
     handlers: {
       onPhase: (phase) => {
         const pct = PHASE_PROGRESS[phase];
@@ -305,12 +327,22 @@ export const runDeepResearch = async ({
       },
       onDone: (data) => {
         if (data.sectionWritten === false) {
-          handlers.onError('Research did not produce a verified section.');
+          // The API says which step left the section empty, when it knows.
+          handlers.onError(
+            data.sectionUnwrittenReason || 'Research did not produce a verified section.',
+          );
           return;
         }
         handlers.onProgress(100);
         handlers.onActivity({ tag: 'DONE', text: doneLabel });
-        handlers.onDone({ content: latestContent, sources: latestSources, runId: data.runId });
+        handlers.onDone({
+          content: latestContent,
+          sources: latestSources,
+          runId: data.runId,
+          rulesOff: data.briefRulesOff,
+          sourceFilters: data.briefSourceFilters,
+          searchSettings: data.briefSearchSettings,
+        });
       },
       onError: (message) => handlers.onError(message),
     },
@@ -320,6 +352,8 @@ export const runDeepResearch = async ({
 
 export interface ResearchSectionOptions {
   apiBaseUrl: string;
+  // The saved brief, so the API applies its sources (search filters).
+  briefId?: string | null;
   dataSource: string;
   heading: string;
   // The whole brief, in order, with each written section's text, and the
@@ -342,8 +376,8 @@ export interface ResearchSectionOptions {
   existingContent?: string | null;
   instruction?: string | null;
   publishedAfterIso?: string | null;
-  // Voice & tone profile instructions applied to the section's writing.
-  voiceInstructions?: string | null;
+  // The voice & tone profile the section is written with (its id).
+  voiceProfileId?: string | null;
   // Usage-recording context (see RunDeepResearchOptions).
   activityId?: string | null;
   // Target length of the section in words (see briefLength.ts).
@@ -393,7 +427,7 @@ export const sectionPromptParts = ({
   existingContent,
   instruction,
   publishedAfterIso,
-  voiceInstructions,
+  voiceProfileId,
 }: {
   outline: BriefOutlineSection[];
   currentIndex: number;
@@ -404,7 +438,7 @@ export const sectionPromptParts = ({
   existingContent?: string | null;
   instruction?: string | null;
   publishedAfterIso?: string | null;
-  voiceInstructions?: string | null;
+  voiceProfileId?: string | null;
 }): BriefSectionPrompt => ({
   outline,
   current: currentIndex,
@@ -415,7 +449,7 @@ export const sectionPromptParts = ({
   draft: mode === 'update' ? existingContent || undefined : undefined,
   instruction: instruction || undefined,
   published_after: publishedAfterIso || undefined,
-  voice_instructions: voiceInstructions || undefined,
+  voice_profile_id: voiceProfileId || undefined,
 });
 
 /**
@@ -441,16 +475,18 @@ export const researchBriefSection = ({
   existingContent,
   instruction,
   publishedAfterIso,
-  voiceInstructions,
+  voiceProfileId,
   activityId,
   targetWords,
   introducesSubSections = null,
+  briefId = null,
   handlers,
   signal,
 }: ResearchSectionOptions): Promise<void> =>
   runDeepResearch({
     apiBaseUrl,
     dataSource,
+    briefId,
     query: heading,
     briefSection: sectionPromptParts({
       outline,
@@ -462,7 +498,7 @@ export const researchBriefSection = ({
       existingContent,
       instruction,
       publishedAfterIso,
-      voiceInstructions,
+      voiceProfileId,
     }),
     modelCombo,
     assistantModelConfig,

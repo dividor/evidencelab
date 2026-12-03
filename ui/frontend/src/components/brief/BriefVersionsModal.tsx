@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useCallback, useEffect, useState } from 'react';
 import { BriefDiff } from './BriefDiff';
 import { formatWhen } from './BriefSectionAudit';
@@ -212,7 +213,7 @@ export const BriefVersionsModal: React.FC<Props> = ({ briefId, onRestore, onClos
         ) : error ? (
           <div className="brief-modal-empty brief-version-error">{error}</div>
         ) : versions === null ? (
-          <div className="brief-modal-empty">Loading…</div>
+          <WanderingSpinner label="Loading versions" compact />
         ) : versions.length === 0 ? (
           <div className="brief-modal-empty">
             No changes recorded yet. Every change from now on is listed here.
@@ -251,7 +252,7 @@ export const BriefVersionsModal: React.FC<Props> = ({ briefId, onRestore, onClos
               {detail ? (
                 <VersionDetail detail={detail} onRestore={restore} restoring={restoring} readOnly={readOnly} />
               ) : (
-                <div className="brief-modal-empty">Loading…</div>
+                <WanderingSpinner label="Loading versions" compact />
               )}
             </div>
           </div>

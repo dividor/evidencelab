@@ -459,13 +459,32 @@ async def test_search_endpoint(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_search_facet_values(monkeypatch):
-    monkeypatch.setattr(
-        main_module, "search_facet_values", lambda **kwargs: ["Org1", "Org2"]
-    )
+    db = _make_db_mock()
+    looked_up = []
+    searched = []
+
+    def fake_get_db(source):
+        looked_up.append(source)
+        return db
+
+    def fake_values(**kwargs):
+        searched.append(kwargs)
+        return ["Org1", "Org2"]
+
+    monkeypatch.setattr(main_module, "get_db_for_source", fake_get_db)
+    monkeypatch.setattr(main_module, "search_facet_values", fake_values)
     result = await main_module.search_facet_values_endpoint(
-        _make_request(path="/search/facet-values"), field="organization", q="org"
+        _make_request(path="/search/facet-values"),
+        field="organization",
+        q="org",
+        data_source="uneg",
     )
     assert result == ["Org1", "Org2"]
+    # The data source is looked up through get_db_for_source, which checks the
+    # user may use it, and that client is the one searched.
+    assert looked_up == ["uneg"]
+    assert searched[0]["db"] is db
+    assert searched[0]["data_source"] == "uneg"
 
 
 @pytest.mark.asyncio
@@ -515,8 +534,10 @@ async def test_get_facets(monkeypatch):
         language=None,
         data_source=None,
         q=None,
+        count_documents=False,
     )
     assert result.facets["organization"][0].value == "OrgA"
+    assert result.matching_documents is None
 
 
 @pytest.mark.asyncio

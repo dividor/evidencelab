@@ -1,6 +1,13 @@
+import uuid
 from typing import Annotated, Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, StringConstraints
+
+from ui.backend.auth.schemas import (
+    BRIEF_PROMPT_MAX_CHARS,
+    TARGET_WORDS_MAX,
+    TARGET_WORDS_MIN,
+)
 
 
 class SearchResult(BaseModel):
@@ -67,6 +74,10 @@ class Facets(BaseModel):
     facets: Dict[str, List[FacetValue]]
     filter_fields: Dict[str, str]
     range_fields: Dict[str, RangeInfo] = {}
+    # Only with ``count_documents=true``: how many searchable documents match
+    # the filters sent, out of how many (a Brief's sources dialog shows both).
+    matching_documents: Optional[int] = None
+    total_documents: Optional[int] = None
 
 
 class HighlightBox(BaseModel):
@@ -112,9 +123,8 @@ class UnifiedHighlightRequest(BaseModel):
     semantic_threshold: float = 0.4
     min_sentence_length_ratio: float = 1.5
     semantic_model_config: Optional[SummaryModelConfig] = None
-    # Current search context so semantic-highlight LLM usage can be recorded
-    # server-side (one accumulating 'highlight' activity row per search).
-    search_id: Optional[str] = None
+    # The browser session, so the LLM usage of a visitor who is not signed in
+    # is added to that visitor's total for the day.
     session_id: Optional[str] = None
 
 
@@ -246,13 +256,21 @@ class BriefOutlineResponse(BaseModel):
 
 
 class BriefReviseRequest(BaseModel):
+    document_instructions: Optional[str] = Field(
+        None, max_length=BRIEF_PROMPT_MAX_CHARS
+    )
+    section_instructions: Optional[str] = Field(None, max_length=BRIEF_PROMPT_MAX_CHARS)
+    target_words: Optional[int] = Field(None, ge=TARGET_WORDS_MIN, le=TARGET_WORDS_MAX)
     # The section's current markdown (with its inline [n] citation markers).
     content: str
     # The user's edit instruction (what to change).
     instruction: str
     data_source: str
     model: Optional[str] = None
-    # Optional voice & tone profile instructions applied to the rewritten text.
+    # The voice & tone profile applied to the rewritten text. The API looks it
+    # up and refuses one the writer cannot use (services/brief_voices.py).
+    voice_profile_id: Optional[uuid.UUID] = None
+    # Sent by pages from before the API looked profiles up; refused.
     voice_instructions: Optional[str] = None
     # Set when the section is a top-level heading's introduction to these
     # sub-sections: the revision keeps it an introduction (no headings, none

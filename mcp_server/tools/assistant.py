@@ -89,10 +89,13 @@ async def mcp_ask_assistant(
     Returns:
         MCPAssistantResponse with the synthesized answer and sources.
     """
+    from mcp_server.data_source_access import resolve_mcp_source
     from mcp_server.rate_limit import check_caller_rate_limit
     from ui.backend.services.ai_daily_limit import check_ai_allowance
 
     check_caller_rate_limit("ai")
+    # Refused here, before any search, when the user may not use the source.
+    data_source = await resolve_mcp_source(data_source)
     # Refused with a plain message once the site's daily AI limit is reached.
     await check_ai_allowance()
 

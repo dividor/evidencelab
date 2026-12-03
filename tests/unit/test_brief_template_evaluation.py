@@ -70,7 +70,7 @@ def test_template_section_combines_instructions_inherits_style_and_compares_writ
     first = TemplateSection(t, headings, outline, voices, 0, None, 100, "1")
     case, prompt = first.assignment()
     assert (
-        case.target_words == 100
+        case.target_words == 250
         and case.voice_profile == first_voice
         and case.children[0].title == "Exposure"
     )
@@ -130,14 +130,12 @@ def test_empty_experiment_gets_all_standard_checks_and_custom_matrix_is_preserve
         "brief_structure",
         "brief_length",
         "brief_overlap",
-        "brief_intro_scope",
         "brief_factual",
         "brief_relevance",
         "brief_voice",
         "brief_writing",
-        "brief_paragraphs",
     }
-    assert defaults["cases"]["template"]["cols"] == [True] * 9
+    assert defaults["cases"]["template"]["cols"] == [True] * 7
     assert brief_expectation_matrix(defaults) == defaults
     assert initial["columns"] == []
     with pytest.raises(TemplateSelectionError, match="one expectation"):
@@ -158,6 +156,7 @@ async def test_grading_error_keeps_the_other_checks():
         judge,
     )
     assert results[0]["error"] and results[0]["label"] == "Flow"
+    assert results[0]["error_detail"] == "ValueError: Malformed reply"
     assert results[1]["passed"]
 
 
