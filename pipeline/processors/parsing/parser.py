@@ -81,7 +81,7 @@ from pipeline.processors.parsing.parser_toc import (
     generate_fallback_toc,
     generate_toc_from_docling,
     maybe_generate_fallback_toc,
-    normalize_toc_mixed_levels,
+    normalize_toc_levels,
     write_toc_to_file,
 )
 from pipeline.utilities.text_cleaning import clean_text
@@ -1101,7 +1101,7 @@ class ParseProcessor(BaseProcessor):
             toc_string = annotate_toc_with_front_matter(
                 toc_string, roman_labels, page_count
             )
-        toc_string = self._normalize_toc_mixed_levels(toc_string)
+        toc_string = self._normalize_toc_levels(toc_string, filepath)
         if not (toc_fix_result and toc_fix_result.get("status") == "success"):
             self._write_toc_to_file(toc_string, output_folder)
 
@@ -1288,9 +1288,10 @@ class ParseProcessor(BaseProcessor):
         """
         apply_hierarchical_postprocessor(self, result, filepath)
 
-    def _normalize_toc_mixed_levels(self, toc_string: str) -> str:
-        """Normalize mixed numbered/non-numbered TOC levels."""
-        return normalize_toc_mixed_levels(toc_string)
+    def _normalize_toc_levels(self, toc_string: str, filepath: str) -> str:
+        """Correct a PDF's heading levels from their numbering; keep a Word
+        document's levels."""
+        return normalize_toc_levels(toc_string, filepath)
 
     def _generate_toc_from_docling(self, result: Any) -> str:
         """
