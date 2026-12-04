@@ -16,9 +16,14 @@ services_enabled = false
 
 # HTTPS on your own domain, with a Route 53 hosted zone for it. Leave both
 # empty to serve plain HTTP on the load balancer's address (testing only), or
-# HTTPS on CloudFront's address with cloudfront_enabled.
-domain_name     = ""
-route53_zone_id = ""
+# HTTPS on CloudFront's address with cloudfront_enabled. With the domain's DNS
+# outside Route 53, leave route53_zone_id empty: add the
+# certificate_validation_records output to your DNS, wait until the
+# certificate is issued, set domain_certificate_validated = true and apply
+# again, then point the domain at the domain_dns_record output.
+domain_name                  = ""
+route53_zone_id              = ""
+domain_certificate_validated = false
 
 # CloudFront and an AWS WAF web ACL in front of the site; the load balancer
 # then has no internet address. See "CloudFront and AWS WAF" in

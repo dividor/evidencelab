@@ -1081,7 +1081,7 @@ Each example serves the site at an address the cloud gives it. Of the three temp
 
 | Cloud | Address without a domain | Your own domain |
 |---|---|---|
-| AWS | `http://<load balancer>.<region>.elb.amazonaws.com`, over plain HTTP. With `cloudfront_enabled`, `https://<id>.cloudfront.net`. | Set `domain_name` and `route53_zone_id` in `terraform.tfvars`. The domain must be in a Route 53 hosted zone in the same account. The template then requests an ACM certificate, proves you own the domain with a Route 53 record, serves HTTPS on the load balancer, redirects HTTP to HTTPS, and points the domain at the load balancer. With `cloudfront_enabled`, the certificate is in us-east-1 and the domain points at CloudFront instead. Terraform's own tests check these settings, but they have not yet been tried on a real deployment. |
+| AWS | `http://<load balancer>.<region>.elb.amazonaws.com`, over plain HTTP. With `cloudfront_enabled`, `https://<id>.cloudfront.net`. | Set `domain_name` and `route53_zone_id` in `terraform.tfvars`. The domain must be in a Route 53 hosted zone in the same account. The template then requests an ACM certificate, proves you own the domain with a Route 53 record, serves HTTPS on the load balancer, redirects HTTP to HTTPS, and points the domain at the load balancer. With `cloudfront_enabled`, the certificate is in us-east-1 and the domain points at CloudFront instead. If the domain's DNS is elsewhere, see [A domain whose DNS is not in Route 53](#a-domain-whose-dns-is-not-in-route-53). Terraform's own tests check these settings, but they have not yet been tried on a real deployment. |
 | Azure | `https://ui.<environment domain>`, over HTTPS with a certificate Container Apps manages | Not set up by the template |
 | Google Cloud | `https://<name>-web-<project number>.<region>.run.app`, over HTTPS from Cloud Run | Not set up by the template |
 
@@ -1104,8 +1104,20 @@ So adding a domain by hand in the cloud's console is not enough: these settings 
 - **Use a domain or CloudFront for anything beyond a test on AWS.** With neither, the site is plain HTTP, so passwords, sign-in cookies and any API key in the page cross the internet unencrypted.
 - **Use a domain for a long-lived site on any cloud.** The Azure and Google Cloud addresses are HTTPS already, but they are long, and they change if you deploy again under another name, environment or project. Links people have saved and MCP clients set up with the old address then stop working.
 - **Use a subdomain**, such as `evidencelab.example.org`, rather than the bare domain. Azure needs only a CNAME record for a subdomain, but an A record for the bare domain.
-- **Keep the domain's DNS in the same cloud** (Route 53, Azure DNS or Cloud DNS), so Terraform can create the records itself, as the AWS template does. With DNS elsewhere, you add the records by hand and the deploy waits until they exist.
+- **Keep the domain's DNS in the same cloud** (Route 53, Azure DNS or Cloud DNS), so Terraform can create the records itself, as the AWS template does. With DNS elsewhere, you add the records by hand, as below.
 - **Try a new domain on a test deployment first**, since the certificate is only issued once the DNS records are in place.
+
+### A domain whose DNS is not in Route 53
+
+On AWS, a domain whose DNS is somewhere else, such as Google Cloud DNS or your organisation's DNS, takes two applies, with records added by hand in between:
+
+1. Set `domain_name` and leave `route53_zone_id` empty. Apply. The template requests the certificate only, and the site stays on its current address.
+2. Add each record in the `certificate_validation_records` output (`terraform output certificate_validation_records`) to the domain's DNS. They are CNAME records. Leave them there: ACM renews the certificate with them.
+3. Wait until `certificate_status` (after `terraform refresh`) or the ACM console shows the certificate as Issued, usually minutes after the records resolve.
+4. Set `domain_certificate_validated = true` and run the deploy again. CloudFront, or the load balancer, now serves the domain, and the site address changes to it, so register `https://<domain>/api` with Google and Microsoft sign-in before this step if you use them.
+5. Point the domain at the site with the record in the `domain_dns_record` output, a CNAME to CloudFront or the load balancer.
+
+A CNAME cannot be the bare domain at the top of a DNS zone. For that name, move the zone to Route 53 and set `route53_zone_id`.
 
 To add a domain to the Azure or Google Cloud template, follow the cloud's own guidance:
 
