@@ -256,6 +256,12 @@ services:
       additional_contexts:
         customize: ${CUSTOMIZE_ASSETS:-./customize}
         config: ${CONFIG_SRC:-.}
+      # REACT_APP_API_KEY goes in as a build secret, and Docker doesn't look at
+      # secrets when it reuses cached steps, so the web app is always built
+      # afresh: a cached page could keep an old key.
+      no_cache: true
+      secrets:
+        - react_app_api_key
       args:
         - REACT_APP_AI_SUMMARY_ON=${REACT_APP_AI_SUMMARY_ON:-false}
         - REACT_APP_SEARCH_SEMANTIC_HIGHLIGHTS=${REACT_APP_SEARCH_SEMANTIC_HIGHLIGHTS:-true}
@@ -264,7 +270,6 @@ services:
         - REACT_APP_API_BASE_URL=${REACT_APP_API_BASE_URL:-/api}
         - REACT_APP_BASE_PATH=${REACT_APP_BASE_PATH:-}
         - REACT_APP_USER_MODULE=${REACT_APP_USER_MODULE:-off}
-        - REACT_APP_API_KEY=${REACT_APP_API_KEY:-}
         - REACT_APP_USER_FEEDBACK=${REACT_APP_USER_FEEDBACK:-0}
         - REACT_APP_OPERATOR_NAME=${REACT_APP_OPERATOR_NAME:-}
         - REACT_APP_OPERATOR_ADDRESS=${REACT_APP_OPERATOR_ADDRESS:-}
@@ -331,3 +336,10 @@ services:
 networks:
   app-network:
     driver: bridge
+
+# The web interface's API key reaches the ui build as a build secret, not a
+# build argument, so it is not kept in the image's history (see
+# ui/frontend/Dockerfile.prod).
+secrets:
+  react_app_api_key:
+    environment: REACT_APP_API_KEY

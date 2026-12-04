@@ -3,43 +3,37 @@
 Verifies that users can log in and perform searches simultaneously.
 Runs INSIDE the api container so it can hit localhost:8000 directly.
 
+Use test accounts made for it on a test deployment, never real people's
+accounts. They all share one password, which comes from the environment
+variable EVIDENCELAB_TEST_PASSWORD, so it is never written in the code or
+shown in the process list.
+
 Usage:
+    export EVIDENCELAB_TEST_PASSWORD='<the test accounts' password>'
     docker compose -f docker-compose.prod.yml -f docker-compose.prod.override.yml \
-        exec api python scripts/performance/test_user_concurrent.py
+        exec -e EVIDENCELAB_TEST_PASSWORD="$EVIDENCELAB_TEST_PASSWORD" api \
+        python scripts/performance/test_user_concurrent.py \
+        --data-source <data source> --users load-test-1@example.org,load-test-2@example.org
 
 Options:
+    --users EMAIL,...     Comma-separated emails of the test accounts (required)
+    --data-source SRC     Data source to search (required)
     --base-url URL        API base URL (default: http://localhost:8000)
-    --data-source SRC     Data source to search (default: wfp)
-    --password PW         Password for all users (default: OEVb3taTest!)
     --limit N             Max search results per query (default: 10)
     --rerank              Enable reranking (default: off)
-    --users EMAIL,...     Comma-separated emails (default: all OEV users)
 """
 
 import argparse
 import http.cookiejar
 import json
+import os
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-DEFAULT_USERS = [
-    "aino.partanen@wfp.org",
-    "barbara.pfister@wfp.org",
-    "chiara.raccichini@wfp.org",
-    "christoph.waldmeier@wfp.org",
-    "francesca.bonino@wfp.org",
-    "lucia.landasotomayor@wfp.org",
-    "nicola.theunissen@wfp.org",
-    "rachida.aouameur@wfp.org",
-    "simona.beltrami@wfp.org",
-    "simone.lombardini@wfp.org",
-    "william.mcfall@wfp.org",
-    "jeanprovidence.nzabonimpa@wfp.org",
-    "lise.bendiksen@wfp.org",
-    "nour.elshabassi@wfp.org",
-]
+LOGIN_ENV_VAR = "EVIDENCELAB_TEST_PASSWORD"
 
 QUERIES = [
     "food security evaluation",
@@ -110,25 +104,37 @@ def do_search(
         return False, 0, time.perf_counter() - t0, str(e)
 
 
+def read_password(environ: Mapping[str, str]) -> str:
+    """The test accounts' shared password, from EVIDENCELAB_TEST_PASSWORD."""
+    password = environ.get(LOGIN_ENV_VAR, "")
+    if not password:
+        raise SystemExit(f"Set {LOGIN_ENV_VAR} to the test accounts' password.")
+    return password
+
+
+def parse_users(text: str) -> list[str]:
+    """The test accounts' emails from --users, which must name at least one."""
+    emails = [e.strip() for e in text.split(",") if e.strip()]
+    if not emails:
+        raise SystemExit("--users needs at least one email address.")
+    return emails
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Concurrent user login + search test")
-    parser.add_argument("--base-url", default="http://localhost:8000")
-    parser.add_argument("--data-source", default="wfp")
-    parser.add_argument("--password", default="OEVb3taTest!")
-    parser.add_argument("--limit", type=int, default=10)
-    parser.add_argument("--rerank", action="store_true")
     parser.add_argument(
         "--users",
-        default=None,
-        help="Comma-separated emails (default: all OEV users)",
+        required=True,
+        help="Comma-separated emails of test accounts that share one password",
     )
+    parser.add_argument("--data-source", required=True)
+    parser.add_argument("--base-url", default="http://localhost:8000")
+    parser.add_argument("--limit", type=int, default=10)
+    parser.add_argument("--rerank", action="store_true")
     args = parser.parse_args()
 
-    emails = (
-        [e.strip() for e in args.users.split(",") if e.strip()]
-        if args.users
-        else DEFAULT_USERS
-    )
+    emails = parse_users(args.users)
+    password = read_password(os.environ)
 
     # ---- Phase 1: Login all users sequentially ----
     print("=" * 65)
@@ -137,7 +143,7 @@ def main() -> None:
 
     sessions: dict[str, urllib.request.OpenerDirector] = {}
     for email in emails:
-        opener, lt, err = login_user(args.base_url, email, args.password)
+        opener, lt, err = login_user(args.base_url, email, password)
         if err:
             print(f"  FAIL  {email:45s} ({lt:.2f}s) {err}")
         else:

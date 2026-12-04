@@ -44,15 +44,13 @@ def fix_sdg_separators(data_source: str, dry_run: bool = False):
     # Fetch all documents with sdgs field in metadata that need fixing
     with db.pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                f"""
+            cur.execute(f"""
                 SELECT doc_id, src_doc_raw_metadata->>'sdgs' as sdgs
                 FROM {docs_table}
                 WHERE src_doc_raw_metadata->>'sdgs' IS NOT NULL
                   AND src_doc_raw_metadata->>'sdgs' != ''
                   AND src_doc_raw_metadata->>'sdgs' NOT LIKE '%; %'
-            """
-            )
+            """)
             rows = cur.fetchall()
 
     logger.info(f"Found {len(rows)} documents with SDG data needing fixes")

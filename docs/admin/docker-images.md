@@ -87,6 +87,8 @@ The API accepts a request only if it carries an API key or comes from a signed-i
 - **Sign-in off (the default), or sign-in optional (`on_passive`) with open browsing.** The browser sends `REACT_APP_API_KEY` with every request, so anyone who can open the page can read it. Give it its own value, different from `API_SECRET_KEY` (for example `openssl rand -hex 32`). The API accepts it, so the web interface works for everyone. MCP and A2A refuse it, so the public key cannot drive them; use a key created in **Admin → API Keys**, or sign in. When sign-in is required, the API also ignores it.
 - **Sign-in required (`on_active`).** Set `USER_MODULE` and `REACT_APP_USER_MODULE` to `on_active`, and leave the key empty with `REACT_APP_API_KEY=`. Signed-in users reach the API with a session cookie, and no key is exposed. See [User Administration](user-administration.md).
 
+The key reaches the web interface's build as a build secret, so Docker does not keep it in the image's history. Docker ignores a build secret when it decides whether it can reuse an earlier build, so the compose file always builds the web interface afresh. That way a new key always reaches the page.
+
 If `REACT_APP_API_KEY` is the same as `API_SECRET_KEY`, the master key is public: the API logs a warning at startup, and MCP and A2A will not accept that key. Set a different `REACT_APP_API_KEY`, rebuild the web interface, and change `API_SECRET_KEY`.
 
 Rebuild the web interface after changing either setting:

@@ -343,7 +343,7 @@ def _timeline_init_error_bucket(
 
 
 def _timeline_build_error_buckets(
-    docs: List[Dict[str, Any]]
+    docs: List[Dict[str, Any]],
 ) -> Dict[str, Dict[str, int]]:
     errors_buckets: Dict[str, Dict[str, int]] = {}
     for doc in docs:
@@ -474,7 +474,7 @@ def _timeline_format_histograms(
 
 
 def _timeline_format_errors(
-    errors_buckets: Dict[str, Dict[str, int]]
+    errors_buckets: Dict[str, Dict[str, int]],
 ) -> Dict[str, Any]:
     sorted_error_buckets = sorted(errors_buckets.items())
     return {

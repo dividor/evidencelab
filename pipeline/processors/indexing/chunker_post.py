@@ -181,7 +181,7 @@ def _log_footnote_changes(removed_footnotes: int, added_footnotes: int) -> None:
 
 
 def _build_footnote_elements_map(
-    chunks: List[Dict[str, Any]]
+    chunks: List[Dict[str, Any]],
 ) -> Dict[int, Dict[str, Any]]:
     footnote_map = {}
     for chunk in chunks:

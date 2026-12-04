@@ -3,6 +3,7 @@
 import logging
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import List
 
 logger = logging.getLogger(__name__)
@@ -14,6 +15,28 @@ class TocNormalizeState:
     stack: list[dict]
     last_major: int | None
     in_annex_section: bool
+
+
+def normalize_toc_levels(toc_string: str, filepath: str) -> str:
+    """Correct a PDF's heading levels from their numbering. Leave a Word
+    document's levels as Docling gives them.
+
+    Docling guesses a PDF's heading levels from the page layout, so the
+    numbering is the better guide there. A Word document's levels come from its
+    heading styles and are right, while Docling's numbering for it can be
+    wrong: a Heading 2 that comes before the first numbered chapter gets "1"
+    where Word shows "1.1". Correcting levels from that numbering moved 9 of 65
+    headings in one Word report to the wrong level. A Word document's list is
+    only moved up so its top level is H1, as a PDF's is.
+    """
+    if Path(filepath).suffix.lower() == ".pdf":
+        return normalize_toc_mixed_levels(toc_string)
+    entries = _parse_toc_lines(toc_string)
+    parsed = [entry for entry in entries if entry.get("parsed")]
+    if not parsed:
+        return toc_string
+    _make_top_level_h1(parsed)
+    return _render_toc_entries(entries)
 
 
 def normalize_toc_mixed_levels(toc_string: str) -> str:
@@ -43,12 +66,16 @@ def normalize_toc_mixed_levels(toc_string: str) -> str:
 
         _normalize_entry_level(entry, state)
 
+    _make_top_level_h1(parsed)
+    return _render_toc_entries(entries)
+
+
+def _make_top_level_h1(parsed: List[dict]) -> None:
+    """Move every entry up by the same amount so the highest level is H1."""
     min_level = min(entry["level"] for entry in parsed)
     if min_level != 1:
         for entry in parsed:
             entry["level"] = max(1, entry["level"] - (min_level - 1))
-
-    return _render_toc_entries(entries)
 
 
 def _normalize_entry_level(entry: dict, state: TocNormalizeState) -> None:

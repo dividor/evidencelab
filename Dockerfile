@@ -7,9 +7,13 @@
 #
 # BuildKit builds only the stages the chosen target needs, so `--target runtime`
 # never downloads the test browsers.
+#
+# Base images are pinned by digest, so a build uses exactly the image that was
+# scanned. Dependabot proposes new digests (.github/dependabot.yml), and the
+# weekly CI run scans them.
 
 # Assemble the MCP App without Node or network access at runtime.
-FROM node:22-alpine AS heatmapper-app
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS heatmapper-app
 WORKDIR /build
 COPY mcp_server/resources/heatmap/package*.json ./
 RUN npm ci --legacy-peer-deps --ignore-scripts
@@ -18,15 +22,24 @@ RUN npm run build
 COPY ui/frontend/public/logo.png /build/dist/logo.png
 
 # Stage 1: system packages and Python dependencies shared by every target
-FROM python:3.11-slim AS base
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS base
 
-# LibreOffice converts Word and spreadsheet files. The two font packages stay
+# LibreOffice converts Word and spreadsheet files. The font packages stay
 # here because LibreOffice uses installed fonts when it renders documents.
 # postgresql-client gives psql and pg_restore to the cloud restore task
 # (scripts/sync/db/restore_from_s3.py), which loads a database export from
 # inside the deployment's network.
-RUN apt-get update && apt-get install -y \
+# Recommended packages are left out: they added about 390 packages (desktop,
+# audio, video and printing libraries) that nothing here uses, each one more
+# thing for the image scan to flag. The fonts LibreOffice and poppler used
+# from that set are listed by name, so converted documents look the same.
+# apt-get upgrade takes Debian's security fixes that the base image doesn't
+# have yet: on 3 December 2026 the newest python:3.11-slim still had
+# libzstd1 1.5.7+dfsg-1, which the image scan fails, while Debian had the fix.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
     poppler-utils \
+    poppler-data \
     tesseract-ocr \
     libgl1 \
     libglib2.0-0 \
@@ -35,6 +48,10 @@ RUN apt-get update && apt-get install -y \
     libreoffice-calc \
     fonts-liberation \
     fonts-noto-color-emoji \
+    fonts-liberation-sans-narrow \
+    fonts-noto-mono \
+    fonts-urw-base35 \
+    fonts-droid-fallback \
     postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
@@ -52,7 +69,7 @@ ENV PYTHONPATH=/app
 # Stage 2: browsers for the integration tests (never shipped)
 FROM base AS test-tools
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     chromium \
     chromium-driver \
     libatk-bridge2.0-0 \

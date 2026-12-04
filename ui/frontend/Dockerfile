@@ -7,8 +7,7 @@ COPY package.json ./
 
 # Clear npm cache and install dependencies
 RUN npm cache clean --force && \
-    npm install --legacy-peer-deps && \
-    apk add --no-cache moreutils
+    npm install --legacy-peer-deps
 
 # Copy project files
 COPY . .
