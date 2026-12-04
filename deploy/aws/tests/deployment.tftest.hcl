@@ -950,6 +950,83 @@ run "with_a_domain_outside_route53_a_validated_certificate_puts_the_domain_on_cl
   }
 }
 
+run "without_cloudfront_a_domain_outside_route53_stays_on_http_until_its_certificate_is_validated" {
+  command = plan
+
+  variables {
+    domain_name     = "evidencelab.example.org"
+    route53_zone_id = ""
+  }
+
+  override_resource {
+    target          = aws_lb.main
+    override_during = plan
+    values = {
+      arn        = "arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/app/evidencelab/0123456789abcdef"
+      arn_suffix = "app/evidencelab/0123456789abcdef"
+      dns_name   = "evidencelab-123.us-east-2.elb.amazonaws.com"
+    }
+  }
+
+  assert {
+    condition     = length(aws_acm_certificate.site) == 1 && length(aws_acm_certificate_validation.site) == 0
+    error_message = "The load balancer's certificate should be requested without waiting for its validation records."
+  }
+  assert {
+    condition     = length(aws_lb_listener.https) == 0 && length(aws_vpc_security_group_ingress_rule.alb_https) == 0 && aws_lb_listener.http.default_action[0].type == "forward"
+    error_message = "Until the certificate is issued port 80 should serve the site, with no HTTPS listener."
+  }
+  assert {
+    condition     = length(aws_route53_record.certificate_validation) == 0 && length(aws_route53_record.site) == 0
+    error_message = "Without a Route 53 zone Terraform should make no DNS records."
+  }
+  assert {
+    condition     = local.site_url == "http://evidencelab-123.us-east-2.elb.amazonaws.com" && local.app_environment["AUTH_COOKIE_SECURE"] == "false"
+    error_message = "Until the certificate is issued the site should stay on the load balancer's own address."
+  }
+  assert {
+    condition     = output.domain_dns_record == null
+    error_message = "The domain should not be pointed at the load balancer before it serves HTTPS."
+  }
+}
+
+run "without_cloudfront_a_validated_certificate_puts_the_domain_on_the_load_balancer" {
+  command = plan
+
+  variables {
+    domain_name                  = "evidencelab.example.org"
+    route53_zone_id              = ""
+    domain_certificate_validated = true
+  }
+
+  override_resource {
+    target          = aws_lb.main
+    override_during = plan
+    values = {
+      arn        = "arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/app/evidencelab/0123456789abcdef"
+      arn_suffix = "app/evidencelab/0123456789abcdef"
+      dns_name   = "evidencelab-123.us-east-2.elb.amazonaws.com"
+    }
+  }
+
+  assert {
+    condition     = length(aws_acm_certificate_validation.site) == 1 && length(aws_lb_listener.https) == 1 && aws_lb_listener.http.default_action[0].type == "redirect"
+    error_message = "The load balancer should serve HTTPS with the issued certificate and redirect HTTP to it."
+  }
+  assert {
+    condition     = length(aws_route53_record.site) == 0
+    error_message = "Without a Route 53 zone Terraform should make no DNS record."
+  }
+  assert {
+    condition     = local.site_url == "https://evidencelab.example.org" && local.app_environment["OAUTH_CALLBACK_BASE_URL"] == "https://evidencelab.example.org/api"
+    error_message = "The site address, and sign-in's return address, should be the HTTPS domain."
+  }
+  assert {
+    condition     = output.domain_dns_record == { name = "evidencelab.example.org", type = "CNAME", value = "evidencelab-123.us-east-2.elb.amazonaws.com" }
+    error_message = "The output should give the CNAME that points the domain at the load balancer."
+  }
+}
+
 run "with_cloudfront_the_waf_blocks_and_counts_only_the_core_body_and_query_string_size_rules" {
   command = plan
 

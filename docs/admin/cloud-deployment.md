@@ -1113,7 +1113,7 @@ On AWS, a domain whose DNS is somewhere else, such as Google Cloud DNS or your o
 
 1. Set `domain_name` and leave `route53_zone_id` empty. Apply. The template requests the certificate only, and the site stays on its current address.
 2. Add each record in the `certificate_validation_records` output (`terraform output certificate_validation_records`) to the domain's DNS. They are CNAME records. Leave them there: ACM renews the certificate with them.
-3. Wait until `certificate_status` (after `terraform refresh`) or the ACM console shows the certificate as Issued, usually minutes after the records resolve.
+3. Wait until `certificate_status` (after `terraform apply -refresh-only`) or the ACM console shows the certificate as Issued, usually minutes after the records resolve.
 4. Set `domain_certificate_validated = true` and run the deploy again. CloudFront, or the load balancer, now serves the domain, and the site address changes to it, so register `https://<domain>/api` with Google and Microsoft sign-in before this step if you use them.
 5. Point the domain at the site with the record in the `domain_dns_record` output, a CNAME to CloudFront or the load balancer.
 
