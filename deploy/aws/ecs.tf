@@ -58,7 +58,6 @@ locals {
     POSTGRES_USER         = aws_db_instance.main.username
     PGSSLMODE             = "verify-full"
     PGSSLROOTCERT         = "/tmp/rds-ca.pem"
-    RATELIMIT_STORAGE_URL = "rediss://${aws_elasticache_replication_group.main.primary_endpoint_address}:6379/0"
     EMBEDDING_API_URL     = local.embedding_url
     DATA_MOUNT_PATH       = "/app/data"
     PYTHONPATH            = "/app"
@@ -73,7 +72,7 @@ locals {
   })
 
   app_secrets_refs = concat(
-    [for k in ["API_SECRET_KEY", "AUTH_SECRET_KEY", "KEY_ENCRYPTION_KEY", "QDRANT_API_KEY"] : { name = k, valueFrom = "${aws_secretsmanager_secret.app.arn}:${k}::" }],
+    [for k in keys(local.app_secrets) : { name = k, valueFrom = "${aws_secretsmanager_secret.app.arn}:${k}::" }],
     [for k in var.provider_secret_names : { name = k, valueFrom = "${aws_secretsmanager_secret.providers.arn}:${k}::" }],
     [{ name = "POSTGRES_PASSWORD", valueFrom = "${aws_db_instance.main.master_user_secret[0].secret_arn}:password::" }],
   )
@@ -253,7 +252,7 @@ resource "aws_ecs_task_definition" "ui" {
 
   container_definitions = jsonencode([{
     name         = "ui"
-    image        = "${aws_ecr_repository.ui.repository_url}:${var.ui_image_tag}"
+    image        = "${aws_ecr_repository.ui.repository_url}:${aws_ssm_parameter.ui_image_tag.insecure_value}"
     essential    = true
     environment  = local.ui_environment
     portMappings = [{ containerPort = 80, protocol = "tcp" }]
@@ -269,9 +268,13 @@ resource "aws_ecs_task_definition" "ui" {
 }
 
 locals {
-  network_configuration = {
-    subnets         = aws_subnet.private[*].id
-    security_groups = [aws_security_group.tasks.id]
+  # Each service's security group (network.tf). The migrate, pipeline and
+  # restore tasks join the api and mcp in the tasks group (scripts/run-task.sh).
+  service_security_groups = {
+    api       = aws_security_group.tasks.id
+    mcp       = aws_security_group.tasks.id
+    embedding = aws_security_group.embedding.id
+    ui        = aws_security_group.ui.id
   }
 }
 
@@ -288,8 +291,8 @@ resource "aws_ecs_service" "backend" {
   launch_type     = "FARGATE"
 
   network_configuration {
-    subnets         = local.network_configuration.subnets
-    security_groups = local.network_configuration.security_groups
+    subnets         = aws_subnet.private[*].id
+    security_groups = [local.service_security_groups[each.key]]
   }
 
   service_registries {
@@ -312,8 +315,8 @@ resource "aws_ecs_service" "ui" {
   launch_type     = "FARGATE"
 
   network_configuration {
-    subnets         = local.network_configuration.subnets
-    security_groups = local.network_configuration.security_groups
+    subnets         = aws_subnet.private[*].id
+    security_groups = [local.service_security_groups["ui"]]
   }
 
   load_balancer {
