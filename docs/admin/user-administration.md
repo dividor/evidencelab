@@ -30,10 +30,14 @@ FIRST_SUPERUSER_PASSWORD=your-secure-password
 
 **Password requirements:** minimum 8 characters, at least 1 letter and 1 digit. Passwords are hashed with bcrypt.
 
-**Domain restriction:** Optionally limit who can register:
+**Domain restriction:** Optionally limit who can have an account to people whose email address is at one of these domains:
 ```env
 AUTH_ALLOWED_EMAIL_DOMAINS=yourdomain.com,partner.org
 ```
+
+It applies to registering with a password and to every Google or Microsoft sign-in. Someone whose account is at another domain is sent back to the sign-in screen, which says their account isn't from an approved organisation; no account is made for them. The domain must match exactly: `yourdomain.com` doesn't let in `team.yourdomain.com`. Accounts made before you set it are checked too, the next time they sign in with Google or Microsoft. Leave it empty to let anyone sign up.
+
+On Microsoft, a guest in your organisation's directory signs in with their own address (for example `someone@partner.org`), so this setting refuses guests unless their domain is listed. To control exactly which people in your directory can sign in, also turn on **Assignment required** for the app in Microsoft Entra and assign the people or groups allowed.
 
 #### 2. Setting Up Google OAuth
 

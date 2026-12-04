@@ -294,7 +294,7 @@ When `USER_MODULE` is set to `on_passive` or `on_active`, fastapi-users provides
 | **Password history** | Prevents reuse of last N passwords; configurable via `AUTH_PASSWORD_HISTORY_COUNT` (default 5, ASVS V2.1.10) |
 | **Account lockout** | Lock after N consecutive failures for M minutes; counters reset on password reset (`AUTH_LOCKOUT_THRESHOLD`, `AUTH_LOCKOUT_DURATION_MINUTES`) |
 | **Timing-attack mitigation** | Password hash always computed even for non-existent users |
-| **Registration control** | Email domain whitelist via `AUTH_ALLOWED_EMAIL_DOMAINS` (registration only; not enforced on password change) |
+| **Registration control** | Allowed email domains via `AUTH_ALLOWED_EMAIL_DOMAINS`, checked on password registration and on every Google or Microsoft sign-in before an account is made or signed in |
 | **Rate limiting** | Per-IP sliding window on `/auth/*` (default 10 req/60s) |
 | **Permission model** | Deny-by-default; unauthenticated users see no datasources |
 | **Error handling** | Permission failures logged and return empty data (no leak) |
@@ -492,6 +492,9 @@ MD4, MD5 (for security purposes), RC4, single DES, 3DES, SHA-1 (for security pur
 
 ## Changelog
 
+- **2026-12-03**: Allowed email domains apply to Google and Microsoft sign-in
+  - `AUTH_ALLOWED_EMAIL_DOMAINS` is now checked in the Google and Microsoft sign-in callback, before an account is made or linked and before a session starts. Before, only password registration checked it, so an account at any domain the provider vouched for could sign in and join the default group
+  - A refused sign-in returns to the page with `sign_in=not_allowed`; the sign-in screen says why, and its provider button asks for the account picker. The log records the domain, not the address
 - **2026-11-23**: Sign-in-required sites keep the activity log for signed-in people, and MCP client registration is limited
   - The `on_active` middleware no longer exempts `/activity/`: on a site that requires sign-in, logging a search or its summary needs a valid session or key, as data routes do. Sites without required sign-in still log anonymous visitors
   - `POST /mcp/register` reads at most 16 KB, accepts at most 10 `redirect_uris` of at most 2,048 characters and a `client_name` of at most 200, and refuses a body that is not a JSON object, with the RFC 7591 error codes. At most 1,000 registrations are kept; a new one replaces the oldest that never got a token

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import { AuthGate } from './AuthGate';
 import { AuthContext } from '../../hooks/useAuth';
-import { SIGN_IN_FAILED_MESSAGE } from './LoginModal';
+import { SIGN_IN_FAILED_MESSAGE, SIGN_IN_NOT_ALLOWED_MESSAGE } from './LoginModal';
 import {
   autoSignInPaused,
   pauseAutoSignIn,
@@ -180,6 +180,35 @@ describe('AuthGate with Microsoft as the only way to sign in', () => {
     expect(global.fetch).not.toHaveBeenCalled();
     expect(replaceState.mock.calls.map((call) => call[2])).toEqual(['/?q=meals']);
     expect(autoSignInPaused()).toBe(true);
+    replaceState.mockRestore();
+  });
+
+  it('says the account is not allowed, and the button asks for the account picker', async () => {
+    setSearch('?q=meals&sign_in=not_allowed');
+    const replaceState = jest.spyOn(window.history, 'replaceState').mockImplementation(() => {});
+    renderGate(signedOut());
+
+    expect(await screen.findByText(SIGN_IN_NOT_ALLOWED_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByText(SIGN_IN_FAILED_MESSAGE)).not.toBeInTheDocument();
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(replaceState.mock.calls.map((call) => call[2])).toEqual(['/?q=meals']);
+    replaceState.mockRestore();
+
+    fireEvent.click(screen.getByText(/Sign in with Microsoft/));
+
+    await waitFor(() => expect(assignedHref).toBe(PROVIDER_PAGE));
+    expect(authorizeUrl()).toContain('&prompt=select_account');
+  });
+
+  it('after an ordinary failure, the button signs in without the account picker', async () => {
+    setSearch('?sign_in=failed');
+    const replaceState = jest.spyOn(window.history, 'replaceState').mockImplementation(() => {});
+    renderGate(signedOut());
+
+    fireEvent.click(await screen.findByText(/Sign in with Microsoft/));
+
+    await waitFor(() => expect(assignedHref).toBe(PROVIDER_PAGE));
+    expect(authorizeUrl()).not.toContain('prompt=');
     replaceState.mockRestore();
   });
 
