@@ -176,14 +176,12 @@ def test_heatmap_view_renders_and_forwards_actions(
     assert frame.locator("html").evaluate(
         "(root) => root.scrollWidth === root.clientWidth"
     )
-    loaded = frame.locator("html").evaluate(
-        """async () => {
+    loaded = frame.locator("html").evaluate("""async () => {
             await document.fonts.ready;
             return [...document.fonts]
                 .filter(face => face.status === "loaded")
                 .map(face => face.family);
-        }"""
-    )
+        }""")
     assert "Poppins" in loaded
     body_font = "Library" if custom else "Open Sans"
     assert body_font in loaded

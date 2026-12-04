@@ -129,7 +129,7 @@ def _register_fixed_text(
 
 
 def _log_text_elements_summary(
-    text_elements_by_page: Dict[int, List[Dict[str, Any]]]
+    text_elements_by_page: Dict[int, List[Dict[str, Any]]],
 ) -> None:
     total = sum(len(values) for values in text_elements_by_page.values())
     logger.info(

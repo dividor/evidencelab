@@ -22,18 +22,15 @@ def optimize_postgres(data_source: str = "uneg"):
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
             # Backfill sys_status
-            cur.execute(
-                f"""
+            cur.execute(f"""
                 UPDATE {pg.docs_table}
                 SET sys_status = sys_data ->> 'sys_status'
                 WHERE sys_status IS NULL AND sys_data ? 'sys_status';
-            """
-            )
+            """)
             print(f"Updated {cur.rowcount} rows for sys_status.")
 
             # Backfill sys_status_timestamp
-            cur.execute(
-                f"""
+            cur.execute(f"""
                 UPDATE {pg.docs_table}
                 SET sys_status_timestamp = (
                     CASE
@@ -43,8 +40,7 @@ def optimize_postgres(data_source: str = "uneg"):
                     END
                 )
                 WHERE sys_status_timestamp IS NULL AND sys_data ? 'sys_status_timestamp';
-            """
-            )
+            """)
             print(f"Updated {cur.rowcount} rows for sys_status_timestamp.")
 
             # Ensure sys_file_format column
@@ -53,13 +49,11 @@ def optimize_postgres(data_source: str = "uneg"):
             )
 
             # Backfill sys_file_format
-            cur.execute(
-                f"""
+            cur.execute(f"""
                 UPDATE {pg.docs_table}
                 SET sys_file_format = sys_data ->> 'sys_file_format'
                 WHERE sys_file_format IS NULL AND sys_data ? 'sys_file_format';
-            """
-            )
+            """)
             print(f"Updated {cur.rowcount} rows for sys_file_format.")
 
         conn.commit()

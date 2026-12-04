@@ -73,8 +73,7 @@ async def list_mcp_audit(
     bind_params["offset"] = offset
 
     rows = await db.execute(
-        text(
-            f"""
+        text(f"""
             SELECT
                 a.id, a.created_at, a.protocol, a.tool_name, a.auth_type,
                 a.user_id, a.client_ip, a.duration_ms, a.status,
@@ -91,8 +90,7 @@ async def list_mcp_audit(
             {where_sql}
             ORDER BY a.created_at DESC
             LIMIT :limit OFFSET :offset
-            """
-        ),
+            """),
         bind_params,
     )
 

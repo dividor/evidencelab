@@ -21,35 +21,27 @@ def upgrade():
     from ui.backend.services.brief_claim_records import ensure_quote_checks
 
     conn = op.get_bind()
-    ids = conn.scalars(
-        sa.text(
-            """
+    ids = conn.scalars(sa.text("""
         SELECT id FROM brief_citation_checks
         WHERE summary_stats->>'claim_record_version' = '1'
         ORDER BY created_at
-    """
-        )
-    ).all()
+    """)).all()
     # One check at a time: a long brief's results are megabytes.
     for check_id in ids:
         sections = conn.scalar(
-            sa.text(
-                """
+            sa.text("""
             SELECT section_results FROM brief_citation_checks
             WHERE id = :id FOR UPDATE
-        """
-            ),
+        """),
             {"id": check_id},
         )
         if not sections or not ensure_quote_checks(sections):
             continue
         conn.execute(
-            sa.text(
-                """
+            sa.text("""
             UPDATE brief_citation_checks SET section_results = :sections
             WHERE id = :id
-        """
-            ).bindparams(sa.bindparam("sections", type_=JSONB)),
+        """).bindparams(sa.bindparam("sections", type_=JSONB)),
             {"id": check_id, "sections": sections},
         )
 
