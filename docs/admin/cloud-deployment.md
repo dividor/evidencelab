@@ -137,6 +137,7 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | Model access | An IAM task role for the api, mcp, pipeline and migrate containers, allowed to call only the Amazon Bedrock models `config.json` lists, only in the regions the app calls them in, and only from the NAT gateway's address | — |
 | Bedrock call log | Amazon Bedrock's model invocation logging, in each region the app calls Bedrock in: who called which model, and how many tokens, without the text (`bedrock_call_log`) | Kept 365 days |
 | Logs | Amazon CloudWatch Logs, one log group per service, `/ecs/<name>/<service>` | 30 days |
+| Security logs | Off unless `security_logs` is set: load balancer, CloudFront, AWS WAF and VPC flow logs in S3, and the Postgres log in CloudWatch (see [Security logs](#security-logs)) | Kept 90 days |
 | Backups | AWS Backup: a vault and plan named `<name>` backing up Postgres, the EFS file share and Qdrant's instance | Weekly, kept 35 days |
 | Data transfer | A private S3 bucket `<name>-transfer-…` and a restore task with its own role, for moving existing data in | Uploads deleted after 30 days |
 | Domain | A Route 53 record pointing at the load balancer, or at CloudFront with `cloudfront_enabled`, if you set a domain | — |
@@ -655,6 +656,40 @@ AWS delivers alerts only to an address that has confirmed it wants them. Terrafo
 - **Each region is one more email.** An alarm in another region (`region` in `bedrock_alarms`) gets a topic of its own there, and each address confirms that one too.
 - **Missed the 48 hours?** AWS deletes an unconfirmed subscription; the next deploy subscribes the address again and a new email arrives.
 - **Don't use the unsubscribe link** at the bottom of an alert email. It removes the address (after one more click on the page it opens) until the next deploy subscribes it again, which then needs confirming again. With a group mailbox, anyone in the group can do this.
+
+### Security logs
+
+Set `security_logs = true` to keep records of who reached the site and what the network and database did. They help you look into an attack or a misuse after the event. The setting is off by default, so a test deployment pays nothing for it.
+
+When it is on, the template sends these logs to storage it creates:
+
+| Log | What it records | Where it goes |
+|---|---|---|
+| Load balancer access logs | One line per request: when, from which address, which path, the response code and how long it took | The S3 bucket `<name>-security-logs-…`, under `alb/` |
+| VPC flow logs | One record per network connection in and out of the VPC (the deployment's private network): the addresses, ports and bytes, and whether it was accepted or rejected | The same bucket, under `vpc-flow-logs/` |
+| CloudFront access logs (only with `cloudfront_enabled`) | One line per request CloudFront served. Cookies are left out. | The same bucket, under `cloudfront/` |
+| AWS WAF logs (only with `cloudfront_enabled`) | One record per request the firewall checked, with the rule that matched and what it did. The `cookie`, `authorization` and `x-api-key` headers are left out, so sign-in tokens and API keys never reach the log. | A second S3 bucket in us-east-1, `aws-waf-logs-<name>-…`. WAF needs its bucket's name to start with `aws-waf-logs-`. |
+| Postgres log | The database's own log: connections, errors and warnings | The CloudWatch log group `/aws/rds/instance/<name>/postgresql` |
+
+| Setting | Default | What it does |
+|---|---|---|
+| `security_logs` | `false` | Turns all of these logs on. `false` creates none of them. |
+| `security_log_retention_days` | `90` | Days to keep the logs. The buckets delete older files, and the log group deletes older records. It must be one of the values CloudWatch Logs offers, such as 30, 90, 180 or 365. |
+
+Both buckets block public access, encrypt what they store with S3-managed keys, and refuse any request that does not use HTTPS. Removing the deployment deletes the buckets and the logs in them.
+
+CloudFront's access logs use its older "standard (legacy)" logging, which cannot write to a bucket in a region you have to opt in to, such as Africa (Cape Town). With `cloudfront_enabled` and `security_logs` both on, deploy in a region that is on by default ([AWS: CloudFront standard logging](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/standard-logging-legacy-s3.html)).
+
+**Costs.** What you pay depends on how much each log holds, and the prices differ by region, so check AWS's pages for yours:
+
+- **S3 storage** for every log in the buckets ([S3 pricing](https://aws.amazon.com/s3/pricing/)). The retention limits how much builds up.
+- **Delivery of AWS WAF and VPC flow logs to S3**, charged per GB as "vended logs" ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)).
+- **Load balancer and CloudFront access logs** have no delivery charge, only the S3 storage.
+- **The Postgres log in CloudWatch**, charged per GB taken in and per GB stored each month ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)).
+
+These logs haven't been measured on a real deployment yet, so this page gives no monthly figure.
+
+Terraform's own tests check these settings, but they have not yet been tried on a real deployment.
 
 ### Keeping Terraform's state in S3
 

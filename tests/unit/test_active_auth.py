@@ -24,6 +24,7 @@ def _make_jwt(
     payload = {
         "sub": "test-user-id",
         "aud": audience or ["fastapi-users:auth"],
+        "auth_time": int(time.time()),
         "exp": int(time.time()) + (-3600 if expired else 3600),
     }
     return jwt.encode(payload, secret, algorithm="HS256")
