@@ -18,6 +18,7 @@ from types import ModuleType, SimpleNamespace
 from typing import Any, Dict, List
 
 import pytest
+from fastapi import BackgroundTasks
 from starlette.requests import Request
 
 from pipeline.db import get_db
@@ -271,9 +272,19 @@ async def test_reprocessing_keeps_the_summary_unless_asked_to_replace_it(
     )
     monkeypatch.setattr(document.db, "delete_document_chunks", lambda _id: 0)
     monkeypatch.setattr(documents_routes, "get_db_for_source", lambda _: document.db)
+    background = BackgroundTasks()
     documents_routes.reprocess_document(
-        document.id, data_source=DATA_SOURCE, replace_summary=True
+        document.id,
+        _request(),
+        background,
+        data_source=DATA_SOURCE,
+        admin=ADMIN,
+        replace_summary=True,
     )
+    # The admin's action is recorded once the response has gone.
+    [audit] = background.tasks
+    assert audit.args[0] == "document_reprocess_started"
+    assert audit.kwargs["replace_summary"] is True
 
     stored = document.db.pg.fetch_docs([document.id])[document.id]
     assert stored["sys_data"][SUMMARY_USER_SET_FIELD] is False
