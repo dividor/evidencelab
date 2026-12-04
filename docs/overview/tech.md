@@ -19,6 +19,7 @@ Uses [Docling](https://github.com/DS4SD/docling) for advanced document understan
 * **Post-Processing**:
   * **Hierarchy Inference**: Uses the [docling-hierarchical-pdf](https://github.com/krrome/docling-hierarchical-pdf) post-processor to reconstruct proper heading hierarchy (e.g., ensuring "1.1" is nested under "1.0") using font size and numbering heuristics.
   * **PyMuPDF TOC Fallback**: If Docling's TOC looks low quality or empty, the parser falls back to the PDF outline (bookmarks) via PyMuPDF.
+  * **Word documents**: The table of contents is built from the document's own heading styles, and each heading keeps the level its style gives it. A Word file has no pages, so every entry, like every chunk, is on page 1. Only a document with no heading styles gets a TOC built from numbered lines in its text.
   * **Superscript Identification**: Uses geometric analysis to identify unlinked superscripts (footnotes).
   * **Caption Classification**: Reclassifies headers that are actually captions to associate them correctly with images.
   * **Encoding Cleanup**: Fixes common encoding artifacts (e.g., ligatures, Unicode replacement characters).

@@ -3,8 +3,8 @@
 Evidence Lab translates search results, AI summaries and document text on
 request. The service that does the work is chosen by ``TRANSLATION_PROVIDER``:
 
-- ``google`` (default): Google Translate through the MIT-licensed
-  ``deep-translator`` library. Needs no key, but every request goes to a
+- ``google`` (default): Google Translate's free web page
+  (``translate.google.com/m``). Needs no key, but every request goes to a
   third-party service.
 - ``libretranslate``: a LibreTranslate server (AGPL, self-hostable). Needs
   ``LIBRETRANSLATE_URL``; add ``LIBRETRANSLATE_API_KEY`` when the server
@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 
 import requests
+from bs4 import BeautifulSoup
 from jinja2 import Environment, FileSystemLoader
 
 from ui.backend.utils.language_codes import LANGUAGE_NAMES
@@ -81,31 +82,57 @@ class TranslationProvider(ABC):
 
 
 class GoogleTranslateProvider(TranslationProvider):
-    """Google Translate via ``deep-translator`` (the historical default)."""
+    """Google Translate through its free web page, which needs no key.
+
+    It asks ``translate.google.com/m`` for the translation and reads it from
+    the page, as the ``deep-translator`` library did before it was removed:
+    every release of that library is flagged by the security advisory about
+    a 2022 takeover of its PyPI account, so it could not stay.
+    """
 
     name = "google"
+    url = "https://translate.google.com/m"
 
     # Google's web endpoint does not accept the bare ``zh`` code.
     _CODE_OVERRIDES = {"zh": "zh-CN"}
+    # The page puts the translation in one of these, depending on its version.
+    _RESULT_CLASSES = ("t0", "result-container")
+
+    def __init__(self, timeout: float = 60.0) -> None:
+        self._timeout = timeout
 
     def _code(self, code: str) -> str:
         return self._CODE_OVERRIDES.get(code, code)
 
     def translate(self, text: str, source: str, target: str) -> str:
-        from deep_translator import GoogleTranslator
-
-        translator = GoogleTranslator(
-            source=self._code(source), target=self._code(target)
+        text = text.strip()
+        source, target = self._code(source), self._code(target)
+        if not text or source == target:
+            return text
+        response = requests.get(
+            self.url,
+            params={"tl": target, "sl": source, "q": text},
+            timeout=self._timeout,
         )
-        return translator.translate(text) or text
+        if response.status_code == 429:
+            raise TranslationError("Google Translate refused: too many requests")
+        if not response.ok:
+            raise TranslationError(
+                f"Google Translate answered with status {response.status_code}"
+            )
+        page = BeautifulSoup(response.text, "html.parser")
+        for css_class in self._RESULT_CLASSES:
+            result = page.find("div", {"class": css_class})
+            if result is not None:
+                return result.get_text(strip=True) or text
+        raise TranslationError("Google Translate's page held no translation")
 
 
 class LibreTranslateProvider(TranslationProvider):
     """A LibreTranslate server, self-hosted or public.
 
-    Talks to the ``POST /translate`` endpoint directly rather than through
-    ``deep-translator``, whose LibreTranslate client insists on an API key
-    that a self-hosted server does not need.
+    Talks to the ``POST /translate`` endpoint directly. A self-hosted server
+    needs no API key.
     """
 
     name = "libretranslate"

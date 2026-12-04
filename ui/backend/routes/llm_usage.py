@@ -518,15 +518,13 @@ async def personal_impact_summary(
     )
     from_dt, to_dt = _resolve_date_range(start, today)
     result = await session.execute(
-        text(
-            f"""
+        text(f"""
             SELECT COALESCE(SUM(ua.completion_tokens), 0) AS completion_tokens,
                    {_footprint_sums("ua", include_basis=False)}
             FROM user_activity ua
             WHERE ua.user_id = :user_id
               AND ua.created_at >= :from_dt AND ua.created_at < :to_dt
-            """
-        ),
+            """),
         {"user_id": user.id, "from_dt": from_dt, "to_dt": to_dt},
     )
     response.headers["Cache-Control"] = "private, no-store"
