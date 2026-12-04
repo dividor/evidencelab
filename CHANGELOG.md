@@ -57,6 +57,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - The README has a walkthrough and a feature gallery (#732, #748, #753).
 - Dependencies: mcp 1.30 (#698), setproctitle 1.3.8 (#699), docling-ibm-models 3.15.0 (#700), langchain-openai 1.8.5 (#701), qdrant-client 1.18 (#741), @typescript-eslint/parser 8.74.0 (#763), @types/node 25.9.12 (#764).
 - CI fails a pull request when the Python dependency scan (pip-audit), the Dockerfile check (Hadolint) or the API image scan (Trivy) finds a problem. Every current finding is fixed, and the base images are pinned to exact versions (#784). The web app's npm audit still only reports until Create React App is replaced.
+- The load test `scripts/performance/test_user_concurrent.py` has no built-in accounts or password. Name the test accounts with `--users` and the data source with `--data-source`, and set their shared password in the environment variable `EVIDENCELAB_TEST_PASSWORD` (#788). Use accounts made for testing, never real people's.
 
 ### Upgrade Notes
 
