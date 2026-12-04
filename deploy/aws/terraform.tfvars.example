@@ -49,6 +49,23 @@ cloudfront_enabled = false
 # bedrock_call_log                = true
 # bedrock_call_log_retention_days = 365
 
+# Security logs (security_logs.tf), off by default: load balancer, VPC flow,
+# CloudFront and AWS WAF logs in S3, and the Postgres log in CloudWatch. See
+# "Security logs" in docs/admin/cloud-deployment.md.
+# security_logs               = true
+# security_log_retention_days = 90
+
+# A daily hard stop on Bedrock spending (bedrock_daily_stop.tf), off by
+# default. A caller past its own cap for the UTC day is blocked from calling
+# Bedrock models until someone removes the block. Needs bedrock_call_log,
+# alert_emails and a price for every Bedrock model in config.json. See
+# "A daily hard stop" in docs/admin/cloud-deployment.md.
+# bedrock_daily_stop = {
+#   evidence_lab_limit_usd = 100 # the app's own role, US dollars per UTC day
+#   other_caller_limit_usd = 20  # each other IAM role or user
+#   check_every_minutes    = 1
+# }
+
 # Qdrant Cloud cluster in the same region. Leave empty to run Qdrant on EC2.
 qdrant_url = ""
 
@@ -72,6 +89,11 @@ provider_secret_names = []
 # Minutes a database session may stay in an open transaction without sending
 # anything before Postgres ends it (0: no limit):
 # db_idle_in_transaction_timeout_minutes = 10
+
+# Protect the data against deletion (a real deployment): AWS refuses to
+# delete the database, backups are locked for backup_retention_days, and
+# teardown.sh stops. Set it back to false and run deploy.sh before teardown.
+# deletion_protection = true
 
 # Days an upload stays in the transfer bucket (scripts/restore-data.sh):
 # transfer_retention_days = 30

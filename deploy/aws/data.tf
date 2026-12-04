@@ -96,10 +96,14 @@ resource "aws_db_instance" "main" {
   publicly_accessible    = false
 
   backup_retention_period    = var.db_backup_retention_days
+  deletion_protection        = var.deletion_protection
   skip_final_snapshot        = var.db_skip_final_snapshot
   final_snapshot_identifier  = var.db_skip_final_snapshot ? null : "${var.name}-final"
   auto_minor_version_upgrade = true
   apply_immediately          = true
+
+  # With security_logs, Postgres's log goes to CloudWatch (security_logs.tf).
+  enabled_cloudwatch_logs_exports = local.security_logs ? ["postgresql"] : []
 
   # The version is db_engine_version's default minor version when the database
   # is created; after that AWS applies minor upgrades itself in the maintenance
@@ -110,6 +114,8 @@ resource "aws_db_instance" "main" {
   lifecycle {
     ignore_changes = [engine_version]
   }
+
+  depends_on = [aws_cloudwatch_log_group.postgres]
 }
 
 # The certificate authorities RDS signs its server certificates with, so the
@@ -310,10 +316,15 @@ locals {
   }
 }
 
+locals {
+  secret_recovery_window_days = var.deletion_protection ? 7 : 0
+}
+
 resource "aws_secretsmanager_secret" "app" {
   name = "${var.name}/app"
   # Delete straight away on destroy, so a new deployment can reuse the name.
-  recovery_window_in_days = 0
+  # With deletion_protection, a deleted secret can be recovered for 7 days.
+  recovery_window_in_days = local.secret_recovery_window_days
 }
 
 resource "aws_secretsmanager_secret_version" "app" {
@@ -326,7 +337,7 @@ resource "aws_secretsmanager_secret_version" "app" {
 # of the Terraform state. Containers fail to start if a named key is missing.
 resource "aws_secretsmanager_secret" "providers" {
   name                    = "${var.name}/providers"
-  recovery_window_in_days = 0
+  recovery_window_in_days = local.secret_recovery_window_days
 }
 
 # --- Web app image registry -------------------------------------------------

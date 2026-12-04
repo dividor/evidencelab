@@ -9,7 +9,7 @@ import {
   pickAccountNextTime,
   pickAccountWhenBack,
   resumeAutoSignIn,
-  signInFailedHere,
+  signInFailureHere,
   startOAuthSignIn,
   waitsForPersonToReturn,
   whenPersonReturns,
@@ -149,7 +149,7 @@ describe('whenPersonReturns', () => {
   });
 });
 
-describe('signInFailedHere / acknowledgeSignInFailure', () => {
+describe('signInFailureHere / acknowledgeSignInFailure', () => {
   const openAt = (address: string) => window.history.replaceState(null, '', address);
   const address = () => window.location.pathname + window.location.search + window.location.hash;
 
@@ -158,12 +158,22 @@ describe('signInFailedHere / acknowledgeSignInFailure', () => {
 
   it('sees the mark the server adds when it gave up on a sign-in', () => {
     openAt('/search?q=meals&sign_in=failed');
-    expect(signInFailedHere()).toBe(true);
+    expect(signInFailureHere()).toBe('failed');
+  });
+
+  it('sees the mark the server adds when the account is not from an allowed domain', () => {
+    openAt('/search?q=meals&sign_in=not_allowed');
+    expect(signInFailureHere()).toBe('not_allowed');
+  });
+
+  it('ignores a sign_in value it does not know', () => {
+    openAt('/search?sign_in=constructor');
+    expect(signInFailureHere()).toBeNull();
   });
 
   it('sees no mark on an ordinary address', () => {
     openAt('/search?q=sign_in');
-    expect(signInFailedHere()).toBe(false);
+    expect(signInFailureHere()).toBeNull();
   });
 
   it('takes the mark out and leaves the rest of the address exactly as it was', () => {
@@ -172,7 +182,15 @@ describe('signInFailedHere / acknowledgeSignInFailure', () => {
     acknowledgeSignInFailure();
 
     expect(address()).toBe('/search?q=school%20meals&page=2#results');
-    expect(signInFailedHere()).toBe(false);
+    expect(signInFailureHere()).toBeNull();
+  });
+
+  it('takes the not-allowed mark out too', () => {
+    openAt('/brief?id=7&sign_in=not_allowed');
+
+    acknowledgeSignInFailure();
+
+    expect(address()).toBe('/brief?id=7');
   });
 
   it('leaves no question mark when the mark was all the query held', () => {

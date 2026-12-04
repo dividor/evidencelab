@@ -138,6 +138,7 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | Model access | An IAM task role for the api, mcp, pipeline and migrate containers, allowed to call only the Amazon Bedrock models `config.json` lists, only in the regions the app calls them in, and only from the NAT gateway's address | — |
 | Bedrock call log | Amazon Bedrock's model invocation logging, in each region the app calls Bedrock in: who called which model, and how many tokens, without the text (`bedrock_call_log`) | Kept 365 days |
 | Logs | Amazon CloudWatch Logs, one log group per service, `/ecs/<name>/<service>` | 30 days |
+| Security logs | Off unless `security_logs` is set: load balancer, CloudFront, AWS WAF and VPC flow logs in S3, and the Postgres log in CloudWatch (see [Security logs](#security-logs)) | Kept 90 days |
 | Backups | AWS Backup: a vault and plan named `<name>` backing up Postgres, the EFS file share and Qdrant's instance | Weekly, kept 35 days |
 | Data transfer | A private S3 bucket `<name>-transfer-…` and a restore task with its own role, for moving existing data in | Uploads deleted after 30 days |
 | Domain | A Route 53 record pointing at the load balancer, or at CloudFront with `cloudfront_enabled`, if you set a domain | — |
@@ -150,6 +151,20 @@ What a deploy keeps, and how it is backed up:
 - **Qdrant on EC2** keeps its index on the instance's own disk. The instance starts from the newest Amazon Linux image and keeps that image afterwards, so a newer Amazon Linux release never replaces it. Its start-up script runs at every boot. A deploy that changes the script, for example for a new Qdrant version, stops and starts the instance instead of replacing it: Qdrant is unavailable for a few minutes, and the index stays on the disk.
 - **Documents and page images** on EFS are kept across deploys.
 - **Scheduled backups:** AWS Backup backs up all three (the database, the EFS file share and Qdrant's instance) into a backup vault named after the deployment, every Sunday at 03:00 UTC, and keeps each backup for 35 days. Change this with `backup_schedule` (an AWS Backup cron expression) and `backup_retention_days`, or turn it off with `backups_enabled = false`. Restore from the AWS Backup console: a database or file share restores as a new one, and Qdrant's instance as a new instance with the index on its disk. Removing the deployment deletes the vault and its backups.
+
+### Protection against deletion
+
+A test deployment can be removed in one step. For a deployment with real data, set `deletion_protection = true` in `terraform.tfvars` and run `deploy.sh`. It is off by default. When it is on:
+
+- AWS refuses to delete the database. Removing it still takes a final snapshot, as before.
+- The backup vault is locked, so no one can delete a backup before `backup_retention_days` have passed. The vault is not deleted while it holds backups.
+- A deleted secret in Secrets Manager can be recovered for 7 days, instead of being deleted at once.
+- The transfer bucket and the pipeline files bucket are not deleted while they hold files.
+- `teardown.sh` stops before deleting anything.
+
+To remove a protected deployment, set `deletion_protection = false`, run `deploy.sh`, and then run `teardown.sh`. The deploy is needed because the protection is a setting on each AWS resource, and it must be turned off there first.
+
+The vault lock is in governance mode. An administrator with the `backup:DeleteBackupVaultLockConfiguration` permission can remove it, and turning `deletion_protection` off does this. The template never uses compliance mode, which nobody can remove.
 
 ### How the AWS services find each other
 
@@ -303,7 +318,7 @@ With `--demo`, the web app is built with the site's API key, so visitors can use
 deploy/aws/scripts/teardown.sh
 ```
 
-Terraform lists what it will delete and asks you to type `yes`. The database, file share and Qdrant are deleted with all their data, and the backup vault with its backups; RDS's final snapshot is kept unless `db_skip_final_snapshot` is set. The script then checks that Terraform manages nothing more for the deployment, and prints `Everything Terraform created for <name> is deleted.` It also prints a command to list anything else tagged with the deployment name. AWS's tag list keeps showing deleted resources for a while, so run that command later if you want to check.
+Terraform lists what it will delete and asks you to type `yes`. The database, file share and Qdrant are deleted with all their data, and the backup vault with its backups; RDS's final snapshot is kept unless `db_skip_final_snapshot` is set. The script then checks that Terraform manages nothing more for the deployment, and prints `Everything Terraform created for <name> is deleted.` It also prints a command to list anything else tagged with the deployment name. AWS's tag list keeps showing deleted resources for a while, so run that command later if you want to check. If `deletion_protection` is on, the script stops without deleting anything (see [Protection against deletion](#protection-against-deletion)).
 
 ### Deploying your own documents
 
@@ -555,6 +570,70 @@ With `alert_emails` set as well, the template watches the api and mcp logs for t
 - **CloudTrail also records each call** with the caller and the address it came from, in the region it was made from, but not its tokens.
 - **Cost.** CloudWatch Logs charges for each GB stored and kept ([pricing](https://aws.amazon.com/cloudwatch/pricing/)). Records without text are small.
 
+#### A daily hard stop
+
+The daily AI limit pauses the app's own AI features, and the alarms send email. Neither stops a pipeline run that has gone wrong, or someone else in the account using a stolen key. The daily hard stop does: it blocks any caller that spends more than its own cap on Amazon Bedrock in one UTC day. It is off unless you set it:
+
+```hcl
+alert_emails     = ["ops@example.org"]
+bedrock_call_log = true
+
+bedrock_daily_stop = {
+  evidence_lab_limit_usd = 100  # the app's own role, per UTC day
+  other_caller_limit_usd = 20   # each other IAM role or user, per UTC day
+}
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `bedrock_daily_stop` | `null` (off) | Turns the stop on. `evidence_lab_limit_usd` is the cap for the containers' task role, `<name>-ecs-task`, which is the site and its pipeline runs, all users together. `other_caller_limit_usd` is the cap for every other IAM role or user in the account, such as a person's sign-in or a script with its own role. Both are US dollars per UTC day, above 0. |
+| `bedrock_daily_stop.check_every_minutes` | `1` | How often the stop checks, from 1 to 60 minutes. |
+
+It needs three other things, and the plan stops with a message if one is missing:
+
+- **`bedrock_call_log` on**, which is how it finds out who spent what.
+- **At least one address in `alert_emails`**, so someone hears about a block.
+- **A price for every Amazon Bedrock model in `config.json`**: `price_per_million` with `input` and `output` for chat models, `price_per_million` with `input` for embedding models, and `price_per_thousand_calls` for rerank models, all in US dollars. A `config.json` without any Bedrock model is refused too, because there would be nothing to watch.
+
+How it works:
+
+- **Counting.** A small Lambda function, `<name>-bedrock-daily-stop`, runs on a schedule. It adds up the day's use of every Bedrock model in `config.json`, from every caller, using the `AWS/Bedrock` CloudWatch metrics and the prices in `config.json`.
+- **Finding who.** Once the day's total passes the smaller of the two caps, it also reads the call log with CloudWatch Logs Insights to find what each role or user used today. Until then no caller can be past its cap, so the log isn't read.
+- **Blocking.** It attaches the policy `<name>-bedrock-stopped` to the role or user of each caller past its own cap, and to no one else. A caller under its cap is never blocked, whatever the day's total. The policy denies only model calls, so a blocked role can still deploy and use the console. AWS applies it within minutes, also to credentials already handed out. The function has permission to attach that one policy and no other.
+- **How fast.** A caller is blocked at the first check after it passes its cap, once its calls have reached the call log. AWS doesn't say how long that takes, so a caller can spend a few minutes' worth more than its cap.
+- **The email.** `alert_emails` gets the name of each caller it blocked, what that caller used today, its cap, and the command that removes the block.
+- **If the stop itself breaks,** two alarms email `alert_emails`: one when a run fails, and one when no run has happened for an hour.
+- **If the app's own role is blocked,** all its AI features stop until the block is removed. Search stops too if your embedding model is on Bedrock, because each query is embedded first.
+
+**Removing a block.** A block stays until someone removes it. A deploy doesn't remove it, so a redeploy can't undo it by accident.
+
+1. Find out why the caller spent so much. The email names it. Admin > LLM Usage shows the site's own calls, and the call log shows every caller. If it isn't normal use, stop the cause first, for example a script stuck in a loop, or credentials that leaked (replace them).
+2. Make room under that caller's cap, or it is blocked again at the next check. Either wait for 00:00 UTC, when every caller's count starts again, or raise its cap and deploy.
+3. Detach the policy named in the email. In AWS CloudShell, in the deployment's account:
+
+   ```bash
+   policy="arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):policy/<name>-bedrock-stopped"
+   # Who is blocked:
+   aws iam list-entities-for-policy --policy-arn "$policy" --query '{roles: PolicyRoles[].RoleName, users: PolicyUsers[].UserName}'
+   # Remove the block from one role, or one user:
+   aws iam detach-role-policy --role-name <role> --policy-arn "$policy"
+   aws iam detach-user-policy --user-name <user> --policy-arn "$policy"
+   ```
+
+Before turning the stop off or removing the deployment, remove every block: AWS won't delete the policy while it is attached to a role or user.
+
+What it can't do:
+
+- **Some callers can't be blocked this way:** the account's root user, federated users, and callers from other AWS accounts. When one of them passes the other-caller cap, every run fails and the "Bedrock daily stop failed" alarm emails. The function's log group, `/aws/lambda/<name>-bedrock-daily-stop`, says which caller it was. Stop them by hand.
+- **Models not in `config.json` count as $0.** The stop only has prices for the models `config.json` lists. The app's own role can't call any other model, but another caller can, and the stop doesn't see that spending.
+- **Only an organisation rule stops the whole account.** If your account belongs to an AWS Organization, a service control policy (SCP) set by the organisation's administrators is the only way to stop every caller, the root user included.
+
+**Cost.** Small next to the spending it guards:
+
+- **The schedule and the function** usually fit in AWS's free allowances, even running every minute: about 43,000 runs a month, against 14 million free scheduled runs and 1 million free function requests a month ([Lambda pricing](https://aws.amazon.com/lambda/pricing/), [EventBridge pricing](https://aws.amazon.com/eventbridge/pricing/)).
+- **Reading the metrics** costs a little per metric read: each run reads two metrics per chat model and one per embedding or rerank model ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)). A larger `check_every_minutes` reads less often.
+- **Reading the call log** with Logs Insights is charged per GB scanned, and only happens on days past the smaller cap.
+
 #### Confirming the alert emails
 
 AWS delivers alerts only to an address that has confirmed it wants them. Terraform subscribes each address in `alert_emails` but can't confirm it: AWS sends the confirmation link only to that mailbox, so nobody can sign a mailbox up without its owner's agreement. After a deploy that adds or changes an address, the owner of that mailbox:
@@ -578,6 +657,64 @@ AWS delivers alerts only to an address that has confirmed it wants them. Terrafo
 - **Each region is one more email.** An alarm in another region (`region` in `bedrock_alarms`) gets a topic of its own there, and each address confirms that one too.
 - **Missed the 48 hours?** AWS deletes an unconfirmed subscription; the next deploy subscribes the address again and a new email arrives.
 - **Don't use the unsubscribe link** at the bottom of an alert email. It removes the address (after one more click on the page it opens) until the next deploy subscribes it again, which then needs confirming again. With a group mailbox, anyone in the group can do this.
+
+### Security logs
+
+Set `security_logs = true` to keep records of who reached the site and what the network and database did. They help you look into an attack or a misuse after the event. The setting is off by default, so a test deployment pays nothing for it.
+
+When it is on, the template sends these logs to storage it creates:
+
+| Log | What it records | Where it goes |
+|---|---|---|
+| Load balancer access logs | One line per request: when, from which address, which path, the response code and how long it took | The S3 bucket `<name>-security-logs-…`, under `alb/` |
+| VPC flow logs | One record per network connection in and out of the VPC (the deployment's private network): the addresses, ports and bytes, and whether it was accepted or rejected | The same bucket, under `vpc-flow-logs/` |
+| CloudFront access logs (only with `cloudfront_enabled`) | One line per request CloudFront served. Cookies are left out. | The same bucket, under `cloudfront/` |
+| AWS WAF logs (only with `cloudfront_enabled`) | One record per request the firewall checked, with the rule that matched and what it did. The `cookie`, `authorization` and `x-api-key` headers are left out, so sign-in tokens and API keys never reach the log. | A second S3 bucket in us-east-1, `aws-waf-logs-<name>-…`. WAF needs its bucket's name to start with `aws-waf-logs-`. |
+| Postgres log | The database's own log: connections, errors and warnings | The CloudWatch log group `/aws/rds/instance/<name>/postgresql` |
+
+| Setting | Default | What it does |
+|---|---|---|
+| `security_logs` | `false` | Turns all of these logs on. `false` creates none of them. |
+| `security_log_retention_days` | `90` | Days to keep the logs. The buckets delete older files, and the log group deletes older records. It must be one of the values CloudWatch Logs offers, such as 30, 90, 180 or 365. |
+
+Both buckets block public access, encrypt what they store with S3-managed keys, and refuse any request that does not use HTTPS. Removing the deployment deletes the buckets and the logs in them.
+
+CloudFront's access logs use its older "standard (legacy)" logging, which cannot write to a bucket in a region you have to opt in to, such as Africa (Cape Town). With `cloudfront_enabled` and `security_logs` both on, deploy in a region that is on by default ([AWS: CloudFront standard logging](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/standard-logging-legacy-s3.html)).
+
+**Costs.** What you pay depends on how much each log holds, and the prices differ by region, so check AWS's pages for yours:
+
+- **S3 storage** for every log in the buckets ([S3 pricing](https://aws.amazon.com/s3/pricing/)). The retention limits how much builds up.
+- **Delivery of AWS WAF and VPC flow logs to S3**, charged per GB as "vended logs" ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)).
+- **Load balancer and CloudFront access logs** have no delivery charge, only the S3 storage.
+- **The Postgres log in CloudWatch**, charged per GB taken in and per GB stored each month ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)).
+
+These logs haven't been measured on a real deployment yet, so this page gives no monthly figure.
+
+Terraform's own tests check these settings, but they have not yet been tried on a real deployment.
+
+### Keeping Terraform's state in S3
+
+Terraform records what it created in a state file. By default this file is `deploy/aws/terraform.tfstate` on the computer that ran the deploy. The state holds every key and password Terraform generates, in plain text. A test deployment made from your own computer can keep this local file.
+
+For a production deployment, keep the state in an S3 bucket instead. The bucket keeps the keys off laptops, and it gives a team or a deploy pipeline one shared copy. Terraform locks that copy while it works, so two deploys cannot change it at once. Locking needs Terraform 1.10 or later.
+
+1. Create the bucket. Pick a name nobody else will have, because bucket names are global across AWS:
+
+   ```bash
+   deploy/aws/scripts/create-state-bucket.sh <bucket-name> <region>
+   ```
+
+   The script uses your AWS credentials and prints the account it is using. It creates the bucket if it does not exist. It then blocks all public access, turns on versioning so earlier states can be recovered, turns on default encryption, and refuses any request that does not use HTTPS. You can run it again safely.
+2. Save the `terraform { backend "s3" { ... } }` block the script prints as `deploy/aws/backend.tf`. Git ignores this file, because it names your private bucket.
+3. If the deployment already exists, move its local state into the bucket:
+
+   ```bash
+   terraform -chdir=deploy/aws init -migrate-state
+   ```
+
+   Terraform asks before it copies the state. Once the copy is in the bucket, delete the local `terraform.tfstate` and `terraform.tfstate.backup` files, because they still hold the keys.
+
+`deploy.sh` and `teardown.sh` work the same way with the backend file in place.
 
 ### Upgrading
 
