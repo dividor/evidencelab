@@ -31,20 +31,32 @@ async def limit_to_principal(principal: dict) -> None:
     their groups were given, as the API does
     (``ui.backend.services.data_source_grants``). Tools that look a data source
     up directly (documents, the assistant) are then held to it too. Requests
-    made with an API key are not limited."""
+    made with an API key are not limited.
+
+    Raises:
+        PermissionError: The user's account has been switched off or removed.
+    """
     from ui.backend.auth.optional_user import USER_MODULE_ENABLED
 
     if not USER_MODULE_ENABLED or principal.get("type") != "jwt":
         return
 
-    from ui.backend.services.data_source_grants import limit_request, limit_to_user
+    from ui.backend.services.data_source_grants import (
+        SessionEnded,
+        limit_request,
+        limit_to_user,
+    )
 
     try:
         user_id = UUID(str(principal.get("user_id") or ""))
     except ValueError:
         limit_request(frozenset())
         return
-    await limit_to_user(user_id)
+    try:
+        await limit_to_user(user_id)
+    except SessionEnded as ended:
+        # The MCP and A2A endpoints answer a PermissionError with a 401.
+        raise PermissionError(str(ended)) from None
 
 
 async def resolve_mcp_source(data_source: str | None) -> str:

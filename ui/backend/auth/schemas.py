@@ -153,8 +153,24 @@ class AdminUserCreate(BaseModel):
         return _clean_name_field(v)
 
 
+EMAIL_NOT_CHANGEABLE = (
+    "The email address can't be changed: it is the address the account signs "
+    "in with."
+)
+PASSWORD_NOT_CHANGEABLE = (
+    "The password can't be changed here. Use 'Forgot password' on the sign-in "
+    "screen, which sends a link to the account's email address."
+)
+
+
 class UserUpdate(schemas.BaseUserUpdate):
-    """Fields accepted when updating the current user's profile."""
+    """Fields accepted by PATCH /users/me and /users/{id}: the person's name.
+
+    The email address and password are refused. Changing them needed only a
+    session, so whoever held one could take the account over, and a new address
+    was never checked against AUTH_ALLOWED_EMAIL_DOMAINS or proved to belong
+    to the person. Passwords change through the emailed reset link.
+    """
 
     first_name: Optional[str] = Field(None, max_length=255)
     last_name: Optional[str] = Field(None, max_length=255)
@@ -163,6 +179,20 @@ class UserUpdate(schemas.BaseUserUpdate):
     @classmethod
     def validate_name(cls, v: Optional[str]) -> Optional[str]:
         return _clean_name_field(v)
+
+    @field_validator("email")
+    @classmethod
+    def refuse_email(cls, v: Optional[str]) -> None:
+        if v is not None:
+            raise ValueError(EMAIL_NOT_CHANGEABLE)
+        return None
+
+    @field_validator("password")
+    @classmethod
+    def refuse_password(cls, v: Optional[str]) -> None:
+        if v is not None:
+            raise ValueError(PASSWORD_NOT_CHANGEABLE)
+        return None
 
 
 # ---------------------------------------------------------------------------

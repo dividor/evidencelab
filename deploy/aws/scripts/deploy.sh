@@ -19,7 +19,8 @@
 #   1. terraform apply: network, database, Redis, file share, Qdrant, image
 #      registry, load balancer and ECS cluster
 #   2. copy the model provider keys from your environment into Secrets Manager
-#   3. build the web app image and push it to ECR
+#   3. build the web app image, push it to ECR under a tag of its own and
+#      record the tag; step 5 points the ui service at it
 #   4. run the migrate task
 #   5. start the services and wait until they are running
 #   6. with --demo, download and process the demo documents

@@ -71,7 +71,12 @@ async def _get_token(client, client_id: str) -> None:
     pending = parse_qs(urlparse(auth.headers["location"]).query)["mcp_auth"][0]
     flow = auth.headers["set-cookie"].split(";", 1)[0].split("=", 1)[1]
     session = jwt.encode(
-        {"sub": "user-1", "aud": ["fastapi-users:auth"], "exp": int(time.time()) + 600},
+        {
+            "sub": "user-1",
+            "aud": ["fastapi-users:auth"],
+            "exp": int(time.time()) + 600,
+            "auth_time": int(time.time()),
+        },
         SECRET,
         algorithm="HS256",
     )

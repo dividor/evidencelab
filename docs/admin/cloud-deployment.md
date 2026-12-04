@@ -129,14 +129,16 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | migrate | ECS task on Fargate, run by the deploy script before the services start | 0.5 vCPU, 1 GB |
 | pipeline | ECS task on Fargate, run when you ingest documents | 4 vCPU, 16 GB |
 | Postgres | Amazon RDS for PostgreSQL 17 (`db_engine_version`), Multi-AZ and encrypted, with its own parameter group (see [Database size, settings and alerts](#database-size-settings-and-alerts)). RDS keeps the password in Secrets Manager. | db.t4g.medium (4 GB of memory; db.t4g.small, 2 GB, is the smallest accepted), 50 GB storage, 7 days of backups |
-| Qdrant | Qdrant 1.18.3 on an EC2 instance in a private subnet, or your Qdrant Cloud cluster if you set `qdrant_url` | t4g.medium, 30 GB disk |
-| Redis | Amazon ElastiCache (Valkey, compatible with Redis), encrypted in transit | cache.t4g.micro |
+| Qdrant | Qdrant 1.18.3 on an EC2 instance in a private subnet, or your Qdrant Cloud cluster if you set `qdrant_url`. The instance reads Qdrant's key from its own secret, `<name>/qdrant`, when it starts, with a role that may read that secret and nothing else. | t4g.medium, 30 GB disk |
+| Redis | Amazon ElastiCache (Valkey, compatible with Redis), encrypted in transit. Clients must give a generated password. | cache.t4g.micro |
 | Documents and page images | Amazon EFS, mounted at `/app/data` | Elastic throughput |
-| Web app image | Amazon ECR repository `<name>/ui` | — |
-| Keys and passwords | AWS Secrets Manager: `<name>/app` holds the generated keys, `<name>/providers` any model provider keys | — |
+| Web app image | Amazon ECR repository `<name>/ui`. Each build is pushed under a tag of its own, and ECR refuses to overwrite a tag. ECR checks each image for known vulnerabilities when it is pushed. The tag the ui service runs is kept in the SSM parameter `/<name>/ui-image-tag`. | — |
+| Keys and passwords | AWS Secrets Manager: `<name>/app` holds the generated keys and the Redis address with its password, `<name>/qdrant` Qdrant's key for its instance, `<name>/providers` any model provider keys | — |
+| Firewall rules (security groups) | ui accepts only the load balancer, on port 80. The api and mcp accept only ui, on ports 8000 and 8001. The embedding server accepts only the api, mcp and the one-off tasks, on port 7997. The databases, file share and Qdrant accept only the api, mcp and the one-off tasks (migrate, pipeline and restore). ui and the embedding server go out to the internet only over HTTPS. | — |
 | Model access | An IAM task role for the api, mcp, pipeline and migrate containers, allowed to call only the Amazon Bedrock models `config.json` lists, only in the regions the app calls them in, and only from the NAT gateway's address | — |
 | Bedrock call log | Amazon Bedrock's model invocation logging, in each region the app calls Bedrock in: who called which model, and how many tokens, without the text (`bedrock_call_log`) | Kept 365 days |
 | Logs | Amazon CloudWatch Logs, one log group per service, `/ecs/<name>/<service>` | 30 days |
+| Security logs | Off unless `security_logs` is set: load balancer, CloudFront, AWS WAF and VPC flow logs in S3, and the Postgres log in CloudWatch (see [Security logs](#security-logs)) | Kept 90 days |
 | Backups | AWS Backup: a vault and plan named `<name>` backing up Postgres, the EFS file share and Qdrant's instance | Weekly, kept 35 days |
 | Data transfer | A private S3 bucket `<name>-transfer-…` and a restore task with its own role, for moving existing data in | Uploads deleted after 30 days |
 | Domain | A Route 53 record pointing at the load balancer, or at CloudFront with `cloudfront_enabled`, if you set a domain | — |
@@ -146,7 +148,7 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 What a deploy keeps, and how it is backed up:
 
 - **Postgres** keeps its data across deploys. It starts on the default minor version of `db_engine_version` (PostgreSQL 17 unless set) and keeps that version: AWS applies minor upgrades itself in the weekly maintenance window, so a deploy never upgrades or restarts it. Changing `db_engine_version` only affects a new database; move an existing one to a new major version with an RDS upgrade in the AWS console, or recreate it and load its data back (see Moving existing data in). RDS keeps 7 days of automated backups (`db_backup_retention_days`), and removing the deployment takes a final snapshot unless `db_skip_final_snapshot` is set.
-- **Qdrant on EC2** keeps its index on the instance's own disk. The instance starts from the newest Amazon Linux image and keeps that image afterwards, so a newer Amazon Linux release never replaces it. Changing Qdrant's version or key does replace the instance, and the index goes with its disk; restore it from a backup, or run the pipeline again to rebuild it.
+- **Qdrant on EC2** keeps its index on the instance's own disk. The instance starts from the newest Amazon Linux image and keeps that image afterwards, so a newer Amazon Linux release never replaces it. Its start-up script runs at every boot. A deploy that changes the script, for example for a new Qdrant version, stops and starts the instance instead of replacing it: Qdrant is unavailable for a few minutes, and the index stays on the disk.
 - **Documents and page images** on EFS are kept across deploys.
 - **Scheduled backups:** AWS Backup backs up all three (the database, the EFS file share and Qdrant's instance) into a backup vault named after the deployment, every Sunday at 03:00 UTC, and keeps each backup for 35 days. Change this with `backup_schedule` (an AWS Backup cron expression) and `backup_retention_days`, or turn it off with `backups_enabled = false`. Restore from the AWS Backup console: a database or file share restores as a new one, and Qdrant's instance as a new instance with the index on its disk. Removing the deployment deletes the vault and its backups.
 
@@ -175,7 +177,7 @@ The api, mcp and embedding services register their addresses in a private DNS na
 | ui | `NGINX_RESOLVER` | `10.0.0.2`, the VPC's DNS server |
 | ui | `NGINX_REAL_IP_FROM` | `10.0.0.0/16` |
 | api | `FORWARDED_ALLOW_IPS` | `10.0.0.0/16` |
-| api, mcp, pipeline, migrate | `RATELIMIT_STORAGE_URL` | `rediss://<ElastiCache endpoint>:6379/0` |
+| api, mcp, pipeline, migrate | `RATELIMIT_STORAGE_URL` | `rediss://:<password>@<ElastiCache endpoint>:6379/0`, from the `<name>/app` secret |
 | api, mcp, pipeline, migrate | `POSTGRES_HOST` | The RDS endpoint |
 | api, mcp, pipeline, migrate | `PGSSLMODE`, `PGSSLROOTCERT` | `verify-full`, and the RDS certificate bundle for the region |
 | api, mcp, pipeline, migrate | `QDRANT_HOST`, `QDRANT_API_KEY` | The Qdrant instance's address and generated key, or your Qdrant Cloud URL and key |
@@ -300,7 +302,7 @@ Terraform asks you to type `yes` twice: once to create the infrastructure, and o
 1. Writes the demo configuration to `deploy/aws/.demo/`.
 2. Creates the network, database, Redis, file share, Qdrant, image registry, load balancer and ECS cluster.
 3. Stores any model provider keys in Secrets Manager (none for Bedrock).
-4. Builds the web app image and pushes it to ECR.
+4. Builds the web app image, pushes it to ECR under a new tag (the commit and the time, such as `7eabf5f7-20261203T101500Z`) and records that tag in `/<name>/ui-image-tag`.
 5. Runs the database migrations.
 6. Starts the services, and waits until they are all running.
 7. Downloads 2 World Bank documents and processes them.
@@ -656,6 +658,40 @@ AWS delivers alerts only to an address that has confirmed it wants them. Terrafo
 - **Missed the 48 hours?** AWS deletes an unconfirmed subscription; the next deploy subscribes the address again and a new email arrives.
 - **Don't use the unsubscribe link** at the bottom of an alert email. It removes the address (after one more click on the page it opens) until the next deploy subscribes it again, which then needs confirming again. With a group mailbox, anyone in the group can do this.
 
+### Security logs
+
+Set `security_logs = true` to keep records of who reached the site and what the network and database did. They help you look into an attack or a misuse after the event. The setting is off by default, so a test deployment pays nothing for it.
+
+When it is on, the template sends these logs to storage it creates:
+
+| Log | What it records | Where it goes |
+|---|---|---|
+| Load balancer access logs | One line per request: when, from which address, which path, the response code and how long it took | The S3 bucket `<name>-security-logs-…`, under `alb/` |
+| VPC flow logs | One record per network connection in and out of the VPC (the deployment's private network): the addresses, ports and bytes, and whether it was accepted or rejected | The same bucket, under `vpc-flow-logs/` |
+| CloudFront access logs (only with `cloudfront_enabled`) | One line per request CloudFront served. Cookies are left out. | The same bucket, under `cloudfront/` |
+| AWS WAF logs (only with `cloudfront_enabled`) | One record per request the firewall checked, with the rule that matched and what it did. The `cookie`, `authorization` and `x-api-key` headers are left out, so sign-in tokens and API keys never reach the log. | A second S3 bucket in us-east-1, `aws-waf-logs-<name>-…`. WAF needs its bucket's name to start with `aws-waf-logs-`. |
+| Postgres log | The database's own log: connections, errors and warnings | The CloudWatch log group `/aws/rds/instance/<name>/postgresql` |
+
+| Setting | Default | What it does |
+|---|---|---|
+| `security_logs` | `false` | Turns all of these logs on. `false` creates none of them. |
+| `security_log_retention_days` | `90` | Days to keep the logs. The buckets delete older files, and the log group deletes older records. It must be one of the values CloudWatch Logs offers, such as 30, 90, 180 or 365. |
+
+Both buckets block public access, encrypt what they store with S3-managed keys, and refuse any request that does not use HTTPS. Removing the deployment deletes the buckets and the logs in them.
+
+CloudFront's access logs use its older "standard (legacy)" logging, which cannot write to a bucket in a region you have to opt in to, such as Africa (Cape Town). With `cloudfront_enabled` and `security_logs` both on, deploy in a region that is on by default ([AWS: CloudFront standard logging](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/standard-logging-legacy-s3.html)).
+
+**Costs.** What you pay depends on how much each log holds, and the prices differ by region, so check AWS's pages for yours:
+
+- **S3 storage** for every log in the buckets ([S3 pricing](https://aws.amazon.com/s3/pricing/)). The retention limits how much builds up.
+- **Delivery of AWS WAF and VPC flow logs to S3**, charged per GB as "vended logs" ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)).
+- **Load balancer and CloudFront access logs** have no delivery charge, only the S3 storage.
+- **The Postgres log in CloudWatch**, charged per GB taken in and per GB stored each month ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)).
+
+These logs haven't been measured on a real deployment yet, so this page gives no monthly figure.
+
+Terraform's own tests check these settings, but they have not yet been tried on a real deployment.
+
 ### Keeping Terraform's state in S3
 
 Terraform records what it created in a state file. By default this file is `deploy/aws/terraform.tfstate` on the computer that ran the deploy. The state holds every key and password Terraform generates, in plain text. A test deployment made from your own computer can keep this local file.
@@ -689,6 +725,25 @@ For a production deployment, keep the state in an S3 bucket instead. The bucket 
 The script applies any changes, rebuilds the web app image, runs the migrations and then replaces the services' tasks.
 
 The first deploy of a release that gives the database its own parameter group needs one database restart afterwards: see [Database size, settings and alerts](#database-size-settings-and-alerts). A database with less than 2 GB of memory needs a bigger `db_instance_class` in `terraform.tfvars`, such as `db.t4g.small`, because the template refuses the smaller ones. The deploy then resizes the database, which takes it offline for a while. Afterwards, check the parameter group as described there, and restart once more if it still shows `pending-reboot`.
+
+#### Upgrading to the release with Redis passwords, split firewall rules and the Qdrant key secret
+
+The first deploy of this release changes these things on an existing deployment. Nothing is deleted or recreated except firewall rules.
+
+- **Qdrant's instance is stopped and started once**, not replaced, so its index stays on its disk. Search is unavailable for a few minutes while it restarts. The deploy gives the instance a role that may read Qdrant's key from the new `<name>/qdrant` secret, and replaces its start-up script with one that reads the key there instead of holding it. If the script cannot read the key, the Qdrant that was running keeps running, and the reason is in `/var/log/cloud-init-output.log` on the instance.
+- **Redis gets a password in place.** AWS adds it without a restart and, for now, still accepts connections without it. The containers start using it when the deploy replaces their tasks. Once the deploy has finished, make the password required with one command (it takes a few minutes, and the site keeps working):
+
+  ```bash
+  out() { terraform -chdir=deploy/aws output -raw "$1"; }
+  aws elasticache modify-replication-group --region "$(out region)" \
+      --replication-group-id "$(out redis_replication_group_id)" \
+      --auth-token "$(out redis_auth_token)" \
+      --auth-token-update-strategy SET --apply-immediately
+  ```
+
+  A new deployment requires the password from the start and needs no command.
+- **The containers move into separate firewall groups** (ui, embedding, and the existing `<name>-tasks` group for the api, mcp and one-off tasks), and the rule that let every container reach every port of every other one is removed. ECS replaces the tasks to move them. While that happens the site can fail for a minute or two, until the new ui tasks are running.
+- **The web app image registry stops accepting a tag twice** and starts checking pushed images for known vulnerabilities. The image the site runs now keeps its `latest` tag; the deploy pushes the new build under a tag of its own and moves the ui service to it. Run `deploy.sh` for this upgrade, not `terraform apply` alone, so that a new image is built.
 
 ## Example: Azure
 

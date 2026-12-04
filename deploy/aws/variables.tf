@@ -27,7 +27,7 @@ variable "evidencelab_version" {
 }
 
 variable "ui_image_tag" {
-  description = "Tag of the web app image pushed to this deployment's ECR repository by scripts/build-ui-image.sh."
+  description = "Web app image tag the deployment starts with, before scripts/build-ui-image.sh pushes its first image. Each build then pushes an image with a tag of its own and records it in the <name>/ui-image-tag parameter, which the ui service follows; changing this setting later has no effect."
   type        = string
   default     = "latest"
 }
@@ -466,6 +466,25 @@ variable "bedrock_call_log_retention_days" {
   validation {
     condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.bedrock_call_log_retention_days)
     error_message = "bedrock_call_log_retention_days must be one CloudWatch Logs offers: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 or 3653."
+  }
+}
+
+variable "security_logs" {
+  description = "Security logs (security_logs.tf): load balancer access logs, VPC flow logs and, with cloudfront_enabled, CloudFront access logs go to an S3 bucket; AWS WAF's records go to a bucket in us-east-1; Postgres's log goes to CloudWatch. All are kept for security_log_retention_days. false: none of them, at no cost."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "security_log_retention_days" {
+  description = "Days to keep the security logs, in the S3 buckets and in CloudWatch."
+  type        = number
+  default     = 90
+  nullable    = false
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.security_log_retention_days)
+    error_message = "security_log_retention_days must be one CloudWatch Logs offers: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 or 3653."
   }
 }
 
