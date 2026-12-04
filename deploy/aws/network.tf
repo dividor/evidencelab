@@ -141,22 +141,35 @@ resource "aws_vpc_security_group_ingress_rule" "alb_https" {
 
 resource "aws_vpc_security_group_egress_rule" "alb_to_ui" {
   security_group_id            = aws_security_group.alb.id
-  referenced_security_group_id = aws_security_group.tasks.id
+  referenced_security_group_id = aws_security_group.ui.id
   ip_protocol                  = "tcp"
   from_port                    = 80
   to_port                      = 80
   description                  = "To the ui containers"
 }
 
-# The containers: reachable from the load balancer (ui) and from each other.
-resource "aws_security_group" "tasks" {
-  name        = "${var.name}-tasks"
-  description = "Evidence Lab containers"
+# The containers are in three groups, and each accepts only the connections
+# it serves:
+#
+#   ui         port 80 from the load balancer
+#   tasks      the api (8000) and mcp (8001) from ui; nothing else. The
+#              migrate, pipeline and restore tasks are in it too.
+#   embedding  port 7997 from the tasks group
+#
+# ui and embedding go out only on HTTPS (port 443), to pull their images, write
+# their logs and, for embedding, download its model; ui also reaches the api
+# and mcp. The tasks group goes out anywhere: it reaches the data services,
+# the embedding server, the model providers and the documents the pipeline
+# downloads.
+
+resource "aws_security_group" "ui" {
+  name        = "${var.name}-ui"
+  description = "Evidence Lab web app containers"
   vpc_id      = aws_vpc.main.id
 }
 
-resource "aws_vpc_security_group_ingress_rule" "tasks_from_alb" {
-  security_group_id            = aws_security_group.tasks.id
+resource "aws_vpc_security_group_ingress_rule" "ui_from_alb" {
+  security_group_id            = aws_security_group.ui.id
   referenced_security_group_id = aws_security_group.alb.id
   ip_protocol                  = "tcp"
   from_port                    = 80
@@ -164,20 +177,78 @@ resource "aws_vpc_security_group_ingress_rule" "tasks_from_alb" {
   description                  = "Load balancer to ui"
 }
 
-resource "aws_vpc_security_group_ingress_rule" "tasks_from_tasks" {
-  security_group_id            = aws_security_group.tasks.id
+resource "aws_vpc_security_group_egress_rule" "ui_to_backend" {
+  for_each = {
+    api = 8000
+    mcp = 8001
+  }
+  security_group_id            = aws_security_group.ui.id
   referenced_security_group_id = aws_security_group.tasks.id
   ip_protocol                  = "tcp"
-  from_port                    = 0
-  to_port                      = 65535
-  description                  = "Between the services"
+  from_port                    = each.value
+  to_port                      = each.value
+  description                  = "ui to ${each.key}"
+}
+
+resource "aws_vpc_security_group_egress_rule" "ui_https_out" {
+  security_group_id = aws_security_group.ui.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  description       = "Image registry and logs"
+}
+
+# The name and description are those of the group every container used to
+# share. Changing either would replace the group, so they stay as they were.
+resource "aws_security_group" "tasks" {
+  name        = "${var.name}-tasks"
+  description = "Evidence Lab containers"
+  vpc_id      = aws_vpc.main.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "tasks_from_ui" {
+  for_each = {
+    api = 8000
+    mcp = 8001
+  }
+  security_group_id            = aws_security_group.tasks.id
+  referenced_security_group_id = aws_security_group.ui.id
+  ip_protocol                  = "tcp"
+  from_port                    = each.value
+  to_port                      = each.value
+  description                  = "ui to ${each.key}"
 }
 
 resource "aws_vpc_security_group_egress_rule" "tasks_out" {
   security_group_id = aws_security_group.tasks.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "-1"
-  description       = "Data services, image registries and model providers"
+  description       = "Data services, embedding, image registries and model providers"
+}
+
+resource "aws_security_group" "embedding" {
+  name        = "${var.name}-embedding"
+  description = "Evidence Lab embedding server"
+  vpc_id      = aws_vpc.main.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "embedding_from_tasks" {
+  security_group_id            = aws_security_group.embedding.id
+  referenced_security_group_id = aws_security_group.tasks.id
+  ip_protocol                  = "tcp"
+  from_port                    = 7997
+  to_port                      = 7997
+  description                  = "api, mcp and pipeline to embedding"
+}
+
+resource "aws_vpc_security_group_egress_rule" "embedding_https_out" {
+  security_group_id = aws_security_group.embedding.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  description       = "Image registry, model download and logs"
 }
 
 # The data services: reachable only from the containers.
