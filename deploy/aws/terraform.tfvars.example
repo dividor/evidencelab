@@ -73,6 +73,11 @@ provider_secret_names = []
 # anything before Postgres ends it (0: no limit):
 # db_idle_in_transaction_timeout_minutes = 10
 
+# Protect the data against deletion (a real deployment): AWS refuses to
+# delete the database, backups are locked for backup_retention_days, and
+# teardown.sh stops. Set it back to false and run deploy.sh before teardown.
+# deletion_protection = true
+
 # Days an upload stays in the transfer bucket (scripts/restore-data.sh):
 # transfer_retention_days = 30
 

@@ -96,6 +96,7 @@ resource "aws_db_instance" "main" {
   publicly_accessible    = false
 
   backup_retention_period    = var.db_backup_retention_days
+  deletion_protection        = var.deletion_protection
   skip_final_snapshot        = var.db_skip_final_snapshot
   final_snapshot_identifier  = var.db_skip_final_snapshot ? null : "${var.name}-final"
   auto_minor_version_upgrade = true
@@ -247,10 +248,15 @@ locals {
   }
 }
 
+locals {
+  secret_recovery_window_days = var.deletion_protection ? 7 : 0
+}
+
 resource "aws_secretsmanager_secret" "app" {
   name = "${var.name}/app"
   # Delete straight away on destroy, so a new deployment can reuse the name.
-  recovery_window_in_days = 0
+  # With deletion_protection, a deleted secret can be recovered for 7 days.
+  recovery_window_in_days = local.secret_recovery_window_days
 }
 
 resource "aws_secretsmanager_secret_version" "app" {
@@ -263,7 +269,7 @@ resource "aws_secretsmanager_secret_version" "app" {
 # of the Terraform state. Containers fail to start if a named key is missing.
 resource "aws_secretsmanager_secret" "providers" {
   name                    = "${var.name}/providers"
-  recovery_window_in_days = 0
+  recovery_window_in_days = local.secret_recovery_window_days
 }
 
 # --- Web app image registry -------------------------------------------------

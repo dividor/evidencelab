@@ -150,6 +150,20 @@ What a deploy keeps, and how it is backed up:
 - **Documents and page images** on EFS are kept across deploys.
 - **Scheduled backups:** AWS Backup backs up all three (the database, the EFS file share and Qdrant's instance) into a backup vault named after the deployment, every Sunday at 03:00 UTC, and keeps each backup for 35 days. Change this with `backup_schedule` (an AWS Backup cron expression) and `backup_retention_days`, or turn it off with `backups_enabled = false`. Restore from the AWS Backup console: a database or file share restores as a new one, and Qdrant's instance as a new instance with the index on its disk. Removing the deployment deletes the vault and its backups.
 
+### Protection against deletion
+
+A test deployment can be removed in one step. For a deployment with real data, set `deletion_protection = true` in `terraform.tfvars` and run `deploy.sh`. It is off by default. When it is on:
+
+- AWS refuses to delete the database. Removing it still takes a final snapshot, as before.
+- The backup vault is locked, so no one can delete a backup before `backup_retention_days` have passed. The vault is not deleted while it holds backups.
+- A deleted secret in Secrets Manager can be recovered for 7 days, instead of being deleted at once.
+- The transfer bucket and the pipeline files bucket are not deleted while they hold files.
+- `teardown.sh` stops before deleting anything.
+
+To remove a protected deployment, set `deletion_protection = false`, run `deploy.sh`, and then run `teardown.sh`. The deploy is needed because the protection is a setting on each AWS resource, and it must be turned off there first.
+
+The vault lock is in governance mode. An administrator with the `backup:DeleteBackupVaultLockConfiguration` permission can remove it, and turning `deletion_protection` off does this. The template never uses compliance mode, which nobody can remove.
+
 ### How the AWS services find each other
 
 The api, mcp and embedding services register their addresses in a private DNS namespace, `<name>.internal` (AWS Cloud Map). The template sets these values:
@@ -302,7 +316,7 @@ With `--demo`, the web app is built with the site's API key, so visitors can use
 deploy/aws/scripts/teardown.sh
 ```
 
-Terraform lists what it will delete and asks you to type `yes`. The database, file share and Qdrant are deleted with all their data, and the backup vault with its backups; RDS's final snapshot is kept unless `db_skip_final_snapshot` is set. The script then checks that Terraform manages nothing more for the deployment, and prints `Everything Terraform created for <name> is deleted.` It also prints a command to list anything else tagged with the deployment name. AWS's tag list keeps showing deleted resources for a while, so run that command later if you want to check.
+Terraform lists what it will delete and asks you to type `yes`. The database, file share and Qdrant are deleted with all their data, and the backup vault with its backups; RDS's final snapshot is kept unless `db_skip_final_snapshot` is set. The script then checks that Terraform manages nothing more for the deployment, and prints `Everything Terraform created for <name> is deleted.` It also prints a command to list anything else tagged with the deployment name. AWS's tag list keeps showing deleted resources for a while, so run that command later if you want to check. If `deletion_protection` is on, the script stops without deleting anything (see [Protection against deletion](#protection-against-deletion)).
 
 ### Deploying your own documents
 

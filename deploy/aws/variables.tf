@@ -349,6 +349,13 @@ variable "db_skip_final_snapshot" {
   default     = false
 }
 
+variable "deletion_protection" {
+  description = "Protect the deployment's data against deletion. true: AWS refuses to delete the database, the backup vault is locked in governance mode so backups are kept for backup_retention_days, deleted secrets can be recovered for 7 days, and S3 buckets that still hold files are not deleted. Set it to false and run deploy.sh before teardown.sh. false (the default): teardown deletes everything."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "redis_node_type" {
   description = "ElastiCache node type."
   type        = string

@@ -140,6 +140,7 @@ variables {
   db_alarm_free_memory_mb                = null
   db_alarm_swap_mb                       = null
   db_alarm_connections                   = null
+  deletion_protection                    = null
 }
 
 run "without_a_domain_serves_plain_http_on_the_load_balancer" {
@@ -1410,6 +1411,93 @@ run "a_db_engine_version_with_a_minor_version_is_refused" {
   }
 
   expect_failures = [var.db_engine_version]
+}
+
+# --- Protection against deletion -------------------------------------------
+run "without_deletion_protection_teardown_deletes_everything" {
+  command = plan
+
+  variables {
+    pipeline_files_dir = "tests/fixtures/pipeline-files"
+  }
+
+  assert {
+    condition     = aws_db_instance.main.deletion_protection == false
+    error_message = "By default the database should not be protected, so teardown can delete it."
+  }
+  assert {
+    condition     = aws_backup_vault.main[0].force_destroy == true && length(aws_backup_vault_lock_configuration.main) == 0
+    error_message = "By default the backup vault should have no lock and be deleted with its backups."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.app.recovery_window_in_days == 0 && aws_secretsmanager_secret.providers.recovery_window_in_days == 0
+    error_message = "By default secrets should be deleted straight away, so a new deployment can reuse the names."
+  }
+  assert {
+    condition     = aws_s3_bucket.transfer.force_destroy == true && aws_s3_bucket.pipeline_files[0].force_destroy == true
+    error_message = "By default teardown should delete the S3 buckets with their files."
+  }
+  assert {
+    condition     = output.deletion_protection == false
+    error_message = "The deletion_protection output should be false by default."
+  }
+}
+
+run "deletion_protection_protects_each_kind_of_data" {
+  command = plan
+
+  variables {
+    deletion_protection   = true
+    pipeline_files_dir    = "tests/fixtures/pipeline-files"
+    backup_retention_days = 90
+  }
+
+  assert {
+    condition     = aws_db_instance.main.deletion_protection == true
+    error_message = "With deletion_protection, AWS should refuse to delete the database."
+  }
+  assert {
+    condition     = aws_db_instance.main.skip_final_snapshot == false && aws_db_instance.main.final_snapshot_identifier != null
+    error_message = "With deletion_protection, the final snapshot should still be taken."
+  }
+  assert {
+    condition     = aws_backup_vault.main[0].force_destroy == false
+    error_message = "With deletion_protection, the backup vault should not be deleted while it holds backups."
+  }
+  assert {
+    condition     = length(aws_backup_vault_lock_configuration.main) == 1 && aws_backup_vault_lock_configuration.main[0].min_retention_days == 90
+    error_message = "With deletion_protection, the vault should be locked for as long as backups are kept."
+  }
+  assert {
+    condition     = aws_backup_vault_lock_configuration.main[0].changeable_for_days == null
+    error_message = "The vault lock must stay in governance mode. changeable_for_days would make it a permanent compliance lock."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.app.recovery_window_in_days == 7 && aws_secretsmanager_secret.providers.recovery_window_in_days == 7
+    error_message = "With deletion_protection, a deleted secret should be recoverable for 7 days."
+  }
+  assert {
+    condition     = aws_s3_bucket.transfer.force_destroy == false && aws_s3_bucket.pipeline_files[0].force_destroy == false
+    error_message = "With deletion_protection, S3 buckets that hold files should not be deleted."
+  }
+  assert {
+    condition     = output.deletion_protection == true
+    error_message = "The deletion_protection output should tell teardown.sh the deployment is protected."
+  }
+}
+
+run "deletion_protection_without_backups_has_no_vault_lock" {
+  command = plan
+
+  variables {
+    deletion_protection = true
+    backups_enabled     = false
+  }
+
+  assert {
+    condition     = length(aws_backup_vault_lock_configuration.main) == 0
+    error_message = "Without backups there is no vault to lock."
+  }
 }
 
 # --- Database size and settings ---------------------------------------------
