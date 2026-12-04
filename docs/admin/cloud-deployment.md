@@ -578,6 +578,30 @@ AWS delivers alerts only to an address that has confirmed it wants them. Terrafo
 - **Missed the 48 hours?** AWS deletes an unconfirmed subscription; the next deploy subscribes the address again and a new email arrives.
 - **Don't use the unsubscribe link** at the bottom of an alert email. It removes the address (after one more click on the page it opens) until the next deploy subscribes it again, which then needs confirming again. With a group mailbox, anyone in the group can do this.
 
+### Keeping Terraform's state in S3
+
+Terraform records what it created in a state file. By default this file is `deploy/aws/terraform.tfstate` on the computer that ran the deploy. The state holds every key and password Terraform generates, in plain text. A test deployment made from your own computer can keep this local file.
+
+For a production deployment, keep the state in an S3 bucket instead. The bucket keeps the keys off laptops, and it gives a team or a deploy pipeline one shared copy. Terraform locks that copy while it works, so two deploys cannot change it at once. Locking needs Terraform 1.10 or later.
+
+1. Create the bucket. Pick a name nobody else will have, because bucket names are global across AWS:
+
+   ```bash
+   deploy/aws/scripts/create-state-bucket.sh <bucket-name> <region>
+   ```
+
+   The script uses your AWS credentials and prints the account it is using. It creates the bucket if it does not exist. It then blocks all public access, turns on versioning so earlier states can be recovered, turns on default encryption, and refuses any request that does not use HTTPS. You can run it again safely.
+2. Save the `terraform { backend "s3" { ... } }` block the script prints as `deploy/aws/backend.tf`. Git ignores this file, because it names your private bucket.
+3. If the deployment already exists, move its local state into the bucket:
+
+   ```bash
+   terraform -chdir=deploy/aws init -migrate-state
+   ```
+
+   Terraform asks before it copies the state. Once the copy is in the bucket, delete the local `terraform.tfstate` and `terraform.tfstate.backup` files, because they still hold the keys.
+
+`deploy.sh` and `teardown.sh` work the same way with the backend file in place.
+
 ### Upgrading
 
 1. Check out the new release of the code.
