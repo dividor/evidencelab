@@ -66,7 +66,7 @@ STAGE = {_alias(stage): stage for stage in STAGES}
 # Built for the image's platform, so they must not run a command.
 IMAGE_PLATFORM_STAGES = ["nginx-base", "production"]
 # Run on the build machine's platform, whatever platform the image is for.
-BUILD_PLATFORM_STAGES = ["builder", "nginx-updated"]
+BUILD_PLATFORM_STAGES = ["dependencies", "nginx-updated"]
 
 UPGRADED_FILES = "COPY --from=nginx-updated /target/ /"
 
@@ -77,11 +77,18 @@ def _runs(alias: str) -> list[str]:
 
 def test_stages_when_read_then_build_nginx_upgrade_production():
     assert [_alias(stage) for stage in STAGES] == [
+        "dependencies",
         "builder",
         "nginx-base",
         "nginx-updated",
         "production",
     ]
+
+
+def test_builder_stage_when_read_then_starts_from_dependencies_stage():
+    # So it runs on the build machine's platform too, and the packages
+    # installed in dependencies stay cached while builder is always rebuilt.
+    assert STAGE["builder"][0] == "FROM dependencies AS builder"
 
 
 @pytest.mark.parametrize("alias", IMAGE_PLATFORM_STAGES)

@@ -83,12 +83,14 @@ repos:
   #   requirements.txt; apt takes Debian's current security fixes)
   # - DL3042: Avoid cache dir (handled differently)
   - repo: https://github.com/hadolint/hadolint
-    rev: v2.12.0
+    rev: v2.15.1
     hooks:
       - id: hadolint-docker
         # The upstream hook entry has no image tag, so it silently floats to
         # ghcr.io latest regardless of rev; pin the image to match rev.
-        entry: ghcr.io/hadolint/hadolint:v2.12.0 hadolint
+        # Keep this the version CI's hadolint-action runs, so a commit that
+        # passes here passes CI (tests/unit/test_ci_scanners_block.py).
+        entry: ghcr.io/hadolint/hadolint:v2.15.1 hadolint
         args: ['--ignore', 'DL3008', '--ignore', 'DL3013', '--ignore', 'DL3042']
 
   # Secret scanning with detect-secrets

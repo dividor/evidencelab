@@ -6,6 +6,7 @@ code of 0 kept every finding from failing a run, and nobody read the logs. These
 tests fail if one of them goes back to reporting only.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,12 @@ HADOLINT_STEPS = {
 TRIVY_STEPS = ["Run Trivy on API image", "Run Trivy on UI image"]
 # The rules CI's linter skips, the same as the pre-commit hook's.
 HADOLINT_IGNORED = "DL3008,DL3013,DL3042"
+# The Hadolint version each hadolint-action release runs (its Dockerfile's
+# FROM line). The pre-commit hook must run the same version: in December 2026
+# the hook ran 2.12.0 and CI 2.15.1, whose new rule DL3064 failed a pull
+# request that had passed every local check. CI pins the action by commit,
+# with the release in a comment that Dependabot updates with the commit.
+HADOLINT_ACTION_VERSIONS = {"v3.5.0": "v2.15.1"}
 
 
 def _assert_step_can_fail(step: dict) -> None:
@@ -56,16 +63,32 @@ def test_hadolint_when_read_then_lints_each_dockerfile_and_fails_on_findings(nam
     assert "failure-threshold" not in step["with"]
 
 
-def test_hadolint_when_read_then_pre_commit_skips_the_same_rules():
+def _pre_commit_hadolint() -> tuple[dict, dict]:
     config = yaml.safe_load((CI.parents[2] / ".pre-commit-config.yaml").read_text())
-    hook = next(
-        hook
+    return next(
+        (repo, hook)
         for repo in config["repos"]
         for hook in repo.get("hooks", [])
         if hook["id"].startswith("hadolint")
     )
+
+
+def test_hadolint_when_read_then_pre_commit_skips_the_same_rules():
+    _repo, hook = _pre_commit_hadolint()
     ignored = [arg for arg in hook["args"] if arg != "--ignore"]
     assert ignored == HADOLINT_IGNORED.split(",")
+
+
+def test_hadolint_when_read_then_pre_commit_runs_the_version_ci_runs():
+    releases = set(
+        re.findall(r"uses: hadolint/hadolint-action@\w+ # (v[\d.]+)", CI.read_text())
+    )
+    assert len(releases) == 1, releases
+    # A new action release needs its Hadolint version added above.
+    version = HADOLINT_ACTION_VERSIONS[releases.pop()]
+    repo, hook = _pre_commit_hadolint()
+    assert repo["rev"] == version
+    assert hook["entry"] == f"ghcr.io/hadolint/hadolint:{version} hadolint"
 
 
 def test_hadolint_when_read_then_every_dockerfile_is_linted():

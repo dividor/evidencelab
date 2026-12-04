@@ -8,8 +8,8 @@
 # needs no emulation. The one command that changes the nginx image's files
 # (the openssl upgrade) also runs on the build machine's platform.
 
-# Stage 1: Build
-FROM --platform=$BUILDPLATFORM node:18-alpine AS builder
+# Stage 1: the JavaScript packages, which Docker can reuse from its cache
+FROM --platform=$BUILDPLATFORM node:18-alpine AS dependencies
 
 WORKDIR /app
 
@@ -18,6 +18,13 @@ COPY ui/frontend/package.json ui/frontend/package-lock.json* ./
 
 # Install dependencies
 RUN npm ci --legacy-peer-deps
+
+# Stage 2: build the page. Always build this stage afresh, never from Docker's
+# cache (--no-cache-filter builder, or no_cache in a compose file): the API key
+# comes in as a build secret, and Docker does not look at a secret when it
+# decides whether to reuse a cached step, so a cached page could keep an old
+# key. The build scripts and compose files do this.
+FROM dependencies AS builder
 
 # Copy source files from ui/frontend
 COPY ui/frontend/. .
@@ -69,9 +76,6 @@ ENV REACT_APP_USER_FEEDBACK=${REACT_APP_USER_FEEDBACK}
 ARG REACT_APP_USER_MODULE=false
 ENV REACT_APP_USER_MODULE=${REACT_APP_USER_MODULE}
 
-ARG REACT_APP_API_KEY=
-ENV REACT_APP_API_KEY=${REACT_APP_API_KEY}
-
 # Deployment facts for the Privacy and Terms pages (see docs/admin/customization.md)
 ARG REACT_APP_OPERATOR_NAME=
 ENV REACT_APP_OPERATOR_NAME=${REACT_APP_OPERATOR_NAME}
@@ -89,7 +93,20 @@ ENV REACT_APP_CONTACT_EMAIL=${REACT_APP_CONTACT_EMAIL}
 # this site only (script-src 'self'), with no inline exception.
 ENV INLINE_RUNTIME_CHUNK=false
 
-RUN npm run build
+# The web interface's API key (REACT_APP_API_KEY) comes in as a build secret
+# named react_app_api_key, not as a build argument, because Docker keeps build
+# arguments in the image's history. For example:
+#   REACT_APP_API_KEY=... docker buildx build --no-cache-filter builder \
+#     --secret id=react_app_api_key,env=REACT_APP_API_KEY ...
+# Without the secret, the page carries no key, which is what sign-in required
+# (on_active) needs. The key still ends up in the built JavaScript, so anyone
+# who loads the site can read it (see SECURITY.md).
+RUN --mount=type=secret,id=react_app_api_key \
+    if [ -f /run/secrets/react_app_api_key ]; then \
+        REACT_APP_API_KEY="$(cat /run/secrets/react_app_api_key)"; \
+        export REACT_APP_API_KEY; \
+    fi; \
+    npm run build
 
 # Stage 2: the nginx image, for the image's platform
 # alpine-slim is plain nginx without the xslt, njs, image-filter, geoip and acme
