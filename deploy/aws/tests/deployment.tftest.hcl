@@ -131,6 +131,7 @@ variables {
   bedrock_alarms                  = null
   bedrock_call_log                = null
   bedrock_call_log_retention_days = null
+  bedrock_daily_stop              = null
   extra_environment               = {}
 
   # null takes the defaults (the variables are not nullable), so the runs check

@@ -461,3 +461,37 @@ variable "bedrock_call_log_retention_days" {
     error_message = "bedrock_call_log_retention_days must be one CloudWatch Logs offers: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 or 3653."
   }
 }
+
+variable "bedrock_daily_stop" {
+  description = "The daily hard stop on Amazon Bedrock spending (bedrock_daily_stop.tf), in US dollars per UTC day for each caller: evidence_lab_limit_usd for the app's own task role, other_caller_limit_usd for any other IAM role or user in the account. A caller past its cap is blocked from calling Bedrock models until a person removes the block. Checked every check_every_minutes (default 1). Needs bedrock_call_log, alert_emails and a price in config.json for every Bedrock model. null: off. See \"A daily hard stop\" in docs/admin/cloud-deployment.md."
+  type = object({
+    evidence_lab_limit_usd = number
+    other_caller_limit_usd = number
+    check_every_minutes    = optional(number, 1)
+  })
+  default = null
+
+  validation {
+    condition     = var.bedrock_daily_stop == null ? true : var.bedrock_daily_stop.evidence_lab_limit_usd > 0 && var.bedrock_daily_stop.other_caller_limit_usd > 0
+    error_message = "bedrock_daily_stop's caps, evidence_lab_limit_usd and other_caller_limit_usd, must be more than 0 US dollars."
+  }
+
+  validation {
+    condition = var.bedrock_daily_stop == null ? true : (
+      var.bedrock_daily_stop.check_every_minutes >= 1
+      && var.bedrock_daily_stop.check_every_minutes <= 60
+      && floor(var.bedrock_daily_stop.check_every_minutes) == var.bedrock_daily_stop.check_every_minutes
+    )
+    error_message = "bedrock_daily_stop.check_every_minutes must be a whole number of minutes from 1 to 60."
+  }
+
+  validation {
+    condition     = var.bedrock_daily_stop == null || length(var.alert_emails) > 0
+    error_message = "bedrock_daily_stop needs at least one address in alert_emails, or no one would hear of a block."
+  }
+
+  validation {
+    condition     = var.bedrock_daily_stop == null || var.bedrock_call_log
+    error_message = "bedrock_daily_stop needs bedrock_call_log, which is how it finds what each caller used."
+  }
+}
