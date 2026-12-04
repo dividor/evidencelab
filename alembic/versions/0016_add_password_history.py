@@ -15,12 +15,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute(
-        """
+    op.execute("""
         ALTER TABLE users
         ADD COLUMN IF NOT EXISTS password_history JSONB
-        """
-    )
+        """)
 
 
 def downgrade() -> None:
