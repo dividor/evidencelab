@@ -44,6 +44,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 - Brief check pages no longer overload the API and database. One open page had taken a deployment down twice (#751). No page asks the API for updates on a fixed timer any more (#752).
 - Highlighting no longer adds a row to the Activity tab for every passage. Its cost is still counted in LLM Usage and the daily AI limit (#754).
+- A data source can be named in API requests by the name people see (its key in `config.json`) as well as by its `data_subdir`. Both now reach the same documents; before, the display name failed with "Internal server error". A data source that doesn't exist now gets a 400 error that names it, not a 500 "Internal server error" (#796).
 
 ### AWS deployment
 

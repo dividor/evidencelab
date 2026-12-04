@@ -65,6 +65,27 @@ class TestServerError:
         )
         assert http.detail == INTERNAL_TEXT
 
+    def test_server_error_when_unknown_data_source_then_400_with_its_name(
+        self, monkeypatch
+    ):
+        """A data source that doesn't exist is the client's mistake, not ours."""
+        monkeypatch.setattr(errors, "API_DEBUG", False)
+        exc = ValueError("Invalid data_source: nope. Valid sources: ['wfp']")
+        http = errors.server_error(
+            exc, "Error getting documents", logging.getLogger("t")
+        )
+        assert http.status_code == 400
+        assert http.detail == str(exc)
+
+    def test_server_error_when_other_value_error_then_500_without_its_text(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(errors, "API_DEBUG", False)
+        exc = ValueError("column sys_x does not exist")
+        http = errors.server_error(exc, "x", logging.getLogger("t"))
+        assert http.status_code == 500
+        assert http.detail == errors.INTERNAL_ERROR_DETAIL
+
 
 class TestValueErrorDetail:
     def test_value_error_detail_when_safe_prefix_then_shown(self, monkeypatch):
@@ -111,6 +132,23 @@ class TestThumbnailRoute:
         response = _thumbnail(monkeypatch, RuntimeError(INTERNAL_TEXT))
         assert response.status_code == 500
         assert response.json() == {"detail": errors.INTERNAL_ERROR_DETAIL}
+
+
+class TestDocumentsRouteDataSource:
+    def test_documents_when_unknown_data_source_then_400(self, monkeypatch):
+        monkeypatch.setattr(errors, "API_DEBUG", False)
+        from ui.backend.utils import app_state
+
+        monkeypatch.setattr(app_state, "_get_valid_data_sources", lambda: {"wfp"})
+        monkeypatch.setattr(
+            documents_routes, "get_pg_for_source", app_state.get_pg_for_source
+        )
+        app = FastAPI()
+        app.include_router(documents_routes.router)
+        with TestClient(app) as client:
+            response = client.get("/documents", params={"data_source": "nope"})
+        assert response.status_code == 400
+        assert response.json()["detail"].startswith("Invalid data_source: nope")
 
 
 class TestAppHandler:
