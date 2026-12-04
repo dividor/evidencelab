@@ -18,7 +18,12 @@ _SECRET = secrets.token_urlsafe(32)
 
 def _token(secret=_SECRET, aud=("fastapi-users:auth",), expires_in=3600):
     return jwt.encode(
-        {"sub": "u", "aud": list(aud), "exp": int(time.time()) + expires_in},
+        {
+            "sub": "u",
+            "aud": list(aud),
+            "exp": int(time.time()) + expires_in,
+            "auth_time": int(time.time()),
+        },
         secret,
         algorithm="HS256",
     )

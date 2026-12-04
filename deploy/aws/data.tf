@@ -102,6 +102,9 @@ resource "aws_db_instance" "main" {
   auto_minor_version_upgrade = true
   apply_immediately          = true
 
+  # With security_logs, Postgres's log goes to CloudWatch (security_logs.tf).
+  enabled_cloudwatch_logs_exports = local.security_logs ? ["postgresql"] : []
+
   # The version is db_engine_version's default minor version when the database
   # is created; after that AWS applies minor upgrades itself in the maintenance
   # window. Following the default on every run would make a deploy upgrade
@@ -111,6 +114,8 @@ resource "aws_db_instance" "main" {
   lifecycle {
     ignore_changes = [engine_version]
   }
+
+  depends_on = [aws_cloudwatch_log_group.postgres]
 }
 
 # The certificate authorities RDS signs its server certificates with, so the

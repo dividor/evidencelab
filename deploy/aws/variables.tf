@@ -469,6 +469,25 @@ variable "bedrock_call_log_retention_days" {
   }
 }
 
+variable "security_logs" {
+  description = "Security logs (security_logs.tf): load balancer access logs, VPC flow logs and, with cloudfront_enabled, CloudFront access logs go to an S3 bucket; AWS WAF's records go to a bucket in us-east-1; Postgres's log goes to CloudWatch. All are kept for security_log_retention_days. false: none of them, at no cost."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "security_log_retention_days" {
+  description = "Days to keep the security logs, in the S3 buckets and in CloudWatch."
+  type        = number
+  default     = 90
+  nullable    = false
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.security_log_retention_days)
+    error_message = "security_log_retention_days must be one CloudWatch Logs offers: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 or 3653."
+  }
+}
+
 variable "bedrock_daily_stop" {
   description = "The daily hard stop on Amazon Bedrock spending (bedrock_daily_stop.tf), in US dollars per UTC day for each caller: evidence_lab_limit_usd for the app's own task role, other_caller_limit_usd for any other IAM role or user in the account. A caller past its cap is blocked from calling Bedrock models until a person removes the block. Checked every check_every_minutes (default 1). Needs bedrock_call_log, alert_emails and a price in config.json for every Bedrock model. null: off. See \"A daily hard stop\" in docs/admin/cloud-deployment.md."
   type = object({
