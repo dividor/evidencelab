@@ -40,10 +40,15 @@ mock_provider "aws" {
     }
   }
   mock_resource "aws_iam_role" {
-    # Known while planning, so tests can compare role ARNs.
+    # Known while planning, so tests can compare role ARNs. Every computed
+    # value is set, so planning and applying agree when a run applies a role.
     override_during = plan
     defaults = {
-      arn = "arn:aws:iam::123456789012:role/evidencelab-ecs-execution"
+      arn         = "arn:aws:iam::123456789012:role/evidencelab-ecs-execution"
+      id          = "evidencelab-ecs-execution"
+      name_prefix = ""
+      create_date = "2026-11-20T00:00:00Z"
+      unique_id   = "role-unique-id-for-tests"
     }
   }
   mock_resource "aws_lb" {
@@ -250,7 +255,7 @@ run "containers_get_the_load_balancer_settings" {
     error_message = "Postgres connections should verify the server certificate."
   }
   assert {
-    condition     = startswith(local.app_environment["RATELIMIT_STORAGE_URL"], "rediss://")
+    condition     = startswith(nonsensitive(local.app_secrets["RATELIMIT_STORAGE_URL"]), "rediss://")
     error_message = "Rate-limit counts should be shared through Redis over TLS."
   }
   assert {
@@ -1655,5 +1660,313 @@ run "s3_endpoint_is_on_the_private_route_table" {
   assert {
     condition     = length(aws_vpc_endpoint.s3.route_table_ids) == 1 && contains(aws_vpc_endpoint.s3.route_table_ids, aws_route_table.private.id)
     error_message = "The S3 endpoint should be on the private subnets' route table, where the containers run, and only there."
+  }
+}
+
+# --- Qdrant's key -----------------------------------------------------------
+
+run "qdrants_key_is_not_in_its_start_up_script" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  override_resource {
+    target          = random_password.qdrant_api_key
+    override_during = plan
+    values          = { result = "test-qdrant-key-not-real" }
+  }
+  override_resource {
+    target          = aws_secretsmanager_secret.qdrant
+    override_during = plan
+    values          = { arn = "arn:aws:secretsmanager:us-east-2:123456789012:secret:evidencelab/qdrant-AbCdEf" }
+  }
+
+  assert {
+    condition     = !strcontains(aws_instance.qdrant[0].user_data, "test-qdrant-key-not-real")
+    error_message = "Qdrant's key must not be written into the instance's start-up script."
+  }
+  assert {
+    condition     = strcontains(aws_instance.qdrant[0].user_data, "secretsmanager get-secret-value") && strcontains(aws_instance.qdrant[0].user_data, "--secret-id 'arn:aws:secretsmanager:us-east-2:123456789012:secret:evidencelab/qdrant-AbCdEf'")
+    error_message = "The start-up script should read Qdrant's key from its own secret."
+  }
+  assert {
+    condition     = strcontains(aws_instance.qdrant[0].user_data, "--env-file /var/lib/qdrant/env") && strcontains(aws_instance.qdrant[0].user_data, "chmod 600 /var/lib/qdrant/env")
+    error_message = "The key should reach Docker through a file only root can read."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret_version.qdrant[0].secret_string == "test-qdrant-key-not-real"
+    error_message = "Qdrant's own secret should hold the key the containers use."
+  }
+  assert {
+    condition     = strcontains(aws_instance.qdrant[0].user_data, "- [scripts-user, always]")
+    error_message = "The start-up script should run at every boot, so a changed script takes effect on the next start."
+  }
+}
+
+run "changing_qdrants_start_up_script_keeps_the_instance" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  assert {
+    condition     = aws_instance.qdrant[0].user_data_replace_on_change == false
+    error_message = "A new start-up script must not replace the Qdrant instance: its index is on the instance's disk."
+  }
+}
+
+run "qdrants_instance_may_read_only_its_own_key" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  override_resource {
+    target          = aws_secretsmanager_secret.qdrant
+    override_during = plan
+    values          = { arn = "arn:aws:secretsmanager:us-east-2:123456789012:secret:evidencelab/qdrant-AbCdEf" }
+  }
+  override_resource {
+    target          = aws_iam_instance_profile.qdrant
+    override_during = plan
+    values          = { name = "evidencelab-qdrant" }
+  }
+
+  assert {
+    condition     = aws_instance.qdrant[0].iam_instance_profile == "evidencelab-qdrant"
+    error_message = "The Qdrant instance should run with its own instance profile."
+  }
+  assert {
+    condition = (
+      length(data.aws_iam_policy_document.qdrant_read_key[0].statement) == 1
+      && data.aws_iam_policy_document.qdrant_read_key[0].statement[0].actions == toset(["secretsmanager:GetSecretValue"])
+      && data.aws_iam_policy_document.qdrant_read_key[0].statement[0].resources == toset(["arn:aws:secretsmanager:us-east-2:123456789012:secret:evidencelab/qdrant-AbCdEf"])
+    )
+    error_message = "The Qdrant instance should be allowed to read its own key and nothing else."
+  }
+}
+
+run "with_a_qdrant_url_there_is_no_qdrant_role_or_secret" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  variables {
+    qdrant_url = "https://cluster.us-east-2-0.aws.cloud.qdrant.io:6333"
+  }
+
+  assert {
+    condition     = length(aws_iam_role.qdrant) == 0 && length(aws_secretsmanager_secret.qdrant) == 0 && length(aws_iam_instance_profile.qdrant) == 0
+    error_message = "Without a Qdrant instance there should be no role or secret for one."
+  }
+}
+
+# --- Redis password ---------------------------------------------------------
+
+run "redis_requires_a_password_that_the_containers_get_as_a_secret" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  override_resource {
+    target          = random_password.redis_auth_token
+    override_during = plan
+    values          = { result = "test-redis-password-not-real" }
+  }
+  override_resource {
+    target          = aws_elasticache_replication_group.main
+    override_during = plan
+    values          = { primary_endpoint_address = "master.evidencelab.abc123.use2.cache.amazonaws.com" }
+  }
+
+  assert {
+    condition     = aws_elasticache_replication_group.main.auth_token == "test-redis-password-not-real"
+    error_message = "Redis should require the generated password."
+  }
+  assert {
+    condition     = random_password.redis_auth_token.special == false && random_password.redis_auth_token.length >= 16
+    error_message = "The Redis password should be 16 or more letters and digits: ElastiCache refuses most punctuation."
+  }
+  assert {
+    condition     = local.app_secrets["RATELIMIT_STORAGE_URL"] == "rediss://:test-redis-password-not-real@master.evidencelab.abc123.use2.cache.amazonaws.com:6379/0"
+    error_message = "The Redis URL should carry the password, over TLS."
+  }
+  assert {
+    condition     = !contains(keys(local.app_environment), "RATELIMIT_STORAGE_URL")
+    error_message = "The Redis URL holds the password, so it must not be a plain container setting."
+  }
+  assert {
+    condition     = contains([for s in local.app_secrets_refs : s.name], "RATELIMIT_STORAGE_URL")
+    error_message = "The containers should get the Redis URL from the app secret."
+  }
+}
+
+run "an_existing_redis_gets_its_password_in_place" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  assert {
+    condition     = aws_elasticache_replication_group.main.auth_token_update_strategy == "ROTATE"
+    error_message = "Adding the password to an existing Redis must use ROTATE, which AWS applies in place while the containers switch over."
+  }
+}
+
+# --- Security groups --------------------------------------------------------
+
+run "each_container_group_accepts_only_what_it_serves" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  override_resource {
+    target          = aws_security_group.ui
+    override_during = plan
+    values          = { id = "sg-ui" }
+  }
+  override_resource {
+    target          = aws_security_group.tasks
+    override_during = plan
+    values          = { id = "sg-tasks" }
+  }
+  override_resource {
+    target          = aws_security_group.embedding
+    override_during = plan
+    values          = { id = "sg-embedding" }
+  }
+  override_resource {
+    target          = aws_security_group.alb
+    override_during = plan
+    values          = { id = "sg-alb" }
+  }
+  override_resource {
+    target          = aws_security_group.data
+    override_during = plan
+    values          = { id = "sg-data" }
+  }
+
+  # Only the load balancer reaches ui, only on port 80.
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.ui_from_alb.security_group_id == "sg-ui" && aws_vpc_security_group_ingress_rule.ui_from_alb.referenced_security_group_id == "sg-alb" && aws_vpc_security_group_ingress_rule.ui_from_alb.from_port == 80 && aws_vpc_security_group_ingress_rule.ui_from_alb.to_port == 80
+    error_message = "ui should accept port 80 from the load balancer."
+  }
+  assert {
+    condition     = aws_vpc_security_group_egress_rule.alb_to_ui.referenced_security_group_id == "sg-ui"
+    error_message = "The load balancer should send to the ui group."
+  }
+  # The api and mcp accept only ui, on their own ports.
+  assert {
+    condition = (
+      length(aws_vpc_security_group_ingress_rule.tasks_from_ui) == 2
+      && alltrue([for r in values(aws_vpc_security_group_ingress_rule.tasks_from_ui) : r.security_group_id == "sg-tasks" && r.referenced_security_group_id == "sg-ui" && r.from_port == r.to_port])
+      && sort([for r in values(aws_vpc_security_group_ingress_rule.tasks_from_ui) : tostring(r.from_port)]) == tolist(["8000", "8001"])
+    )
+    error_message = "The tasks group should accept only ports 8000 (api) and 8001 (mcp), only from ui."
+  }
+  assert {
+    condition     = sort([for r in values(aws_vpc_security_group_egress_rule.ui_to_backend) : "${r.referenced_security_group_id}:${r.from_port}-${r.to_port}"]) == tolist(["sg-tasks:8000-8000", "sg-tasks:8001-8001"])
+    error_message = "ui should reach only the api and mcp ports in the tasks group."
+  }
+  assert {
+    condition     = aws_vpc_security_group_egress_rule.ui_https_out.ip_protocol == "tcp" && aws_vpc_security_group_egress_rule.ui_https_out.from_port == 443 && aws_vpc_security_group_egress_rule.ui_https_out.to_port == 443
+    error_message = "ui should reach the internet only over HTTPS."
+  }
+  # Embedding accepts only the tasks group, on 7997, and goes out only on 443.
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.embedding_from_tasks.security_group_id == "sg-embedding" && aws_vpc_security_group_ingress_rule.embedding_from_tasks.referenced_security_group_id == "sg-tasks" && aws_vpc_security_group_ingress_rule.embedding_from_tasks.from_port == 7997 && aws_vpc_security_group_ingress_rule.embedding_from_tasks.to_port == 7997
+    error_message = "Embedding should accept port 7997 from the tasks group only."
+  }
+  assert {
+    condition     = aws_vpc_security_group_egress_rule.embedding_https_out.ip_protocol == "tcp" && aws_vpc_security_group_egress_rule.embedding_https_out.from_port == 443 && aws_vpc_security_group_egress_rule.embedding_https_out.to_port == 443
+    error_message = "Embedding should reach the internet only over HTTPS."
+  }
+  # Each service is in its own group.
+  assert {
+    condition = (
+      aws_ecs_service.ui.network_configuration[0].security_groups == toset(["sg-ui"])
+      && aws_ecs_service.backend["api"].network_configuration[0].security_groups == toset(["sg-tasks"])
+      && aws_ecs_service.backend["mcp"].network_configuration[0].security_groups == toset(["sg-tasks"])
+      && aws_ecs_service.backend["embedding"].network_configuration[0].security_groups == toset(["sg-embedding"])
+    )
+    error_message = "ui, api/mcp and embedding should each run in their own security group."
+  }
+  # The data services still accept the tasks group, Qdrant on 6333 only.
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.data_from_tasks["qdrant"].referenced_security_group_id == "sg-tasks" && aws_vpc_security_group_ingress_rule.data_from_tasks["qdrant"].from_port == 6333 && aws_vpc_security_group_ingress_rule.data_from_tasks["qdrant"].to_port == 6333
+    error_message = "Qdrant should be reachable from the tasks group (api, mcp, pipeline, restore) on 6333 only."
+  }
+}
+
+run "the_tasks_group_keeps_its_name_so_it_is_not_replaced" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  assert {
+    condition     = aws_security_group.tasks.name == "evidencelab-tasks" && aws_security_group.tasks.description == "Evidence Lab containers"
+    error_message = "Renaming or redescribing the tasks group would replace it on upgrade."
+  }
+}
+
+# --- Web app image registry -------------------------------------------------
+
+run "the_web_app_registry_never_overwrites_a_tag_and_scans_each_push" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  assert {
+    condition     = aws_ecr_repository.ui.image_tag_mutability == "IMMUTABLE"
+    error_message = "A web app image tag should never be pushed twice."
+  }
+  assert {
+    condition     = aws_ecr_repository.ui.image_scanning_configuration[0].scan_on_push == true
+    error_message = "ECR should scan each web app image when it is pushed."
+  }
+}
+
+# The tag parameter is created with ui_image_tag and then left to
+# scripts/build-ui-image.sh. Here it was created with "first-build"; a later
+# plan with another ui_image_tag must keep the recorded tag, not go back to the
+# setting.
+run "the_image_tag_parameter_is_created" {
+  command   = apply
+  state_key = "ui_image_tag"
+
+  variables {
+    ui_image_tag = "first-build"
+  }
+
+  plan_options {
+    target = [aws_ssm_parameter.ui_image_tag]
+  }
+}
+
+run "the_ui_service_runs_the_tag_the_build_recorded" {
+  command   = plan
+  state_key = "ui_image_tag"
+
+  variables {
+    ui_image_tag = "a-later-setting"
+  }
+
+  override_resource {
+    target          = aws_ecr_repository.ui
+    override_during = plan
+    values          = { repository_url = "123456789012.dkr.ecr.us-east-2.amazonaws.com/evidencelab/ui" }
+  }
+
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.ui.container_definitions)[0].image == "123456789012.dkr.ecr.us-east-2.amazonaws.com/evidencelab/ui:first-build"
+    error_message = "The ui task should run the tag recorded in the parameter, not go back to ui_image_tag."
+  }
+}
+
+run "the_image_tag_parameter_starts_at_ui_image_tag" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  assert {
+    condition     = aws_ssm_parameter.ui_image_tag.name == "/evidencelab/ui-image-tag" && aws_ssm_parameter.ui_image_tag.insecure_value == "latest"
+    error_message = "The tag parameter should start at ui_image_tag, the tag an existing deployment already runs."
   }
 }

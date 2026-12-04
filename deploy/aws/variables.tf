@@ -27,7 +27,7 @@ variable "evidencelab_version" {
 }
 
 variable "ui_image_tag" {
-  description = "Tag of the web app image pushed to this deployment's ECR repository by scripts/build-ui-image.sh."
+  description = "Web app image tag the deployment starts with, before scripts/build-ui-image.sh pushes its first image. Each build then pushes an image with a tag of its own and records it in the <name>/ui-image-tag parameter, which the ui service follows; changing this setting later has no effect."
   type        = string
   default     = "latest"
 }

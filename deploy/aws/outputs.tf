@@ -35,7 +35,24 @@ output "ui_repository_url" {
 }
 
 output "ui_image_tag" {
-  value = var.ui_image_tag
+  description = "Tag of the web app image the ui service runs."
+  value       = aws_ssm_parameter.ui_image_tag.insecure_value
+}
+
+output "ui_image_tag_parameter" {
+  description = "SSM parameter scripts/build-ui-image.sh records each new web app image tag in."
+  value       = aws_ssm_parameter.ui_image_tag.name
+}
+
+output "redis_replication_group_id" {
+  description = "ElastiCache replication group; the upgrade notes make its password required with it."
+  value       = aws_elasticache_replication_group.main.replication_group_id
+}
+
+output "redis_auth_token" {
+  description = "Redis password, for the one-off command in the upgrade notes that makes it required."
+  value       = random_password.redis_auth_token.result
+  sensitive   = true
 }
 
 output "anonymous_access" {

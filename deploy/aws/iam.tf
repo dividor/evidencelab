@@ -41,6 +41,48 @@ resource "aws_iam_role_policy" "read_secrets" {
   policy = data.aws_iam_policy_document.read_secrets.json
 }
 
+# --- Qdrant's instance -----------------------------------------------------
+
+# The Qdrant instance's role. Its start-up script reads Qdrant's key with it
+# (data.tf). It may read that one secret and nothing else.
+data "aws_iam_policy_document" "ec2_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ec2.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "qdrant" {
+  count              = local.qdrant_on_ec2 ? 1 : 0
+  name               = "${var.name}-qdrant"
+  assume_role_policy = data.aws_iam_policy_document.ec2_assume.json
+}
+
+data "aws_iam_policy_document" "qdrant_read_key" {
+  count = local.qdrant_on_ec2 ? 1 : 0
+
+  statement {
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.qdrant[0].arn]
+  }
+}
+
+resource "aws_iam_role_policy" "qdrant_read_key" {
+  count  = local.qdrant_on_ec2 ? 1 : 0
+  name   = "read-qdrant-key"
+  role   = aws_iam_role.qdrant[0].id
+  policy = data.aws_iam_policy_document.qdrant_read_key[0].json
+}
+
+resource "aws_iam_instance_profile" "qdrant" {
+  count = local.qdrant_on_ec2 ? 1 : 0
+  name  = "${var.name}-qdrant"
+  role  = aws_iam_role.qdrant[0].name
+}
+
 # --- Task role: Amazon Bedrock ---------------------------------------------
 
 data "aws_caller_identity" "current" {}
