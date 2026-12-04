@@ -28,6 +28,10 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - Models that refuse a forced tool call, such as Sonnet 5.5 and Opus 5.5, work for the Assistant and the Brief writer (#765). The Assistant and Brief work again with the Hugging Face combo's model, whose provider had refused the reply format (#770).
 - Gemini 3.1 Flash-Lite, Gemini 4 Argon, and Haiku 4.5, Haiku 5.5 and Opus 5.5 fast on Microsoft Foundry were added to the stock `config.json` (#756).
 
+### Document processing
+
+- Numbered list items show their number once in passages, not twice as in "1.1. 1.1. Training modules" (#786). Reprocess a document to apply this.
+
 ### Sign-in and access
 
 - Each group's Dataset Access is applied to every API route and every MCP and A2A tool. Before, it only limited the dataset menu, the Research Assistant and the Brief outline (#761).
