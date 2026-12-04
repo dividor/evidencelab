@@ -25,12 +25,17 @@ def post_process_chunks(
 
     footnote_elements_map = _build_footnote_elements_map(chunks)
     _annotate_inline_references(chunks, footnote_numbers)
+    referenced_anywhere = set().union(
+        *(_collect_referenced_footnotes(c.get("chunk_elements", [])) for c in chunks)
+    )
 
     for chunk in chunks:
         chunk_elements = chunk.get("chunk_elements", [])
         referenced_footnotes = _collect_referenced_footnotes(chunk_elements)
         filtered_elements, present_footnotes, removed_footnotes = (
-            _filter_chunk_elements(chunk_elements, referenced_footnotes)
+            _filter_chunk_elements(
+                chunk_elements, referenced_footnotes, referenced_anywhere
+            )
         )
         added_footnotes = _add_missing_footnotes(
             filtered_elements,
@@ -39,25 +44,38 @@ def post_process_chunks(
         )
         _sort_chunk_elements(filtered_elements)
         chunk["chunk_elements"] = filtered_elements
-        # Elements are only built from provenance entries carrying a bounding
-        # box, so a document with no page geometry (any .docx or .doc) has
-        # none, and rebuilding from them would replace real text with an empty
-        # string. Keep what the chunker produced when the rebuild adds nothing.
-        rebuilt = _build_chunk_text(filtered_elements)
-        if rebuilt.strip():
-            chunk["text"] = rebuilt
-        elif filtered_elements:
-            logger.warning(
-                "Chunk %s: rebuilt text empty despite %s elements; keeping original",
-                chunk.get("chunk_index"),
-                len(filtered_elements),
-            )
+        _rebuild_chunk_text(chunk, filtered_elements)
         chunk["text"] = _inject_hierarchy_prefix(
             chunk["text"], chunk.get("headings", [])
         )
         _log_footnote_changes(removed_footnotes, added_footnotes)
 
     return chunks
+
+
+def _rebuild_chunk_text(
+    chunk: Dict[str, Any], filtered_elements: List[Dict[str, Any]]
+) -> None:
+    """Rebuild the chunk's text from its elements, in page order and with its
+    footnotes, when the elements hold all of its text.
+
+    Elements are only built for items with a bounding box. A Word file's
+    paragraphs have none, so a Word chunk's only elements are its tables:
+    rebuilding from them replaced the chunk's paragraphs, and the footnotes
+    placed after them, with the table's text. Such a chunk keeps the text the
+    chunker produced.
+    """
+    if not chunk.get("elements_cover_text", True):
+        return
+    rebuilt = _build_chunk_text(filtered_elements)
+    if rebuilt.strip():
+        chunk["text"] = rebuilt
+    elif filtered_elements:
+        logger.warning(
+            "Chunk %s: rebuilt text empty despite %s elements; keeping original",
+            chunk.get("chunk_index"),
+            len(filtered_elements),
+        )
 
 
 def _annotate_inline_references(
@@ -82,15 +100,25 @@ def _collect_referenced_footnotes(chunk_elements: List[Dict[str, Any]]) -> set:
 
 
 def _filter_chunk_elements(
-    chunk_elements: List[Dict[str, Any]], referenced_footnotes: set
+    chunk_elements: List[Dict[str, Any]],
+    referenced_footnotes: set,
+    referenced_anywhere: set,
 ) -> Tuple[List[Dict[str, Any]], set, int]:
+    """Keep the footnotes this chunk refers to and those no chunk refers to.
+
+    A footnote another chunk refers to is removed here, because
+    _add_missing_footnotes copies it into that chunk. A footnote no chunk is
+    found to refer to stays where it is: its marker is often joined to the
+    word before it ("programme,2") or lost in parsing, and removing it would
+    take it out of every chunk and out of search.
+    """
     present_footnotes = set()
     filtered_elements = []
     removed_footnotes = 0
     for elem in chunk_elements:
         if elem.get("is_reference"):
             footnote_num = _extract_footnote_number(elem)
-            if footnote_num is None:
+            if footnote_num is None or footnote_num not in referenced_anywhere:
                 filtered_elements.append(elem)
                 continue
             if footnote_num in referenced_footnotes:
