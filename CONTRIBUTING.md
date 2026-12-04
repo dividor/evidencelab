@@ -508,7 +508,11 @@ themselves once CI passes and a maintainer has approved them.
 - **Description**: Clearly explain what and why
 - **Link Issues**: Reference related issues
 - **Screenshots**: Include for UI changes
-- **Breaking Changes**: Clearly document any breaking changes
+- **Changelog**: Add your change to `## [Unreleased]` at the top of
+  `CHANGELOG.md`, in the format under [Changelog format](#changelog-format)
+- **Breaking Changes**: Anything people already running Evidence Lab must do
+  or check when they upgrade goes under the `**Breaking changes**` heading of
+  the `### Upgrade Notes` in `## [Unreleased]`, as well as in the PR
 
 ### PR Template
 
@@ -677,12 +681,15 @@ the image that was tested, with the same digest under every name.
 ### Cutting a release
 
 1. **Merge the changelog entry first.** Open a PR to `main`, titled
-   `docs: add vX.Y.Z changelog entry`, with the `CHANGELOG.md` entry (format
-   below), dated the day you merge it. The release is tagged on the candidate's
-   own commit, so the entry has to be in the candidate: the Publish images
+   `docs: add vX.Y.Z changelog entry`. In it, rename `## [Unreleased]` to
+   `## [X.Y.Z] - YYYY-MM-DD`, dated the day you merge it, write the opening
+   paragraph, and put a new, empty `## [Unreleased]` with its opening paragraph
+   above it (format below). The release is tagged on the candidate's own
+   commit, so the entry has to be in the candidate: the Publish images
    workflow refuses a candidate or release tag whose commit has no entry for
-   that version. If a later candidate brings fixes, update the entry in the
-   same way before tagging it.
+   that version, or whose `## [Unreleased]` still lists changes, since those
+   are in the release too. If a later candidate brings fixes, move their lines
+   into the entry in the same way before tagging it.
 
 2. **Tag the candidate** on the merged commit, once its Publish images run has
    succeeded (that run publishes `sha-<commit>`) and its CI and Demo E2E runs
@@ -753,7 +760,10 @@ if it is the newest release overall. The fix must reach `main` by its own PR.
 
 ### Changelog format
 
-`CHANGELOG.md` is the release notes. Each release is one entry, newest first:
+`CHANGELOG.md` is the release notes. At the top, `## [Unreleased]` lists what
+has merged to `main` since the last release: each PR adds its own lines there,
+in the same format as a release entry, so nothing is left out of the next
+release's notes. Below it, each release is one entry, newest first:
 
 - `## [X.Y.Z] - YYYY-MM-DD`, followed by one paragraph saying what the
   release is about.
@@ -761,9 +771,13 @@ if it is the newest release overall. The fix must reach `main` by its own PR.
   Search, Map, Admin, Auth & UI fixes, Deployment & CI). Each bullet is one
   change in the past tense and ends with its PR number: `(#123)`. Dependency
   bumps are one bullet listing package, version and PR.
-- `### Upgrade Notes` last: new migrations (they apply automatically on
-  deploy), new or changed `config.json` keys, new environment variables, and
-  behaviour changes an operator must know about.
+- `### Upgrade Notes` last. It starts with `**Breaking changes: check these
+  before you upgrade.**`: anything that stops working, needs a setting, a
+  command or a decision from people already running Evidence Lab, or briefly
+  takes the site down. Then `**Other changes you may notice**`, and then
+  `**Migrations, settings and dependencies**`: new migrations (they apply
+  automatically on deploy), new or changed `config.json` keys and new
+  environment variables. Leave out a heading with nothing under it.
 
 ### Release Checklist
 
