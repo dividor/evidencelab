@@ -31,11 +31,16 @@ def server_error(exc: Exception, what: str, log: logging.Logger) -> HTTPExceptio
     A request that waited too long for a database connection gets 503, so the
     client can tell "busy, try again" from a fault. An HTTPException is a
     deliberate answer (a data source the user may not use is 403) and is kept
-    as it is. Anything else gets 500. The traceback goes to the log, never to
-    the client.
+    as it is. A ValueError that only repeats what the client sent, such as a
+    data source that doesn't exist, is the client's mistake and gets 400, as
+    it does when no route catches it. Anything else gets 500. The traceback
+    goes to the log, never to the client.
     """
     if isinstance(exc, HTTPException):
         return exc
+    if isinstance(exc, ValueError) and str(exc).startswith(SAFE_VALUE_ERROR_PREFIXES):
+        log.warning("%s: %s", what, exc)
+        return HTTPException(status_code=400, detail=str(exc))
     if isinstance(exc, PostgresPoolTimeout):
         log.warning("%s: %s", what, exc)
         return HTTPException(status_code=503, detail=BUSY_DETAIL)
