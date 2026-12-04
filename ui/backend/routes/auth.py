@@ -17,10 +17,13 @@ from fastapi_users.router.oauth import STATE_TOKEN_AUDIENCE, generate_state_toke
 from ui.backend.auth.models import User
 from ui.backend.auth.oauth import google_oauth_client, microsoft_oauth_client
 from ui.backend.auth.schemas import UserCreate, UserRead
+from ui.backend.auth.session_age import signed_in_at
 from ui.backend.auth.users import (
     AUTH_SECRET,
+    SessionJWTStrategy,
     bearer_backend,
     cookie_backend,
+    cookie_transport,
     current_active_user,
     fastapi_users,
     get_user_manager,
@@ -278,24 +281,48 @@ router.include_router(
 #
 # A valid session cookie is required (current_active_user returns 401
 # otherwise), so this cannot bootstrap a session — only extend an existing one.
+# The new token keeps the time of the original sign-in, so the session still
+# ends AUTH_SESSION_MAX_AGE after it (ui/backend/auth/session_age.py).
 # ---------------------------------------------------------------------------
+
+
+def _session_signed_in_at(request: Request, strategy: SessionJWTStrategy) -> int:
+    """When the sign-in behind this request's session token happened.
+
+    Reads the tokens in the order sign-in does (a bearer token, then the
+    cookie). current_active_user has already accepted one of them.
+    """
+    scheme, _, bearer = request.headers.get("authorization", "").partition(" ")
+    tokens = [bearer] if scheme.lower() == "bearer" else []
+    tokens.append(request.cookies.get(cookie_transport.cookie_name, ""))
+    for token in tokens:
+        claims = strategy.decode(token) if token else None
+        started = signed_in_at(claims) if claims else None
+        if started is not None:
+            return started
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
 
 
 @router.post("/refresh", tags=["auth"])
 async def refresh_session(
+    request: Request,
     user: User = Depends(current_active_user),
-    strategy=Depends(cookie_backend.get_strategy),
+    strategy: SessionJWTStrategy = Depends(cookie_backend.get_strategy),
 ):
     """Re-issue the auth cookie for the current user (sliding session).
 
     Args:
+        request: The request, whose session token says when the person signed in.
         user: The authenticated user, resolved from the existing auth cookie.
         strategy: The cookie backend's JWT strategy.
 
     Returns:
         Response: A 204 response carrying a refreshed ``Set-Cookie`` header.
     """
-    return await cookie_backend.login(strategy, user)
+    token = await strategy.write_token(
+        user, signed_in_at=_session_signed_in_at(request, strategy)
+    )
+    return await cookie_transport.get_login_response(token)
 
 
 # ---------------------------------------------------------------------------

@@ -17,8 +17,11 @@ The MCP server records the same limit for a signed-in MCP user
 
 Not limited, as on /config/datasources: signed-out visitors, requests made with
 an API key and no user session, administrators, and code that runs outside a
-request (the pipeline and scripts). A session for a user who no longer exists
-or has been deactivated may use no data source.
+request (the pipeline and scripts).
+
+A session for a user who no longer exists or whose account an administrator
+switched off ends at once: every request it makes is refused with a 401
+(:class:`SessionEnded`), not only those that name a data source.
 """
 
 import uuid
@@ -30,6 +33,10 @@ from fastapi import HTTPException, Request
 NO_DATA_SOURCE_ACCESS = (
     "You don't have access to this data source. Ask an administrator "
     "to add you to a group that has it."
+)
+SESSION_ENDED = (
+    "This account has been switched off or removed. Ask an administrator "
+    "if you need access."
 )
 SESSION_COOKIE = "evidencelab_auth"
 
@@ -51,6 +58,17 @@ class DataSourceDenied(HTTPException):
         return NO_DATA_SOURCE_ACCESS
 
 
+class SessionEnded(HTTPException):
+    """A session whose account no longer exists or has been switched off: a 401
+    for the API, and a plain sentence where it is shown as text (MCP)."""
+
+    def __init__(self) -> None:
+        super().__init__(status_code=401, detail=SESSION_ENDED)
+
+    def __str__(self) -> str:
+        return SESSION_ENDED
+
+
 def check_request_grant(source: str) -> None:
     """Refuse a data source the request's user may not use (403)."""
     permitted = _PERMITTED.get()
@@ -64,8 +82,11 @@ def limit_request(permitted: Optional[FrozenSet[str]]) -> None:
 
 
 async def sources_for_user(session, user_id: uuid.UUID) -> Optional[FrozenSet[str]]:
-    """The data sources a user may use: None (every one) for an administrator,
-    none for a user who is missing or deactivated."""
+    """The data sources a user may use: None (every one) for an administrator.
+
+    Raises:
+        SessionEnded: The user no longer exists or has been switched off.
+    """
     from starlette.concurrency import run_in_threadpool
 
     from ui.backend.auth.models import User
@@ -76,7 +97,7 @@ async def sources_for_user(session, user_id: uuid.UUID) -> Optional[FrozenSet[st
 
     user = await session.get(User, user_id)
     if user is None or not user.is_active:
-        return frozenset()
+        raise SessionEnded()
     if user.is_superuser:
         return None
     allowed = await get_user_datasource_keys(session, user.id)

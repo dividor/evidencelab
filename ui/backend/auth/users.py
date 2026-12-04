@@ -3,10 +3,12 @@
 import logging
 import os
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator, Optional
 
+import jwt
 from fastapi import Depends, HTTPException, Request
 from fastapi_users import BaseUserManager, FastAPIUsers, UUIDIDMixin
 from fastapi_users import exceptions as fu_exceptions
@@ -18,6 +20,7 @@ from fastapi_users.authentication import (
     JWTStrategy,
 )
 from fastapi_users.db import SQLAlchemyUserDatabase
+from fastapi_users.jwt import decode_jwt, generate_jwt
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +33,7 @@ from ui.backend.auth.email import (
 )
 from ui.backend.auth.models import OAuthAccount, User
 from ui.backend.auth.rate_limit import current_request_ip
+from ui.backend.auth.session_age import AUTH_TIME_CLAIM, session_too_old
 from ui.backend.services.permissions import add_user_to_default_group
 
 logger = logging.getLogger(__name__)
@@ -264,6 +268,81 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
                     reason="Registration is restricted to approved email domains."
                 )
 
+    # ------------------------------------------------------------------
+    # Google and Microsoft sign-ins
+    # ------------------------------------------------------------------
+
+    async def _unverified_account(self, email: str) -> Optional[User]:
+        """The account registered with EMAIL whose owner never proved they hold
+        that address, or None."""
+        try:
+            user = await self.get_by_email(email)
+        except fu_exceptions.UserNotExists:
+            return None
+        return None if user.is_verified else user
+
+    async def oauth_callback(
+        self,
+        oauth_name: str,
+        access_token: str,
+        account_id: str,
+        account_email: str,
+        expires_at: Optional[int] = None,
+        refresh_token: Optional[str] = None,
+        request: Optional[Request] = None,
+        *,
+        associate_by_email: bool = False,
+        is_verified_by_default: bool = False,
+    ) -> User:
+        """Sign in with Google or Microsoft, and record it in the audit log.
+
+        A sign-in can be linked to an account already registered with the same
+        address. If that account's address was never verified, whoever
+        registered it may not own the address, and they know its password. The
+        provider has now shown that this person owns it, so the account is
+        marked verified and its password replaced with a random one nobody
+        knows: from then on only the provider's sign-in opens it.
+        """
+        unverified = (
+            await self._unverified_account(account_email)
+            if associate_by_email
+            else None
+        )
+        user = await super().oauth_callback(
+            oauth_name,
+            access_token,
+            account_id,
+            account_email,
+            expires_at,
+            refresh_token,
+            request,
+            associate_by_email=associate_by_email,
+            is_verified_by_default=is_verified_by_default,
+        )
+        took_over = unverified is not None and unverified.id == user.id
+        if took_over:
+            user = await self.user_db.update(
+                user,
+                {
+                    "is_verified": True,
+                    "hashed_password": self.password_helper.hash(
+                        self.password_helper.generate()
+                    ),
+                },
+            )
+        await write_audit_event(
+            "oauth_sign_in",
+            user_id=user.id,
+            user_email=user.email,
+            ip_address=current_request_ip.get("unknown"),
+            details={
+                "provider": oauth_name,
+                "active": user.is_active,
+                "password_replaced": took_over,
+            },
+        )
+        return user
+
     async def on_after_register(
         self, user: User, request: Optional[Request] = None
     ) -> None:
@@ -381,9 +460,53 @@ async def get_user_manager(
 # ---------------------------------------------------------------------------
 
 
-def get_jwt_strategy() -> JWTStrategy:
+class SessionJWTStrategy(JWTStrategy[User, uuid.UUID]):
+    """Session tokens that carry the time the person signed in.
+
+    A refresh keeps that time (``write_token(user, signed_in_at=...)``), and a
+    token whose sign-in is older than ``AUTH_SESSION_MAX_AGE`` is refused, so a
+    session refreshed all day still ends (``ui.backend.auth.session_age``).
+    """
+
+    def decode(self, token: str) -> Optional[dict]:
+        """The claims of a valid session token, or None."""
+        try:
+            claims = decode_jwt(
+                token, self.decode_key, self.token_audience, algorithms=[self.algorithm]
+            )
+        except jwt.PyJWTError:
+            return None
+        return None if session_too_old(claims) else claims
+
+    async def read_token(
+        self, token: Optional[str], user_manager: BaseUserManager[User, uuid.UUID]
+    ) -> Optional[User]:
+        claims = self.decode(token) if token else None
+        if claims is None or claims.get("sub") is None:
+            return None
+        try:
+            return await user_manager.get(user_manager.parse_id(claims["sub"]))
+        except (fu_exceptions.UserNotExists, fu_exceptions.InvalidID):
+            return None
+
+    async def write_token(self, user: User, signed_in_at: Optional[int] = None) -> str:
+        """A token for USER. A new sign-in starts now; a refresh passes the
+        time of the sign-in it extends."""
+        data = {
+            "sub": str(user.id),
+            "aud": self.token_audience,
+            AUTH_TIME_CLAIM: int(time.time()) if signed_in_at is None else signed_in_at,
+        }
+        return generate_jwt(
+            data, self.encode_key, self.lifetime_seconds, algorithm=self.algorithm
+        )
+
+
+def get_jwt_strategy() -> SessionJWTStrategy:
     """Create a JWT strategy with the configured secret."""
-    return JWTStrategy(secret=AUTH_SECRET, lifetime_seconds=TOKEN_LIFETIME_SECONDS)
+    return SessionJWTStrategy(
+        secret=AUTH_SECRET, lifetime_seconds=TOKEN_LIFETIME_SECONDS
+    )
 
 
 bearer_transport = BearerTransport(tokenUrl="auth/login")

@@ -286,6 +286,11 @@ When `USER_MODULE` is set to `on_passive` or `on_active`, fastapi-users provides
 |---------|---------------|
 | **Token storage** | httpOnly cookies only; no localStorage (XSS mitigation) |
 | **Token lifetime** | 1-hour JWTs for access; separate configurable lifetimes for reset (24h) and verify (7d) tokens |
+| **Session limit** | Each session token carries its sign-in time (`auth_time`), kept by every refresh; a session older than `AUTH_SESSION_MAX_AGE` (default 12 hours, `0` for none) is refused everywhere a session is read |
+| **Switched-off accounts** | A session whose account was switched off or removed is refused (401) on every API route, and in MCP and A2A, from the next request |
+| **Account details** | `PATCH /users/me` changes only the name; the email address and password are refused (passwords change through the emailed reset link) |
+| **First administrator** | `FIRST_SUPERUSER_EMAIL` promotes only an account that verified its address |
+| **Linking a Google or Microsoft sign-in** | Linking to an existing account whose address was never verified replaces its password with a random one; every Google or Microsoft sign-in is recorded in the audit log (`oauth_sign_in`) |
 | **Cookie flags** | `httponly`, `secure`, `samesite=lax` |
 | **CSRF protection** | Double-submit cookie (`evidencelab_csrf` + `X-CSRF-Token` header); cookie cleared on logout/account deletion |
 | **Secret validation** | `AUTH_SECRET_KEY` must be 32+ chars; insecure defaults rejected |
@@ -491,6 +496,13 @@ MD4, MD5 (for security purposes), RC4, single DES, 3DES, SHA-1 (for security pur
 | eslint-plugin-security | JS security linting | https://github.com/eslint-community/eslint-plugin-security |
 
 ## Changelog
+
+- **2026-12-03**: Account details, session limit and switched-off accounts
+  - `PATCH /users/me` (and the admin's `PATCH /users/{id}`) no longer change an account's email address or password
+  - `FIRST_SUPERUSER_EMAIL` promotes only an account that has verified its address, and no longer marks it verified
+  - A Google or Microsoft sign-in linked to an account whose address was never verified replaces that account's password with a random one; every such sign-in, not only the first, is recorded in the audit log
+  - Sessions end `AUTH_SESSION_MAX_AGE` after sign-in (default 12 hours); sessions issued before this change are refused once, so everyone signs in again
+  - A session whose account was switched off or removed is refused on every API route and in MCP and A2A, not only on routes that name a data source
 
 - **2026-11-23**: Sign-in-required sites keep the activity log for signed-in people, and MCP client registration is limited
   - The `on_active` middleware no longer exempts `/activity/`: on a site that requires sign-in, logging a search or its summary needs a valid session or key, as data routes do. Sites without required sign-in still log anonymous visitors
