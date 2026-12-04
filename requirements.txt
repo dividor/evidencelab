@@ -31,6 +31,9 @@ docling-core==2.109.0
 docling-hierarchical-pdf==0.1.2
 docling-ibm-models==4.0.5
 docling-parse==7.28.0
+# Reads Word files for Docling, and pipeline/processors/parsing/word_footnotes.py
+# reads their footnotes with it. Nothing else declares it.
+python-docx==1.2.0
 pypdfium2==4.30.0
 
 # Torch dependencies
