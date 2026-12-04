@@ -83,6 +83,8 @@ resource "aws_cloudfront_distribution" "site" {
   is_ipv6_enabled = true
   aliases         = local.domain ? [var.domain_name] : []
   web_acl_id      = aws_wafv2_web_acl.site[0].arn
+  # CloudFront needs the bucket's ACL in place before it can log to it.
+  depends_on = [aws_s3_bucket_acl.security_logs]
 
   origin {
     origin_id   = "load-balancer"
@@ -114,6 +116,17 @@ resource "aws_cloudfront_distribution" "site" {
     cached_methods         = ["GET", "HEAD"]
     cache_policy_id        = data.aws_cloudfront_cache_policy.optimized[0].id
     compress               = true
+  }
+
+  # With security_logs, one line per request to the logs bucket
+  # (security_logs.tf). Cookies stay out of the log.
+  dynamic "logging_config" {
+    for_each = local.security_logs ? [1] : []
+    content {
+      bucket          = aws_s3_bucket.security_logs[0].bucket_domain_name
+      prefix          = local.cloudfront_log_prefix
+      include_cookies = false
+    }
   }
 
   restrictions {

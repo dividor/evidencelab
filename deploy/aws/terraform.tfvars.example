@@ -49,6 +49,12 @@ cloudfront_enabled = false
 # bedrock_call_log                = true
 # bedrock_call_log_retention_days = 365
 
+# Security logs (security_logs.tf), off by default: load balancer, VPC flow,
+# CloudFront and AWS WAF logs in S3, and the Postgres log in CloudWatch. See
+# "Security logs" in docs/admin/cloud-deployment.md.
+# security_logs               = true
+# security_log_retention_days = 90
+
 # Qdrant Cloud cluster in the same region. Leave empty to run Qdrant on EC2.
 qdrant_url = ""
 

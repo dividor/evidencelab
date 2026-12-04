@@ -131,7 +131,10 @@ variables {
   bedrock_alarms                  = null
   bedrock_call_log                = null
   bedrock_call_log_retention_days = null
-  extra_environment               = {}
+  # null takes the defaults: no security logs, kept 90 days when on.
+  security_logs               = null
+  security_log_retention_days = null
+  extra_environment           = {}
 
   # null takes the defaults (the variables are not nullable), so the runs check
   # the shipped database size, timeout and alarm levels, not a deployment's.
@@ -1656,4 +1659,193 @@ run "s3_endpoint_is_on_the_private_route_table" {
     condition     = length(aws_vpc_endpoint.s3.route_table_ids) == 1 && contains(aws_vpc_endpoint.s3.route_table_ids, aws_route_table.private.id)
     error_message = "The S3 endpoint should be on the private subnets' route table, where the containers run, and only there."
   }
+}
+
+# --- Security logs (security_logs.tf) ------------------------------------------
+
+# These runs keep a state of their own: the apply runs above leave state
+# that a plan here must not start from.
+
+run "security_logs_are_off_by_default" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    cloudfront_enabled = true
+  }
+
+  assert {
+    condition = alltrue([
+      length(aws_s3_bucket.security_logs) == 0,
+      length(aws_s3_bucket.waf_logs) == 0,
+      length(aws_flow_log.vpc) == 0,
+      length(aws_wafv2_web_acl_logging_configuration.site) == 0,
+      length(aws_cloudwatch_log_group.postgres) == 0,
+      length(aws_s3_bucket_acl.security_logs) == 0,
+    ])
+    error_message = "Without security_logs there should be no log buckets, flow log, WAF logging or Postgres log group."
+  }
+  assert {
+    condition     = length(aws_lb.main.access_logs) == 0 || !aws_lb.main.access_logs[0].enabled
+    error_message = "Without security_logs the load balancer should not write access logs."
+  }
+  assert {
+    condition     = length(aws_cloudfront_distribution.site[0].logging_config) == 0
+    error_message = "Without security_logs CloudFront should not write access logs."
+  }
+  assert {
+    condition     = length(aws_db_instance.main.enabled_cloudwatch_logs_exports) == 0
+    error_message = "Without security_logs the database should not send its log to CloudWatch."
+  }
+}
+
+run "security_logs_without_cloudfront_log_the_load_balancer_network_and_database" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs = true
+  }
+
+  assert {
+    condition     = length(aws_s3_bucket.security_logs) == 1 && aws_s3_bucket.security_logs[0].force_destroy
+    error_message = "security_logs should create one logs bucket that teardown can delete."
+  }
+  assert {
+    condition     = aws_lb.main.access_logs[0].enabled && aws_lb.main.access_logs[0].prefix == "alb"
+    error_message = "The load balancer should write access logs under alb/ in the logs bucket."
+  }
+  assert {
+    condition     = aws_flow_log.vpc[0].log_destination_type == "s3" && aws_flow_log.vpc[0].traffic_type == "ALL"
+    error_message = "VPC flow logs should record all traffic to S3."
+  }
+  assert {
+    condition     = aws_db_instance.main.enabled_cloudwatch_logs_exports == toset(["postgresql"])
+    error_message = "The database should send its Postgres log to CloudWatch."
+  }
+  assert {
+    condition     = aws_cloudwatch_log_group.postgres[0].name == "/aws/rds/instance/evidencelab/postgresql"
+    error_message = "The Postgres log group should be the one RDS writes to, so its retention applies."
+  }
+  assert {
+    condition     = length(aws_s3_bucket.waf_logs) == 0 && length(aws_wafv2_web_acl_logging_configuration.site) == 0
+    error_message = "Without CloudFront there is no web ACL, so there should be no WAF logging."
+  }
+  assert {
+    condition     = length(aws_s3_bucket_acl.security_logs) == 0
+    error_message = "Without CloudFront the logs bucket needs no ACL."
+  }
+}
+
+run "security_logs_buckets_are_private_encrypted_and_https_only" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs      = true
+    cloudfront_enabled = true
+  }
+
+  assert {
+    condition = alltrue([for b in aws_s3_bucket_public_access_block.security_logs :
+    b.block_public_acls && b.block_public_policy && b.ignore_public_acls && b.restrict_public_buckets])
+    error_message = "Both log buckets should block public access."
+  }
+  assert {
+    condition = alltrue([for e in aws_s3_bucket_server_side_encryption_configuration.security_logs :
+    one(one(e.rule).apply_server_side_encryption_by_default).sse_algorithm == "AES256"])
+    error_message = "Both log buckets should be encrypted with S3-managed keys, the only kind load balancer logs accept."
+  }
+  assert {
+    condition     = length(aws_s3_bucket_policy.security_logs) == 1 && length(aws_s3_bucket_policy.waf_logs) == 1
+    error_message = "Both log buckets should have a bucket policy."
+  }
+  assert {
+    condition = alltrue([for d in [data.aws_iam_policy_document.security_logs_bucket[0], data.aws_iam_policy_document.waf_logs_bucket[0]] :
+    anytrue([for s in d.statement : s.sid == "HttpsOnly" && s.effect == "Deny" && one(s.condition).variable == "aws:SecureTransport" && contains(one(s.condition).values, "false")])])
+    error_message = "Both log buckets should refuse plain HTTP."
+  }
+  assert {
+    condition = anytrue([for s in data.aws_iam_policy_document.security_logs_bucket[0].statement :
+    contains(flatten([for p in s.principals : p.identifiers]), "logdelivery.elasticloadbalancing.amazonaws.com")])
+    error_message = "The logs bucket should let the load balancer's log delivery service write."
+  }
+}
+
+run "security_logs_with_cloudfront_log_cloudfront_and_waf" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs      = true
+    cloudfront_enabled = true
+  }
+
+  assert {
+    condition     = length(aws_cloudfront_distribution.site[0].logging_config) == 1 && aws_cloudfront_distribution.site[0].logging_config[0].prefix == "cloudfront/" && !aws_cloudfront_distribution.site[0].logging_config[0].include_cookies
+    error_message = "CloudFront should write access logs, without cookies, under cloudfront/ in the logs bucket."
+  }
+  assert {
+    condition     = aws_s3_bucket_ownership_controls.security_logs[0].rule[0].object_ownership == "BucketOwnerPreferred" && length(aws_s3_bucket_acl.security_logs) == 1
+    error_message = "CloudFront's legacy logs need a bucket with ACLs on and a grant to its log delivery account."
+  }
+  assert {
+    condition     = aws_s3_bucket.waf_logs[0].region == "us-east-1" && startswith(aws_s3_bucket.waf_logs[0].bucket_prefix, "aws-waf-logs-")
+    error_message = "The WAF log bucket should be in us-east-1 with the aws-waf-logs- name WAF requires."
+  }
+  assert {
+    condition     = aws_wafv2_web_acl_logging_configuration.site[0].region == "us-east-1"
+    error_message = "WAF logging for a CloudFront web ACL is set in us-east-1."
+  }
+  assert {
+    condition     = toset([for f in aws_wafv2_web_acl_logging_configuration.site[0].redacted_fields : f.single_header[0].name]) == toset(["cookie", "authorization", "x-api-key"])
+    error_message = "WAF records should leave out the cookie, authorization and x-api-key headers."
+  }
+}
+
+run "security_logs_keep_logs_for_the_retention_days" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs               = true
+    cloudfront_enabled          = true
+    security_log_retention_days = 30
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_group.postgres[0].retention_in_days == 30
+    error_message = "The Postgres log group should keep its log for security_log_retention_days."
+  }
+  assert {
+    condition = length(aws_s3_bucket_lifecycle_configuration.security_logs) == 2 && alltrue([for l in aws_s3_bucket_lifecycle_configuration.security_logs :
+    one(one(l.rule).expiration).days == 30])
+    error_message = "Both log buckets should delete files after security_log_retention_days."
+  }
+}
+
+run "security_log_retention_defaults_to_90_days" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs = true
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_group.postgres[0].retention_in_days == 90
+    error_message = "The default retention should be 90 days."
+  }
+}
+
+run "a_security_log_retention_cloudwatch_does_not_offer_is_refused" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs               = true
+    security_log_retention_days = 45
+  }
+
+  expect_failures = [var.security_log_retention_days]
 }
