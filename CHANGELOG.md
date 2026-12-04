@@ -2,6 +2,85 @@
 
 All notable changes to Evidence Lab will be documented in this file.
 
+## [Unreleased]
+
+Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
+
+### Brief
+
+- A brief keeps its own search filters and search settings. Its outline and every section's research use them, so the same brief no longer researches with whatever the Search page held at the time (#758). Regenerate All lets you change them for the whole brief in one step (#768), and Year Published takes several years, as on the Search page (#772).
+- The Brief writer, its revision tools and the evaluator follow the author's document and section instructions, chosen voice and word target (#742). A section with its own research guidance answers its own question even when it has sub-headings (#739).
+- Group Settings → Brief lists the 22 rules the Brief writer follows, each with an on/off switch (#755).
+- A brief's voice & tone profiles go with it when it is shared or copied. A section is never written without the profile it names (#762).
+- Administrators can see and copy every user's templates and voice & tone profiles in Brief Central (#767). Saved Briefs can be searched by title (#740).
+- Clicking a red citation number opens its quoted claims and the section's source results, which can be searched (#744).
+- When a section finishes with no text, the page and the API log say which step produced nothing (#766). After a section fails, its Ask AI menu offers AI Generate to try again (#747).
+- The Brief toolbar stays on one row as the window narrows, with Ask AI, Fact Checker and More Actions always visible (#738, #746).
+- Factual claims that cite only unmatched numbers are marked Unsupported. Brief judges retry a technical failure once (#745). Judges can finish long answers, and a section is reported as failed, not as an error, when a check clearly failed (#759).
+
+### Search and Assistant
+
+- Administrators can choose the search embedding model per group in Group Settings → LLMs (#743). Cohere's Embed v4 and v3 models were added for Amazon Bedrock, with a way to add a model's vectors to an existing index in place (#741).
+- The Search AI Summary prompt can be edited and reset inline in Group Settings (#736).
+- The Assistant's citation check must return a verdict for every sentence it reviews, or the batch is asked again (#735, #737).
+- A model chosen in a named group takes precedence over the Default group's choice. A group with no citation checker set uses its evaluation judge (#735).
+- Summary citations open the right passage when the reranker gives a passage a negative score (#723).
+- Models that refuse a forced tool call, such as Sonnet 5.5 and Opus 5.5, work for the Assistant and the Brief writer (#765). The Assistant and Brief work again with the Hugging Face combo's model, whose provider had refused the reply format (#770).
+- Gemini 3.1 Flash-Lite, Gemini 4 Argon, and Haiku 4.5, Haiku 5.5 and Opus 5.5 fast on Microsoft Foundry were added to the stock `config.json` (#756).
+
+### Sign-in and access
+
+- Each group's Dataset Access is applied to every API route and every MCP and A2A tool. Before, it only limited the dataset menu, the Research Assistant and the Brief outline (#761).
+- The allowed email domains also apply to Google and Microsoft sign-in, not only to password registration (#775).
+- A sign-in lasts at most 12 hours, however often it is refreshed. Switching an account off ends its sessions at once. A profile change can no longer change the email address or password (#779).
+- Coming back after the inactivity timeout leads to a normal sign-in, not an error page, and one sign-out signs out every tab (#749).
+
+### Reliability and admin
+
+- Brief check pages no longer overload the API and database. One open page had taken a deployment down twice (#751). No page asks the API for updates on a fixed timer any more (#752).
+- Highlighting no longer adds a row to the Activity tab for every passage. Its cost is still counted in LLM Usage and the daily AI limit (#754).
+
+### AWS deployment
+
+- Redis requires a password, Qdrant's key is kept in Secrets Manager, each kind of container has its own firewall group, and the web image registry never overwrites a tag (#780).
+- The template refuses database sizes under 2 GB, closes dead database connections, and can email when the database runs low on memory (#750).
+- New optional settings, all off by default: a daily hard stop on Bedrock spending per caller (#777), protection against deletion (#776), security logs for the load balancer, CloudFront, WAF, the network and Postgres (#778), Terraform state in S3 (#774), and a domain whose DNS is outside Route 53 (#787).
+
+### Development and CI
+
+- CI also runs the security scans on `main` every Monday, so new advisories show up even when nothing merges (#661).
+- The web image installs Alpine's fixed openssl and BusyBox packages before its base image has them (#769, #773). Demo E2E's Azure job is reliable again (#771).
+- The README has a walkthrough and a feature gallery (#732, #748, #753).
+- Dependencies: mcp 1.30 (#698), setproctitle 1.3.8 (#699), docling-ibm-models 3.15.0 (#700), langchain-openai 1.8.5 (#701), qdrant-client 1.18 (#741), @typescript-eslint/parser 8.74.0 (#763), @types/node 25.9.12 (#764).
+
+### Upgrade Notes
+
+**Breaking changes: check these before you upgrade.**
+
+- **Everyone signs in once more.** Sessions issued before this release don't record when the person signed in, so they are refused. Sign-ins now last at most 12 hours. Set `AUTH_SESSION_MAX_AGE` (in seconds, `0` for no limit) to change it (#779).
+- **Signed-in users only reach the datasets their groups have.** A signed-in user asking for any other dataset gets a 403, in the API, MCP and A2A. Before upgrading, check in Admin → Groups → Dataset Access that each group lists every dataset its members use. Visitors who aren't signed in, requests made with an API key alone, and superusers are not affected (#761).
+- **`AUTH_ALLOWED_EMAIL_DOMAINS` now applies to Google and Microsoft sign-in.** People whose email address is outside the listed domains can no longer sign in that way, including people who already have an account (#775).
+- **`FIRST_SUPERUSER_EMAIL` only promotes an account whose email address is verified,** and no longer marks it verified itself (#779).
+- **API clients:** `PATCH /users/me` refuses a request that includes an email address or a password, with a 422. The web app only sends names, so it isn't affected (#779).
+- **AWS:** a `db_instance_class` with less than 2 GB of memory (the micro and nano classes) is refused at plan. Choose `db.t4g.small` or larger before upgrading. Resizing takes the database offline for a while (#750).
+- **AWS:** the first deploy stops and starts the Qdrant instance once, so search is down for a few minutes. It also replaces the ui and embedding tasks, so the site can fail for a minute or two. Afterwards, run the one command that makes the Redis password required. Use `deploy.sh` for this upgrade, not `terraform apply` alone. The steps are under Upgrading in the cloud deployment guide, `docs/admin/cloud-deployment.md` (#780).
+- **AWS:** after the first deploy, restart the database once, so it uses its new parameter group. The command is under Database size, settings and alerts in `docs/admin/cloud-deployment.md` (#750).
+- **AWS:** the template now declares the variables `bedrock_daily_stop`, `deletion_protection`, `security_logs`, `security_log_retention_days`, `domain_certificate_validated`, `db_idle_in_transaction_timeout_minutes`, `db_alarm_free_memory_mb`, `db_alarm_swap_mb` and `db_alarm_connections`. If your deployment adds its own `.tf` files to `deploy/aws` that declare a variable or resource with one of these names, the plan stops with a duplicate declaration. Remove your copy and set the template's variable in your `.tfvars` instead (#750, #776, #777, #778, #787).
+
+**Other changes you may notice**
+
+- A member of several groups now gets a named group's model choice before the Default group's (#735).
+- The Activity tab no longer lists highlight calls, and its Type filter no longer offers "highlight". LLM Usage still counts their cost (#754).
+- `deploy/*/backend.tf` is ignored by git, because it names a private state bucket (#774).
+- The AWS `build-ui-image.sh` pushes each web image under its own tag and records it in the SSM parameter `/<name>/ui-image-tag`, which the ui service follows (#780).
+
+**Migrations, settings and dependencies**
+
+- Migrations `0049_saved_brief_grades` (#745) and `0050_stored_quote_checks` (#751). They apply automatically on deploy.
+- New environment variables: `AUTH_SESSION_MAX_AGE` (default 12 hours) (#779), `AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS` (default 30) (#771), and `ANTHROPIC_API_KEY` with `ANTHROPIC_BASE_URL` for Claude models on Microsoft Foundry or Anthropic's API (#756).
+- New optional `config.json` key on a `supported_llms` entry: `"supports_forced_tool_choice": false`, for models that refuse a forced tool call (#765).
+- New AWS Terraform variables, listed above. Every new feature setting is off by default.
+
 ## [1.6.12] - 2026-11-27
 
 Evidence Lab can check a saved brief against its sources and show the assessment for each claim. Brief experiments use the same checks. The Heatmapper is also available to clients that connect through the Model Context Protocol (MCP).

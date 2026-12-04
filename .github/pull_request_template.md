@@ -57,6 +57,11 @@ Related to #(issue number)
 - [ ] CONTRIBUTING.md updated (if needed)
 - [ ] Code comments added/updated
 
+## Changelog
+
+- [ ] Added this change to `## [Unreleased]` in `CHANGELOG.md` (see CONTRIBUTING.md → Changelog format)
+- [ ] Anything people already running Evidence Lab must do or check when they upgrade is under **Breaking changes** in its Upgrade Notes
+
 ## Breaking Changes
 
 If this is a breaking change, please describe:
