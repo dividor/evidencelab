@@ -9,7 +9,10 @@ from pipeline.processors.parsing.toc_fallback import (
     generate_pymupdf_toc,
     maybe_generate_fallback_toc,
 )
-from pipeline.processors.parsing.toc_normalize import normalize_toc_mixed_levels
+from pipeline.processors.parsing.toc_normalize import (
+    normalize_toc_levels,
+    normalize_toc_mixed_levels,
+)
 from pipeline.processors.parsing.toc_roman import (
     annotate_toc_with_front_matter,
     annotate_toc_with_roman,
@@ -39,6 +42,7 @@ __all__ = [
     "generate_pymupdf_toc",
     "generate_toc_from_docling",
     "maybe_generate_fallback_toc",
+    "normalize_toc_levels",
     "normalize_toc_mixed_levels",
     "write_toc_to_file",
 ]

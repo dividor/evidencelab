@@ -16,25 +16,17 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute(
-        text(
-            """
+    op.execute(text("""
         ALTER TABLE mcp_audit_log
             ADD COLUMN IF NOT EXISTS protocol TEXT NOT NULL DEFAULT 'mcp';
 
         CREATE INDEX IF NOT EXISTS idx_mcp_audit_log_protocol
             ON mcp_audit_log (protocol);
-        """
-        )
-    )
+        """))
 
 
 def downgrade() -> None:
-    op.execute(
-        text(
-            """
+    op.execute(text("""
         DROP INDEX IF EXISTS idx_mcp_audit_log_protocol;
         ALTER TABLE mcp_audit_log DROP COLUMN IF EXISTS protocol;
-        """
-        )
-    )
+        """))

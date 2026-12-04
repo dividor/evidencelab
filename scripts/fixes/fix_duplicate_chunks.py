@@ -19,6 +19,7 @@ Usage:
     # Actually delete
     python scripts/fixes/fix_duplicate_chunks.py --confirm
 """
+
 import argparse
 import os
 import sys
@@ -48,8 +49,7 @@ def fix_duplicates(data_source: str, confirm: bool = False):
 
             # Identify chunk_ids to DELETE (all but the min chunk_id per group)
             # We use md5(sys_text) to avoid comparing huge text blobs in memory.
-            cur.execute(
-                f"""
+            cur.execute(f"""
                 SELECT chunk_id
                 FROM (
                     SELECT chunk_id,
@@ -60,8 +60,7 @@ def fix_duplicates(data_source: str, confirm: bool = False):
                     FROM {table}
                 ) ranked
                 WHERE rn > 1
-            """
-            )
+            """)
             ids_to_delete = [row[0] for row in cur.fetchall()]
 
     dupe_count = len(ids_to_delete)

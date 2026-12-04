@@ -28,6 +28,10 @@ from qdrant_client.http.models import FieldCondition, Filter, MatchValue
 
 from pipeline.db import Database
 from pipeline.processors.scanning.scanner import _make_relative_path
+from tests.integration.markdown_reference import (
+    markdown_differences,
+    parsed_markdown_path,
+)
 from tests.integration.purge_test_doc import (
     purge_test_document_data as purge_test_document_data_helper,
 )
@@ -137,6 +141,10 @@ def setup_api_route_interception(page):
 UI_BASE_URL = get_ui_base_url()
 TEST_DATA_DIR = Path(__file__).parent / "data"
 METADATA_FILE = TEST_DATA_DIR / "metadata.json"
+# The parser's markdown for the test document; see markdown_reference.py.
+MARKDOWN_REFERENCE = (
+    TEST_DATA_DIR / "independent_country_programme_evaluation_liberia_4121.md"
+)
 TEST_DOCUMENT_TITLE = "Independent Country Programme Evaluation: Liberia - Main Report"
 
 
@@ -1417,3 +1425,28 @@ class TestPipelineIntegration:
             f"text={duplicates[0][1][:60]}..."
         )
         print(f"\n✅ No duplicate chunks ({len(chunks)} total, all unique)")
+
+    def test_parsed_markdown_matches_reference(
+        self, pipeline_processed: Dict[str, Any], test_document: Dict[str, Any]
+    ):
+        """
+        Test: The parsed markdown is exactly the stored reference.
+
+        Catches any change a parser or Docling update makes to the text,
+        headings, tables or footnotes. If the change is intended, read the
+        diff, rerun with UPDATE_MARKDOWN_REFERENCE=1 and commit the new file.
+        """
+        db = Database(data_source=DATA_SOURCE)
+        doc = _fetch_doc_by_sys_filepath(db, test_document["expected_sys_filepath"])
+        assert doc, "Test document not found in the database"
+        markdown = parsed_markdown_path(doc["sys_parsed_folder"]).read_text(
+            encoding="utf-8"
+        )
+
+        differences = markdown_differences(MARKDOWN_REFERENCE, markdown)
+
+        assert not differences, (
+            "The parsed markdown differs from the reference. Read the "
+            "differences; if they are intended, rerun this test with "
+            "UPDATE_MARKDOWN_REFERENCE=1 and commit the new reference.\n" + differences
+        )

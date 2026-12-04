@@ -202,7 +202,7 @@ class TaggerProcessor(BaseProcessor):
                 self._database.client.set_payload(
                     collection_name=self._database.documents_collection,
                     payload=qdrant_updates,
-                    points=[(int(doc_id) if str(doc_id).isdigit() else str(doc_id))],
+                    points=[int(doc_id) if str(doc_id).isdigit() else str(doc_id)],
                 )
                 logger.info("Updated Qdrant payload for doc %s", doc_id)
             except Exception as exc:
