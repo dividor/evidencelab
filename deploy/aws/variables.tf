@@ -27,7 +27,7 @@ variable "evidencelab_version" {
 }
 
 variable "ui_image_tag" {
-  description = "Tag of the web app image pushed to this deployment's ECR repository by scripts/build-ui-image.sh."
+  description = "Web app image tag the deployment starts with, before scripts/build-ui-image.sh pushes its first image. Each build then pushes an image with a tag of its own and records it in the <name>/ui-image-tag parameter, which the ui service follows; changing this setting later has no effect."
   type        = string
   default     = "latest"
 }
@@ -73,9 +73,15 @@ variable "domain_name" {
 }
 
 variable "route53_zone_id" {
-  description = "Route 53 hosted zone for domain_name. Used to validate the HTTPS certificate and to point the domain at CloudFront or the load balancer."
+  description = "Route 53 hosted zone for domain_name. Used to validate the HTTPS certificate and to point the domain at CloudFront or the load balancer. Empty with a domain_name: the domain's DNS is elsewhere (for example Google Cloud DNS), and the records from the certificate_validation_records and domain_dns_record outputs are added there by hand; see domain_certificate_validated."
   type        = string
   default     = ""
+}
+
+variable "domain_certificate_validated" {
+  description = "Only with a domain_name and no route53_zone_id. Leave false on the first apply, which only requests the certificate: add the certificate_validation_records output to the domain's DNS and wait until ACM shows the certificate as Issued. Then set true: the next apply puts the domain on CloudFront or the load balancer and makes it the site's address, after which point the domain_dns_record output at it. With a route53_zone_id Terraform does all of this itself and this is ignored."
+  type        = bool
+  default     = false
 }
 
 variable "cloudfront_enabled" {
