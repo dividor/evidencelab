@@ -1,11 +1,13 @@
 version: 2
 updates:
-  # Every update targets the default branch, main.
+  # Every update targets the default branch, main. Updates run weekly so that
+  # fixes arrive while they are small; CI's dependency and image scans fail a
+  # pull request on any known advisory, so a missed update shows up at once.
   # Python dependencies
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
@@ -21,7 +23,7 @@ updates:
   - package-ecosystem: "npm"
     directory: "/ui/frontend"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
@@ -39,7 +41,7 @@ updates:
   - package-ecosystem: "npm"
     directory: "/.github/review/ux"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
     labels:
       - "dependencies"
       - "javascript"
@@ -48,7 +50,7 @@ updates:
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
     labels:
       - "dependencies"
       - "docker"
@@ -61,23 +63,11 @@ updates:
       - dependency-name: "python"
         update-types: ["version-update:semver-minor"]
 
-  # Docker dependencies - backend
-  - package-ecosystem: "docker"
-    directory: "/ui/backend"
-    schedule:
-      interval: "monthly"
-    labels:
-      - "dependencies"
-      - "docker"
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-
   # Docker dependencies - frontend
   - package-ecosystem: "docker"
     directory: "/ui/frontend"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
     labels:
       - "dependencies"
       - "docker"
@@ -89,7 +79,7 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
     labels:
       - "dependencies"
       - "github-actions"

@@ -119,28 +119,44 @@ def test_upgrade_stage_when_read_then_apk_changes_only_the_copy():
     runs = _runs("nginx-updated")
     assert len(runs) == 1
     words = runs[0].split()
-    assert words[:4] == ["RUN", "apk", "--root", "/target"]
+    # --root=/target as one word: Hadolint reads a separate /target as a
+    # package name and then reports it as unpinned.
+    assert words[:3] == ["RUN", "apk", "--root=/target"]
     # A package script is a program for the image's platform: running it on
     # the build machine would need emulation.
     assert "--no-scripts" in words
     assert "--no-cache" in words
 
 
-def test_upgrade_stage_when_read_then_upgrades_openssl():
-    # nginx:alpine-slim had openssl 3.5.9-r1, whose high-severity advisory
-    # (CVE-2026-124709) failed the image scan.
+def _upgrade_floors() -> dict[str, str]:
+    """Each package the upgrade stage names, with the lowest version it accepts."""
     words = _runs("nginx-updated")[0].split()
     upgrade = words[words.index("add") :]
     assert upgrade[:2] == ["add", "--upgrade"]
-    assert {"libcrypto3", "libssl3"} <= set(upgrade)
+    floors = {}
+    for word in upgrade[2:]:
+        # Quoted, because an unquoted > is a shell redirect.
+        assert word.startswith('"') and word.endswith('"'), word
+        name, _, floor = word.strip('"').partition(">=")
+        assert floor, f"{name} has no lowest version"
+        floors[name] = floor
+    return floors
+
+
+def test_upgrade_stage_when_read_then_upgrades_openssl():
+    # nginx:alpine-slim had openssl 3.5.9-r1, whose high-severity advisory
+    # (CVE-2026-124709) failed the image scan.
+    floors = _upgrade_floors()
+    assert floors["libcrypto3"] == "3.5.9-r2"
+    assert floors["libssl3"] == "3.5.9-r2"
 
 
 def test_upgrade_stage_when_read_then_upgrades_busybox():
     # nginx:alpine-slim had BusyBox 1.37.0-r31, whose high-severity advisory
     # (CVE-2026-140044) is in all three of its packages and failed the image scan.
-    words = _runs("nginx-updated")[0].split()
-    upgrade = words[words.index("add") :]
-    assert {"busybox", "busybox-binsh", "ssl_client"} <= set(upgrade)
+    floors = _upgrade_floors()
+    for name in ("busybox", "busybox-binsh", "ssl_client"):
+        assert floors[name] == "1.37.0-r32"
 
 
 def test_production_stage_when_read_then_takes_the_upgraded_files_first():
