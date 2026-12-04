@@ -118,3 +118,8 @@ output "customize_assets_dir" {
   description = "Branding folder the web app image is built with (empty: CUSTOMIZE_ASSETS or the stock customize/ folder)."
   value       = var.customize_assets_dir
 }
+
+output "deletion_protection" {
+  description = "Whether the deployment's data is protected against deletion; teardown.sh refuses to run while it is true."
+  value       = var.deletion_protection
+}

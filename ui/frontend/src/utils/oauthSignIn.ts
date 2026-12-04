@@ -204,20 +204,29 @@ export function whenPersonReturns(back: () => void): () => void {
 }
 
 /*
- * The sign-in callback starts a sign-in again by itself, once, when it cannot
- * finish one (it took too long, or another tab started a newer one). If it
- * cannot finish that one either, it sends the browser back to the page with
- * this mark at the end of the address's query.
+ * When the sign-in callback can't sign someone in, it sends the browser back
+ * to the page with a mark at the end of the address's query:
+ * - sign_in=failed: it started the sign-in again by itself, once, and could
+ *   not finish that one either (it took too long, or another tab started a
+ *   newer one);
+ * - sign_in=not_allowed: the account's email domain is not one this site
+ *   allows (AUTH_ALLOWED_EMAIL_DOMAINS).
  */
-const SIGN_IN_FAILED = 'sign_in=failed';
+export type SignInFailure = 'failed' | 'not_allowed';
+
+const SIGN_IN_MARKS = new Map<string, SignInFailure>([
+  ['sign_in=failed', 'failed'],
+  ['sign_in=not_allowed', 'not_allowed'],
+]);
 
 function queryParts(search: string): string[] {
   return search.replace(/^\?/, '').split('&').filter((part) => part !== '');
 }
 
-/** Whether this page was opened with the mark that a sign-in failed. */
-export function signInFailedHere(): boolean {
-  return queryParts(window.location.search).includes(SIGN_IN_FAILED);
+/** Why a sign-in this page was opened from failed, or null if none did. */
+export function signInFailureHere(): SignInFailure | null {
+  const mark = queryParts(window.location.search).find((part) => SIGN_IN_MARKS.has(part));
+  return mark ? SIGN_IN_MARKS.get(mark) ?? null : null;
 }
 
 /**
@@ -227,7 +236,7 @@ export function signInFailedHere(): boolean {
  */
 export function acknowledgeSignInFailure(): void {
   pauseAutoSignIn();
-  const rest = queryParts(window.location.search).filter((part) => part !== SIGN_IN_FAILED);
+  const rest = queryParts(window.location.search).filter((part) => !SIGN_IN_MARKS.has(part));
   const search = rest.length ? `?${rest.join('&')}` : '';
   window.history.replaceState(
     window.history.state,

@@ -4,7 +4,7 @@ import { useAuth } from '../../hooks/useAuth';
 import {
   acknowledgeSignInFailure,
   autoSignInPaused,
-  signInFailedHere,
+  signInFailureHere,
 } from '../../utils/oauthSignIn';
 import LoginModal from './LoginModal';
 
@@ -24,8 +24,10 @@ import LoginModal from './LoginModal';
  *
  * The server starts a sign-in it could not finish again by itself, once. When
  * that fails too, it sends the browser back with a mark in the address
- * (signInFailedHere): the gate takes the mark out, and the modal says the
- * sign-in could not be finished and shows the button. Where sign-in is
+ * (signInFailureHere): the gate takes the mark out, and the modal says the
+ * sign-in could not be finished and shows the button. An account whose email
+ * domain the site doesn't allow comes back with a mark of its own, and the
+ * modal says that instead. Where sign-in is
  * optional, the modal opens over the app and can be closed.
  *
  * Where sign-in is required, nothing is shown until the session check has
@@ -39,7 +41,7 @@ import LoginModal from './LoginModal';
 export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, isLoading, sessionExpired } = useAuth();
   const redirectedRef = useRef(false);
-  const [signInFailed] = useState(signInFailedHere);
+  const [signInFailed] = useState(signInFailureHere);
   const [failureClosed, setFailureClosed] = useState(false);
 
   useEffect(() => {
@@ -98,12 +100,12 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     );
   }
 
-  const showFailure = USER_MODULE && signInFailed && !failureClosed && !isLoading && !user;
+  const showFailure = USER_MODULE && signInFailed !== null && !failureClosed && !isLoading && !user;
   return (
     <>
       {children}
       {showFailure && (
-        <LoginModal onClose={() => setFailureClosed(true)} autoSignIn={false} signInFailed />
+        <LoginModal onClose={() => setFailureClosed(true)} autoSignIn={false} signInFailed={signInFailed} />
       )}
     </>
   );
