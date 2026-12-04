@@ -141,8 +141,7 @@ class TestFallbackTOCGeneration:
 
             # Create markdown with numbered sections
             md_path = Path(tmpdir) / "test.md"
-            md_path.write_text(
-                """
+            md_path.write_text("""
 ------- Page 1 -------
 
 Some intro text here.
@@ -166,8 +165,7 @@ Details about data collection.
 3. Results
 
 The results section.
-"""
-            )
+""")
 
             toc_lines = processor._generate_fallback_toc(md_path)
 
@@ -185,8 +183,7 @@ The results section.
             processor._is_setup = True
 
             md_path = Path(tmpdir) / "test.md"
-            md_path.write_text(
-                """
+            md_path.write_text("""
 ------- Page 1 -------
 
 1. Main Section
@@ -194,8 +191,7 @@ The results section.
 1.1 Subsection
 
 1.1.1 Sub-subsection
-"""
-            )
+""")
 
             toc_lines = processor._generate_fallback_toc(md_path)
 
@@ -222,8 +218,7 @@ The results section.
             processor._is_setup = True
 
             md_path = Path(tmpdir) / "test.md"
-            md_path.write_text(
-                """
+            md_path.write_text("""
 ------- Page 3 -------
 
 1. Introduction
@@ -231,8 +226,7 @@ The results section.
 ------- Page 15 -------
 
 2. Conclusion
-"""
-            )
+""")
 
             toc_lines = processor._generate_fallback_toc(md_path)
 
@@ -255,8 +249,7 @@ The results section.
             processor._is_setup = True
 
             md_path = Path(tmpdir) / "test.md"
-            md_path.write_text(
-                """
+            md_path.write_text("""
 ------- Page 1 -------
 
 Résumé
@@ -280,8 +273,7 @@ Les recommandations.
 Bibliographie
 
 Les références.
-"""
-            )
+""")
 
             toc_lines = processor._generate_fallback_toc(md_path)
 
@@ -298,8 +290,7 @@ Les références.
             processor._is_setup = True
 
             md_path = Path(tmpdir) / "test.md"
-            md_path.write_text(
-                """
+            md_path.write_text("""
 ------- Page 1 -------
 
 Resumen
@@ -317,8 +308,7 @@ La introducción.
 Conclusión
 
 La conclusión.
-"""
-            )
+""")
 
             toc_lines = processor._generate_fallback_toc(md_path)
 
@@ -334,8 +324,7 @@ La conclusión.
             processor._is_setup = True
 
             md_path = Path(tmpdir) / "test.md"
-            md_path.write_text(
-                """
+            md_path.write_text("""
 ------- Page 1 -------
 
 Abstract
@@ -359,8 +348,7 @@ The conclusion.
 References
 
 The references.
-"""
-            )
+""")
 
             toc_lines = processor._generate_fallback_toc(md_path)
 
@@ -377,8 +365,7 @@ The references.
             processor._is_setup = True
 
             md_path = Path(tmpdir) / "test.md"
-            md_path.write_text(
-                """
+            md_path.write_text("""
 ------- Page 1 -------
 
 1. Introduction
@@ -390,8 +377,7 @@ Some text.
 1. Introduction
 
 Repeated heading (shouldn't be included twice).
-"""
-            )
+""")
 
             toc_lines = processor._generate_fallback_toc(md_path)
 
@@ -405,8 +391,7 @@ Repeated heading (shouldn't be included twice).
             processor._is_setup = True
 
             md_path = Path(tmpdir) / "test.md"
-            md_path.write_text(
-                """
+            md_path.write_text("""
 ------- Page 1 -------
 
 | Column 1 | Column 2 |
@@ -416,8 +401,7 @@ Repeated heading (shouldn't be included twice).
 1. Real Introduction
 
 Actual content.
-"""
-            )
+""")
 
             toc_lines = processor._generate_fallback_toc(md_path)
 
@@ -433,8 +417,7 @@ Actual content.
             processor._is_setup = True
 
             md_path = Path(tmpdir) / "test.md"
-            md_path.write_text(
-                """
+            md_path.write_text("""
 ------- Page 1 -------
 
 1. A
@@ -444,8 +427,7 @@ Too short to be a heading.
 1. Introduction Section Title
 
 This is a valid heading.
-"""
-            )
+""")
 
             toc_lines = processor._generate_fallback_toc(md_path)
 
@@ -486,8 +468,7 @@ This is a valid heading.
             processor._is_setup = True
 
             md_path = Path(tmpdir) / "test.md"
-            md_path.write_text(
-                """
+            md_path.write_text("""
 ------- Page 1 -------
 
 Abstract
@@ -517,8 +498,7 @@ The conclusion.
 Bibliography
 
 References.
-"""
-            )
+""")
 
             toc_lines = processor._generate_fallback_toc(md_path)
 

@@ -58,7 +58,7 @@ const failResult: TocValidationResult = {
   excluded_sections: [{ title: 'Recommendations', label: 'annexes', page: 50 }],
   reasons: [],
   validated_at: '2026-07-20T10:00:00Z',
-  validated_by: 'admin@wfp.org',
+  validated_by: 'admin@example.org',
 };
 
 const renderCell = (result?: TocValidationResult, changed?: boolean, approved?: boolean) =>

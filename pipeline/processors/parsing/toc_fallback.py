@@ -50,14 +50,25 @@ def generate_pymupdf_toc(_parser, filepath: str) -> List[str]:
 def maybe_generate_fallback_toc(
     parser, toc_string: str, markdown_path: Path, filepath: str
 ) -> str:
-    """Generate fallback TOC if Docling produced none."""
+    """Return the contents list: Docling's headings when they are usable, else
+    one rebuilt from the markdown."""
     docling_lines = [line for line in toc_string.splitlines() if line.strip()]
     if Path(filepath).suffix.lower() == ".pdf":
         resolved = _resolve_pdf_toc(parser, filepath, docling_lines, toc_string)
         if resolved is not None:
             return resolved
+    elif docling_lines:
+        # A Word document's headings come from its heading styles. It has no
+        # pages, so Docling gives them none.
+        return _put_on_first_page(toc_string)
 
     return _build_fallback_toc(parser, markdown_path)
+
+
+def _put_on_first_page(toc_string: str) -> str:
+    """Give each entry without a page page 1, the page the chunker gives every
+    chunk of a document without pages."""
+    return re.sub(r"\| page \?$", "| page 1", toc_string, flags=re.MULTILINE)
 
 
 def _read_markdown(markdown_path: Path) -> str:

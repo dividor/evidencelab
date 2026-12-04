@@ -16,7 +16,7 @@ Search results, AI summaries and document text can be translated into the reader
 
 | Value | What it does | Extra settings |
 |-------|--------------|----------------|
-| `google` (default) | Google Translate via the MIT-licensed [deep-translator](https://github.com/nidhaloff/deep-translator) library. Uses Google's free web endpoint, so no key is needed, but every request leaves your infrastructure. | none |
+| `google` (default) | Google Translate's free web page (`translate.google.com/m`), so no key is needed, but every request leaves your infrastructure. Google can refuse requests when there are too many; the user then sees that translation failed. | none |
 | `libretranslate` | A [LibreTranslate](https://libretranslate.com/) server (AGPL, self-hostable, runs offline). | `LIBRETRANSLATE_URL` (required), `LIBRETRANSLATE_API_KEY` (if your server requires one) |
 | `llm` | The deployment's own configured LLM, through the same model factory as every other AI feature. | `TRANSLATION_LLM_MODEL` (optional model key from `config.json`; unset uses the default model) |
 | `off` | Translation is disabled. The `/translate` endpoint and the `target_language` parameter on document endpoints answer `501 Not Implemented`; the UI shows the original text. | none |

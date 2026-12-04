@@ -3,6 +3,7 @@
 Script to query Qdrant and list all metadata fields available in the database.
 Shows both the documents and chunks collections with sample values.
 """
+
 import logging
 import sys
 from collections import Counter, defaultdict

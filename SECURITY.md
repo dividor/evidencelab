@@ -65,7 +65,7 @@ The GitHub Actions workflow includes dedicated security jobs:
 | Python Dependencies | pip-audit | Scans `requirements.txt`, `ui/backend/requirements.txt`, `requirements.metrics.txt` and `security-requirements.txt` for known vulnerabilities |
 | JavaScript Dependencies | npm audit | Scans `package.json` for known vulnerabilities |
 | Python SAST | Bandit | Static analysis for security issues (JSON report artifact) |
-| Dockerfile Linting | Hadolint | Checks all Dockerfiles for security best practices |
+| Dockerfile Linting | Hadolint | Checks all three Dockerfiles (`Dockerfile`, `ui/frontend/Dockerfile.prod`, `ui/frontend/Dockerfile`) for security best practices |
 | Secret Scanning | Gitleaks | Scans entire repository for exposed secrets |
 
 #### Which checks block a merge
@@ -76,21 +76,28 @@ The GitHub Actions workflow includes dedicated security jobs:
 | Gitleaks in `security-scan` | Yes |
 | Bandit in `security-scan`, high severity, every check on | Yes |
 | Trivy on the UI image in `container-scan`, high and critical | Yes |
+| pip-audit in `security-scan`, any known advisory | Yes |
+| Hadolint in `security-scan`, every Dockerfile, every level down to info | Yes |
+| npm audit of the Heatmapper app in `security-scan`, high and critical | Yes |
+| Trivy on the API image in `container-scan`, high and critical that have a fixed version | Yes |
 | Bandit report in `security-scan`, medium and above | No: a report (`bandit-report` artifact) |
-| pip-audit, npm audit, Hadolint in `security-scan` | **Not yet: they report and the job carries on** |
-| Trivy on the API image in `container-scan` | **Not yet: `exit-code: '0'`** |
+| npm audit of the web app in `security-scan` | **Not yet: it reports and the job carries on** |
 
-The scanners marked "not yet" each report findings on the current dependencies and base images. Each becomes a hard stop in the change that clears its findings. Until then, read their output in the job logs.
+The web app's npm audit finds advisories in Create React App (`react-scripts`), which is no longer maintained and has no fixed version. It becomes a hard stop in the change that replaces the build tool. Until then, read its output in the job log.
+
+The API image scan skips findings that Debian has not fixed yet, because nothing in this repository can clear them. The log still lists them, and the weekly run fails as soon as a fix is published.
+
+`tests/unit/test_ci_scanners_block.py` fails if a scanner that blocks goes back to only reporting (`|| true`, `continue-on-error`, `--exit-zero` or an exit code of 0), or if a Dockerfile is added that Hadolint doesn't check. Until December 2026 pip-audit, Hadolint and the API image scan only reported, and their findings built up unread for months.
 
 #### Weekly scan of `main`
 
 A pull request is otherwise the only time the scanners run, so a new advisory against code that hasn't changed would wait for the next merge. Every Monday at 05:00 UTC CI runs again on `main` with only the security jobs: `code-quality`, `security-scan`, `sbom` and `container-scan`. The base images are pulled again, so their new advisories are found too. A check that would block a merge fails the run, and GitHub emails whoever last changed the schedule in `.github/workflows/ci.yml`. Start the same run by hand from Actions → CI → Run workflow. The unit, UI, integration and Terraform tests don't run on a schedule.
 
-The scanners that only report (above) only report on the weekly run too: read their logs. New advisories in dependencies are what Dependabot alerts are for (below). GitHub turns off a public repository's scheduled workflows after 60 days without activity, so a quiet repository needs the schedule turned on again under Actions.
+The web app's npm audit only reports on the weekly run too: read its log. New advisories in dependencies are what Dependabot alerts are for (below). GitHub turns off a public repository's scheduled workflows after 60 days without activity, so a quiet repository needs the schedule turned on again under Actions.
 
 #### Pinned actions and scanners
 
-Every action in `.github/workflows/` is pinned to a full commit, with its version in a comment. A version tag can be moved to other code; a commit can't. Dependabot's `github-actions` updates move the pins. The scanners are pinned too: the Python ones in `security-requirements.txt`, Trivy by its `version` input, and `@cyclonedx/cyclonedx-npm` in the `npx` call.
+Every action in `.github/workflows/` is pinned to a full commit, with its version in a comment. A version tag can be moved to other code; a commit can't. Dependabot's `github-actions` updates move the pins. The base images in `Dockerfile` are pinned the same way, by digest, and Dependabot's `docker` updates move those pins each week. The scanners are pinned too: the Python ones in `security-requirements.txt`, Trivy by its `version` input, and `@cyclonedx/cyclonedx-npm` in the `npx` call.
 
 trivy-action needs particular care. In March 2026 its version tags were pushed to code that stole CI secrets ([GHSA-69fq-xp46-6x23](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23)). Pin only to the commit of an immutable release.
 
@@ -137,20 +144,20 @@ ESLint plugins provide JavaScript/TypeScript security analysis:
 
 ### Dependabot Configuration
 
-Dependabot's version updates (`.github/dependabot.yml`) open PRs for newer versions, once a month:
+Dependabot's version updates (`.github/dependabot.yml`) open PRs for newer versions, once a week:
 
 - **Python (pip)**: `requirements.txt`
-- **JavaScript (npm)**: `ui/frontend/package.json`
-- **Docker**: the base images in `Dockerfile`, `ui/backend/Dockerfile` and `ui/frontend/Dockerfile*`
+- **JavaScript (npm)**: `ui/frontend/package.json` and `.github/review/ux/package.json`
+- **Docker**: the base images in `Dockerfile` and `ui/frontend/Dockerfile*`
 - **GitHub Actions**: the pinned actions
 
-Version updates don't react to new advisories. Two repository settings do, as soon as an advisory is published, without waiting for the monthly run or a merge: **Dependabot alerts**, which flag a vulnerable pinned dependency and email the maintainers, and **Dependabot security updates**, which open the PR that fixes it. Turn both on under Settings → Code security; they are free for public repositories.
+Version updates don't react to new advisories. Two repository settings do, as soon as an advisory is published, without waiting for the weekly run or a merge: **Dependabot alerts**, which flag a vulnerable pinned dependency and email the maintainers, and **Dependabot security updates**, which open the PR that fixes it. Both are under Settings → Code security and are free for public repositories. Alerts are on for this repository since 3 December 2026.
 
 ### Dependency Update Policy
 
 - Security updates are prioritized and should be merged promptly
 - Major version updates require manual review for breaking changes
-- ML libraries (torch, transformers) have major version updates ignored to prevent breaking changes
+- Dependabot doesn't offer major versions, because they can change parsing or embeddings. When an advisory's fix needs a major version, pip-audit fails CI and the upgrade is done by hand, with the parsed output compared before and after
 
 ## Code Security Measures
 
@@ -264,7 +271,7 @@ Trivy scans Docker images for:
 - Application dependency vulnerabilities
 - Misconfigurations
 
-Scans are configured for CRITICAL and HIGH severity. Results appear in the `container-scan` job log; they are not yet uploaded to GitHub Security and do not fail the build (see [Which checks block a merge](#which-checks-block-a-merge)).
+Scans are configured for CRITICAL and HIGH severity, and a finding fails the build (the API image only when the finding has a fixed version; see [Which checks block a merge](#which-checks-block-a-merge)). Results appear in the `container-scan` job log; they are not yet uploaded to GitHub Security.
 
 ## API Security
 
@@ -497,13 +504,17 @@ MD4, MD5 (for security purposes), RC4, single DES, 3DES, SHA-1 (for security pur
 
 ## Changelog
 
+- **2026-12-03**: The dependency, Dockerfile and API image scanners fail CI
+  - pip-audit, Hadolint (now on all three Dockerfiles) and Trivy on the API image fail a pull request and the weekly scan when they find something. Before, they only wrote to the job log. A unit test fails if one goes back to only reporting
+  - Cleared their findings: docling, transformers, sentence-transformers, pillow, lxml, black, pytest and the other flagged Python packages are upgraded. `deep-translator`, which has an advisory with no fixed version, is replaced by a direct call to Google Translate's web page
+  - The API image installs no recommended Debian packages it doesn't use, and its base images are pinned by digest. The unused `Dockerfile.base` and `ui/backend/Dockerfile` are removed
+  - Dependabot alerts are on, and Dependabot checks for updates weekly instead of monthly
 - **2026-12-03**: Account details, session limit and switched-off accounts
   - `PATCH /users/me` (and the admin's `PATCH /users/{id}`) no longer change an account's email address or password
   - `FIRST_SUPERUSER_EMAIL` promotes only an account that has verified its address, and no longer marks it verified
   - A Google or Microsoft sign-in linked to an account whose address was never verified replaces that account's password with a random one; every such sign-in, not only the first, is recorded in the audit log
   - Sessions end `AUTH_SESSION_MAX_AGE` after sign-in (default 12 hours); sessions issued before this change are refused once, so everyone signs in again
   - A session whose account was switched off or removed is refused on every API route and in MCP and A2A, not only on routes that name a data source
-
 - **2026-12-03**: Allowed email domains apply to Google and Microsoft sign-in
   - `AUTH_ALLOWED_EMAIL_DOMAINS` is now checked in the Google and Microsoft sign-in callback, before an account is made or linked and before a session starts. Before, only password registration checked it, so an account at any domain the provider vouched for could sign in and join the default group
   - A refused sign-in returns to the page with `sign_in=not_allowed`; the sign-in screen says why, and its provider button asks for the account picker. The log records the domain, not the address

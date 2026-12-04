@@ -14,22 +14,18 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute(
-        """
+    op.execute("""
         UPDATE user_groups
         SET description = 'Default Group'
         WHERE name = 'Default'
           AND description = 'Default group — access to all data sources'
-        """
-    )
+        """)
 
 
 def downgrade() -> None:
-    op.execute(
-        """
+    op.execute("""
         UPDATE user_groups
         SET description = 'Default group — access to all data sources'
         WHERE name = 'Default'
           AND description = 'Default Group'
-        """
-    )
+        """)
