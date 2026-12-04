@@ -602,15 +602,14 @@ Both buckets block public access, encrypt what they store with S3-managed keys, 
 
 CloudFront's access logs use its older "standard (legacy)" logging, which cannot write to a bucket in a region you have to opt in to, such as Africa (Cape Town). With `cloudfront_enabled` and `security_logs` both on, deploy in a region that is on by default ([AWS: CloudFront standard logging](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/standard-logging-legacy-s3.html)).
 
-**Costs** are roughly these, from AWS's price lists for US regions in December 2026. They are approximate and change, so check the linked pages for your region:
+**Costs.** What you pay depends on how much each log holds, and the prices differ by region, so check AWS's pages for yours:
 
-- **S3 storage:** about $0.023 per GB a month ([S3 pricing](https://aws.amazon.com/s3/pricing/)). The retention limits how much builds up.
-- **AWS WAF logs to S3:** about $0.25 per GB delivered ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/), under vended logs).
-- **VPC flow logs to S3:** about $0.25 per GB delivered, at the same vended-logs rate.
-- **Load balancer and CloudFront access logs:** no delivery charge, only the S3 storage.
-- **Postgres log in CloudWatch:** about $0.50 per GB taken in, plus about $0.03 per GB a month stored ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)).
+- **S3 storage** for every log in the buckets ([S3 pricing](https://aws.amazon.com/s3/pricing/)). The retention limits how much builds up.
+- **Delivery of AWS WAF and VPC flow logs to S3**, charged per GB as "vended logs" ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)).
+- **Load balancer and CloudFront access logs** have no delivery charge, only the S3 storage.
+- **The Postgres log in CloudWatch**, charged per GB taken in and per GB stored each month ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)).
 
-A small site produces little: a few GB a month in all is typical, so a few dollars a month. A busy site, or one under attack, produces more.
+These logs haven't been measured on a real deployment yet, so this page gives no monthly figure.
 
 Terraform's own tests check these settings, but they have not yet been tried on a real deployment.
 
