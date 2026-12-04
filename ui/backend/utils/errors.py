@@ -19,6 +19,7 @@ API_DEBUG = os.environ.get("API_DEBUG", "false").lower() in ("1", "true", "yes")
 INTERNAL_ERROR_DETAIL = "Internal server error"
 BUSY_DETAIL = "The service is busy. Please try again in a moment."
 INVALID_REQUEST_DETAIL = "Invalid request parameters"
+STREAM_FAILED_DETAIL = "The answer could not be finished. Please try again."
 
 # ValueError messages that may be shown to clients: they only repeat what the
 # client sent.
@@ -51,3 +52,27 @@ def value_error_detail(exc: ValueError) -> str:
     if API_DEBUG or msg.startswith(SAFE_VALUE_ERROR_PREFIXES):
         return msg
     return INVALID_REQUEST_DETAIL
+
+
+def stream_error_message(exc: Exception, what: str, log: logging.Logger) -> str:
+    """The text a streamed answer (an AI summary, the Assistant) sends the
+    client when it fails part-way.
+
+    Messages written for the user are kept: a deliberate HTTPException, the
+    day's AI limit, and a summary problem the user can act on. Anything else
+    is logged with its traceback under WHAT, and the client gets a fixed
+    sentence, because provider and database errors can carry addresses, model
+    deployments, the names of secrets or SQL.
+    """
+    from pipeline.processors.summarization.summary_text import SummaryUserError
+    from ui.backend.services.ai_daily_limit import AiDailyLimitReached
+
+    if isinstance(exc, HTTPException):
+        return str(exc.detail)
+    if isinstance(exc, (AiDailyLimitReached, SummaryUserError)):
+        return str(exc)
+    if isinstance(exc, PostgresPoolTimeout):
+        log.warning("%s: %s", what, exc)
+        return BUSY_DETAIL
+    log.error("%s: %s", what, exc, exc_info=exc)
+    return str(exc) if API_DEBUG else STREAM_FAILED_DETAIL

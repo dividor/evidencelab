@@ -299,7 +299,7 @@ When `USER_MODULE` is set to `on_passive` or `on_active`, fastapi-users provides
 | **First administrator** | `FIRST_SUPERUSER_EMAIL` promotes only an account that verified its address |
 | **Linking a Google or Microsoft sign-in** | Linking to an existing account whose address was never verified replaces its password with a random one; every Google or Microsoft sign-in is recorded in the audit log (`oauth_sign_in`) |
 | **Cookie flags** | `httponly`, `secure`, `samesite=lax` |
-| **CSRF protection** | Double-submit cookie (`evidencelab_csrf` + `X-CSRF-Token` header); cookie cleared on logout/account deletion |
+| **CSRF protection** | Double-submit cookie (`evidencelab_csrf` + `X-CSRF-Token` header); cookie cleared on logout/account deletion. A state-changing request that carries the session cookie is refused without both, so removing the CSRF cookie does not skip the check |
 | **Secret validation** | `AUTH_SECRET_KEY` must be 32+ chars; insecure defaults rejected |
 | **Input validation** | `display_name` max 255 chars, whitespace-stripped, blank-to-None |
 | **Password policy** | Minimum length only (configurable via `AUTH_MIN_PASSWORD_LENGTH`); no character-class or breached-password check |
@@ -472,16 +472,9 @@ Before submitting a PR, ensure:
 | Transport (HTTPS) | TLS 1.2/1.3, AEAD ciphers only (AES-GCM, ChaCha20-Poly1305) | Enforced in Caddyfile; TLS 1.0/1.1 disabled |
 | Password hashing | bcrypt (work factor 12, via fastapi-users) | Adaptive, salted |
 | JWT signing | HS256 (HMAC-SHA256) | 256-bit secret, minimum 32 chars enforced at startup |
-| API key storage | SHA-256 (first 8 hex chars stored for audit; full hash for lookup) | One-way |
-| API key encryption at rest | Fernet (AES-128-CBC + HMAC-SHA256) | See note below |
+| API key storage | SHA-256 (a 7-character prefix of the hash is shown to admins; the full hash is used for lookup) | One-way. The key itself is shown once, when made, and never stored |
 | CSRF token comparison | `secrets.compare_digest` (constant-time) | stdlib |
 | OAuth 2.0 | Authorization code flow with PKCE (S256) via httpx-oauth; state is a signed JWT bound to a browser cookie | No custom crypto |
-
-### Note on Fernet (AES-128-CBC)
-
-API key values are encrypted at rest using Python's `cryptography.fernet.Fernet`. Fernet internally uses AES-128 in CBC mode. Although CBC mode has known weaknesses in unauthenticated constructions (e.g., padding oracle attacks in older SSH and TLS implementations), Fernet is not vulnerable to these because it applies **Encrypt-then-MAC** (HMAC-SHA256 over the full ciphertext) with a fresh random 128-bit IV per message. This construction is cryptographically sound and is the pattern recommended by the Python `cryptography` library for symmetric encryption at rest.
-
-This use of CBC is distinct from the weakness cited in the OpenSSF criterion ("CBC mode in SSH"), which refers to unauthenticated CBC. The HMAC-SHA256 authentication tag in Fernet prevents all known CBC-mode attacks. No plaintext CBC is used anywhere in the project.
 
 ### Algorithms Explicitly Not Used
 
@@ -504,6 +497,13 @@ MD4, MD5 (for security purposes), RC4, single DES, 3DES, SHA-1 (for security pur
 
 ## Changelog
 
+- **2026-12-03**: Close gaps in what the API gives away
+  - Admin-made API keys are shown once, when made. Only their SHA-256 hash is stored; migration `0051_drop_stored_api_key_values` deletes the encrypted copies that let an administrator read keys back, and the keys keep working. `KEY_ENCRYPTION_KEY` is no longer used. The `/api-keys/legacy` route, which returned the server's own `API_SECRET_KEY` to any administrator, is removed
+  - A state-changing request that carries the session cookie must carry the CSRF cookie and matching header. Before, a request without the CSRF cookie was not checked at all
+  - An AI summary or Research Assistant answer that fails part-way sends the user a fixed message and logs the cause, instead of the raw error text, which could name servers, model deployments or SQL. Messages written for the user (the day's AI limit, a summary the user can fix, the busy message) are kept. The A2A server's internal error no longer includes the exception text
+  - `/docsearch` refuses a `limit` above `DOCSEARCH_MAX_RESULTS` (default 50,000) or below 1. Before, any number was accepted
+  - The production web build has no source maps (`GENERATE_SOURCEMAP=false`), so the site does not publish the app's readable source
+  - Documented `DEFAULT_DATA_SOURCE` in `.env.example` and the pipeline configuration guide
 - **2026-12-03**: The dependency, Dockerfile and API image scanners fail CI
   - pip-audit, Hadolint (now on all three Dockerfiles) and Trivy on the API image fail a pull request and the weekly scan when they find something. Before, they only wrote to the job log. A unit test fails if one goes back to only reporting
   - Cleared their findings: docling, transformers, sentence-transformers, pillow, lxml, black, pytest and the other flagged Python packages are upgraded. `deep-translator`, which has an advisory with no fixed version, is replaced by a direct call to Google Translate's web page

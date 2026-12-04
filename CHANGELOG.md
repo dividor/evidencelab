@@ -38,6 +38,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - The allowed email domains also apply to Google and Microsoft sign-in, not only to password registration (#775).
 - A sign-in lasts at most 12 hours, however often it is refreshed. Switching an account off ends its sessions at once. A profile change can no longer change the email address or password (#779).
 - Coming back after the inactivity timeout leads to a normal sign-in, not an error page, and one sign-out signs out every tab (#749).
+- An API key made in Admin → API Keys is shown once, right after Generate. The database keeps only a fingerprint of the key (a SHA-256 hash), so nobody can read it back later. A signed-in browser's changes (POST, PUT, PATCH, DELETE) always need the CSRF token, which stops other websites from making changes in the user's name. An AI summary or Assistant answer that fails part-way shows a fixed message, and the cause goes to the server log (#782).
 
 ### Reliability and admin
 
@@ -73,6 +74,8 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - **AWS:** after the first deploy, restart the database once, so it uses its new parameter group. The command is under Database size, settings and alerts in `docs/admin/cloud-deployment.md` (#750).
 - **AWS:** the template now declares the variables `bedrock_daily_stop`, `deletion_protection`, `security_logs`, `security_log_retention_days`, `domain_certificate_validated`, `db_idle_in_transaction_timeout_minutes`, `db_alarm_free_memory_mb`, `db_alarm_swap_mb` and `db_alarm_connections`. If your deployment adds its own `.tf` files to `deploy/aws` that declare a variable or resource with one of these names, the plan stops with a duplicate declaration. Remove your copy and set the template's variable in your `.tfvars` instead (#750, #776, #777, #778, #787).
 - **If you build the web image yourself:** it now takes the API key as a build secret, not a build argument, so the key no longer stays in the image's history. A build that still passes `--build-arg REACT_APP_API_KEY` gets a page with no key, and its requests are refused with a 401. Pass `--secret id=react_app_api_key,env=REACT_APP_API_KEY` with `REACT_APP_API_KEY` set in the environment. `docker-compose.prod.yml`, `docker-compose.hub.yml` and the three cloud `build-ui-image.sh` scripts already do this. Deployments where sign-in is required build without a key and aren't affected (#784).
+- **Admin-made API keys can't be read back.** Migration `0051_drop_stored_api_key_values` deletes the stored copies of these keys and keeps only their fingerprints. The keys keep working. Before you upgrade, make sure everyone who uses a key has its value, because Admin → API Keys can't show it afterwards. This can't be undone (#782).
+- **API clients:** `GET /api-keys/legacy`, which showed administrators the server's `API_SECRET_KEY`, is removed. A program that signs in with the session cookie, not an API key, must send the `evidencelab_csrf` cookie and a matching `X-CSRF-Token` header with every POST, PUT, PATCH and DELETE; before, it could leave both out. `/docsearch` refuses a `limit` below 1 or above `DOCSEARCH_MAX_RESULTS` (50,000 by default) with a 422 (#782).
 
 **Other changes you may notice**
 
@@ -82,6 +85,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - The AWS `build-ui-image.sh` pushes each web image under its own tag and records it in the SSM parameter `/<name>/ui-image-tag`, which the ui service follows (#780).
 - Documents parsed by the new Docling differ slightly from before. Words the old parser split are whole, Word list numbers continue as Word shows them, table headers name each column in full, contents lists nest more accurately, and in one test report the labels inside two figures (52 words) were no longer in the text. Documents already processed don't change until they are reprocessed (#784).
 - The web page is rebuilt from scratch on every image build, so that a changed key always reaches it. The dependency install is still cached (#784). `Dockerfile.base` and `ui/backend/Dockerfile`, which nothing built, are removed.
+- The production web build has no source maps, so the browser's developer tools show the built JavaScript, not the original source files (#782).
 
 **Migrations, settings and dependencies**
 
@@ -90,6 +94,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - New optional `config.json` key on a `supported_llms` entry: `"supports_forced_tool_choice": false`, for models that refuse a forced tool call (#765).
 - New AWS Terraform variables, listed above. Every new feature setting is off by default.
 - Python packages: docling 2.156, transformers 5, sentence-transformers 6, and newer fastembed, rapidocr, black and pytest. pillow, lxml, soupsieve, setuptools and python-docx are pinned. deep-translator is removed; the Google translation provider makes its one web call itself (#784).
+- Migration `0051_drop_stored_api_key_values` (#782). New setting `DOCSEARCH_MAX_RESULTS` (default 50000). The API no longer uses `KEY_ENCRYPTION_KEY`. Leave it set for now: the demo script, CI and the cloud templates still pass it, and a later change removes it (#782).
 
 ## [1.6.12] - 2026-11-27
 
