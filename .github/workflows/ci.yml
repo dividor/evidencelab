@@ -554,7 +554,7 @@ jobs:
         if: ${{ false }}
         continue-on-error: true
         timeout-minutes: 30
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@b316733c35db57a22f891345e735bf74e2ed4ac8 # v1.0.291
         with:
           # Workload identity federation: the job's GitHub OIDC token is
           # exchanged for a short-lived token, so no API key is stored.
@@ -653,7 +653,7 @@ jobs:
           fetch-depth: 0
 
       - name: Fix the UX review's findings
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@b316733c35db57a22f891345e735bf74e2ed4ac8 # v1.0.291
         with:
           anthropic_federation_rule_id: ${{ vars.AI_REVIEW_FEDERATION_RULE_ID }}
           anthropic_organization_id: ${{ vars.AI_REVIEW_ORGANIZATION_ID }}
