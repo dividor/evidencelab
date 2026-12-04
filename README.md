@@ -573,7 +573,7 @@ See [`.env.example`](.env.example) for the full list of auth-related settings in
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `FIRST_SUPERUSER_EMAIL` | *(empty)* | Email of the account to auto-promote to admin on startup |
-| `AUTH_ALLOWED_EMAIL_DOMAINS` | *(empty — open)* | Comma-separated whitelist of allowed email domains |
+| `AUTH_ALLOWED_EMAIL_DOMAINS` | *(empty — open)* | Comma-separated list of the email domains allowed to have an account, for password registration and Google or Microsoft sign-in |
 | `AUTH_MIN_PASSWORD_LENGTH` | `8` | Minimum password length |
 | `AUTH_COOKIE_SECURE` | `true` | Set to `false` for non-HTTPS local dev |
 | `AUTH_RATE_LIMIT_MAX` | `10` | Max login attempts per IP per window |
