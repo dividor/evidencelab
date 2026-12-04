@@ -1088,12 +1088,12 @@ class ApiKeyCreate(BaseModel):
 
 
 class ApiKeyRead(BaseModel):
-    """API key representation — includes the stored plaintext key when available."""
+    """API key as listed to administrators. The key itself is never listed:
+    only its hash is stored, and the full key is shown once, when made."""
 
     id: uuid.UUID
     label: str
     key_prefix: str
-    key_value: Optional[str] = None
     is_active: bool
     created_at: datetime
     created_by_email: Optional[str] = None
@@ -1103,7 +1103,8 @@ class ApiKeyRead(BaseModel):
 
 
 class ApiKeyCreated(ApiKeyRead):
-    """Returned at creation time — includes the full plaintext key."""
+    """Returned once, at creation time, with the full key. It is not stored,
+    so it cannot be shown again."""
 
     key: str
 
