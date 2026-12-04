@@ -28,6 +28,10 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - Models that refuse a forced tool call, such as Sonnet 5.5 and Opus 5.5, work for the Assistant and the Brief writer (#765). The Assistant and Brief work again with the Hugging Face combo's model, whose provider had refused the reply format (#770).
 - Gemini 3.1 Flash-Lite, Gemini 4 Argon, and Haiku 4.5, Haiku 5.5 and Opus 5.5 fast on Microsoft Foundry were added to the stock `config.json` (#756).
 
+### Document processing
+
+- Every footnote stays in a passage, so search can find it. Before, a footnote whose reference number wasn't recognised, for example one joined to the word before it, ended up in no passage: 17 of 140 in one report. Word passages also keep their own paragraphs instead of being replaced by their tables (#785).
+
 ### Sign-in and access
 
 - Each group's Dataset Access is applied to every API route and every MCP and A2A tool. Before, it only limited the dataset menu, the Research Assistant and the Brief outline (#761).
@@ -73,6 +77,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - The Activity tab no longer lists highlight calls, and its Type filter no longer offers "highlight". LLM Usage still counts their cost (#754).
 - `deploy/*/backend.tf` is ignored by git, because it names a private state bucket (#774).
 - The AWS `build-ui-image.sh` pushes each web image under its own tag and records it in the SSM parameter `/<name>/ui-image-tag`, which the ui service follows (#780).
+- Footnotes and Word paragraphs lost by earlier processing come back only when a document is reprocessed (#785).
 
 **Migrations, settings and dependencies**
 
