@@ -976,3 +976,40 @@ async def test_docsearch_country_filter_matches_joined_payload_values(mock_pg):
     assert len(country_matches) == 1
     assert isinstance(country_matches[0], qmodels.MatchAny)
     assert country_matches[0].any == ["Kenya", "Kenya; Ethiopia"]
+
+
+class TestDocsearchMaxResults:
+    """DOCSEARCH_MAX_RESULTS caps how many documents one search returns."""
+
+    def test_setting_when_unset_then_50000(self, monkeypatch):
+        from ui.backend.routes.search import _docsearch_max_results
+
+        monkeypatch.delenv("DOCSEARCH_MAX_RESULTS", raising=False)
+        assert _docsearch_max_results() == 50000
+
+    def test_setting_when_set_then_used(self, monkeypatch):
+        from ui.backend.routes.search import _docsearch_max_results
+
+        monkeypatch.setenv("DOCSEARCH_MAX_RESULTS", "1200")
+        assert _docsearch_max_results() == 1200
+
+    @pytest.mark.parametrize("raw", ["0", "-5", "lots"])
+    def test_setting_when_invalid_then_refused(self, monkeypatch, raw):
+        from ui.backend.routes.search import _docsearch_max_results
+
+        monkeypatch.setenv("DOCSEARCH_MAX_RESULTS", raw)
+        with pytest.raises(ValueError, match="DOCSEARCH_MAX_RESULTS"):
+            _docsearch_max_results()
+
+    def test_route_when_limit_above_setting_then_422(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from ui.backend.routes import search as search_routes
+
+        app = FastAPI()
+        app.include_router(search_routes.router)
+        client = TestClient(app)
+        over = search_routes.DOCSEARCH_DEFAULT_LIMIT + 1
+        assert client.get(f"/docsearch?limit={over}").status_code == 422
+        assert client.get("/docsearch?limit=0").status_code == 422

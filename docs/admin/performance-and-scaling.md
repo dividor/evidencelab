@@ -26,6 +26,7 @@ These bound how much one request can ask for. The web interface stays well insid
 |----------|---------|------------------|
 | `SEARCH_MAX_LIMIT` | `10000` | The largest `limit` a search may ask for (`/search`, `/search/facet-values`). An empty-query search loads that many passages into memory. Keep it at or above `REACT_APP_HEATMAP_LIMIT`, which the heatmapper uses per cell. |
 | `HIGHLIGHT_MAX_TEXT_CHARS` | `50000` | The longest text a highlight request may send. The app sends one passage at a time; the longest measured passage in the UNEG corpus is 42,604 characters. |
+| `DOCSEARCH_MAX_RESULTS` | `50000` | The most documents one document search (`/docsearch`) returns. A request asking for more gets a 422. The heatmapper asks for every matching document, so keep it above the number of documents in the largest data source. |
 
 AI requests are also limited by `config.json`: a request may only name a model listed under `supported_llms`, and may ask for at most as many output tokens as `config.json` sets for that model (the largest `max_tokens` among its own entry and the model combo settings that use it). A request outside those limits gets a 400 that names the limit.
 
