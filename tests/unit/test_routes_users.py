@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from ui.backend.routes import users as users_routes
 from ui.backend.routes.users import (
     admin_delete_user,
     delete_my_account,
@@ -16,6 +17,17 @@ from ui.backend.routes.users import (
     list_users,
     update_user_flags,
 )
+
+# The request an admin route records in the audit log.
+_REQUEST = MagicMock(client=MagicMock(host="203.0.113.9"))
+
+
+@pytest.fixture(autouse=True)
+def audit():
+    """Admin changes are recorded; tests that care check what."""
+    with patch.object(users_routes, "record_admin_change", AsyncMock()) as record:
+        yield record
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -106,6 +118,7 @@ class TestUpdateUserFlags:
         session.execute = AsyncMock(return_value=_mock_execute_result([target]))
 
         result = await update_user_flags(
+            request=_REQUEST,
             user_id=target.id,
             is_active=False,
             is_verified=None,
@@ -125,6 +138,7 @@ class TestUpdateUserFlags:
         session.execute = AsyncMock(return_value=_mock_execute_result([target]))
 
         await update_user_flags(
+            request=_REQUEST,
             user_id=target.id,
             is_active=None,
             is_verified=True,
@@ -143,6 +157,7 @@ class TestUpdateUserFlags:
         session.execute = AsyncMock(return_value=_mock_execute_result([target]))
 
         await update_user_flags(
+            request=_REQUEST,
             user_id=target.id,
             is_active=None,
             is_verified=None,
@@ -163,6 +178,7 @@ class TestUpdateUserFlags:
 
         with pytest.raises(HTTPException) as exc:
             await update_user_flags(
+                request=_REQUEST,
                 user_id=uuid.uuid4(),
                 is_active=True,
                 is_verified=None,
@@ -184,6 +200,7 @@ class TestUpdateUserFlags:
         session.execute = AsyncMock(return_value=_mock_execute_result([target]))
 
         await update_user_flags(
+            request=_REQUEST,
             user_id=target.id,
             is_active=False,
             is_verified=True,
@@ -205,6 +222,7 @@ class TestUpdateUserFlags:
         session.execute = AsyncMock(return_value=_mock_execute_result([target]))
 
         await update_user_flags(
+            request=_REQUEST,
             user_id=target.id,
             is_active=None,
             is_verified=None,
@@ -232,7 +250,7 @@ class TestAdminDeleteUser:
         session.execute = AsyncMock(return_value=_mock_execute_result([target]))
 
         result = await admin_delete_user(
-            user_id=target.id, admin=admin, session=session
+            request=_REQUEST, user_id=target.id, admin=admin, session=session
         )
         assert "deleted" in result["detail"].lower()
         session.commit.assert_called_once()
@@ -246,7 +264,9 @@ class TestAdminDeleteUser:
         session = _make_session()
 
         with pytest.raises(HTTPException) as exc:
-            await admin_delete_user(user_id=admin.id, admin=admin, session=session)
+            await admin_delete_user(
+                request=_REQUEST, user_id=admin.id, admin=admin, session=session
+            )
         assert exc.value.status_code == 400
         assert "own account" in exc.value.detail.lower()
 
@@ -260,7 +280,9 @@ class TestAdminDeleteUser:
         session.execute = AsyncMock(return_value=_mock_execute_result([]))
 
         with pytest.raises(HTTPException) as exc:
-            await admin_delete_user(user_id=uuid.uuid4(), admin=admin, session=session)
+            await admin_delete_user(
+                request=_REQUEST, user_id=uuid.uuid4(), admin=admin, session=session
+            )
         assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
@@ -271,7 +293,9 @@ class TestAdminDeleteUser:
         session = _make_session()
         session.execute = AsyncMock(return_value=_mock_execute_result([target]))
 
-        await admin_delete_user(user_id=target.id, admin=admin, session=session)
+        await admin_delete_user(
+            request=_REQUEST, user_id=target.id, admin=admin, session=session
+        )
         # Should have multiple execute calls: find user, delete memberships,
         # delete OAuth, anonymise audit, delete user
         assert session.execute.call_count >= 4
@@ -407,3 +431,66 @@ class TestDeleteMyAccount:
         call_kwargs = mock_audit.call_args
         assert call_kwargs[0][0] == "account_deleted"
         assert call_kwargs[1]["user_email"] == "selfdelete@test.com"
+
+
+class TestAdminChangesAudited:
+    @pytest.mark.asyncio
+    async def test_flags_when_switched_off_and_made_admin_then_both_recorded(
+        self, audit
+    ):
+        admin = _make_user()
+        target = _make_user(email="target@test.com", is_superuser=False)
+        session = _make_session()
+        session.execute = AsyncMock(return_value=_mock_execute_result([target]))
+
+        await update_user_flags(
+            user_id=target.id,
+            request=_REQUEST,
+            is_active=False,
+            is_verified=True,
+            is_superuser=True,
+            admin=admin,
+            session=session,
+        )
+
+        audit.assert_awaited_once()
+        assert audit.await_args.args == ("user_flags_changed", admin, _REQUEST)
+        assert audit.await_args.kwargs["target_email"] == "target@test.com"
+        # is_verified was already True, so it isn't a change.
+        assert audit.await_args.kwargs["changes"] == {
+            "is_active": {"from": True, "to": False},
+            "is_superuser": {"from": False, "to": True},
+        }
+
+    @pytest.mark.asyncio
+    async def test_flags_when_nothing_changes_then_nothing_recorded(self, audit):
+        target = _make_user(email="target@test.com")
+        session = _make_session()
+        session.execute = AsyncMock(return_value=_mock_execute_result([target]))
+
+        await update_user_flags(
+            user_id=target.id,
+            request=_REQUEST,
+            is_active=True,
+            admin=_make_user(),
+            session=session,
+        )
+
+        audit.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_delete_when_admin_deletes_user_then_recorded(self, audit):
+        admin = _make_user()
+        target = _make_user(email="target@test.com")
+        session = _make_session()
+        session.execute = AsyncMock(return_value=_mock_execute_result([target]))
+
+        await admin_delete_user(
+            user_id=target.id, request=_REQUEST, admin=admin, session=session
+        )
+
+        assert audit.await_args.args == ("admin_user_deleted", admin, _REQUEST)
+        assert audit.await_args.kwargs == {
+            "target_user_id": target.id,
+            "target_email": "target@test.com",
+        }

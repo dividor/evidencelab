@@ -298,7 +298,7 @@ When `USER_MODULE` is set to `on_passive` or `on_active`, fastapi-users provides
 | **Rate limiting** | Per-IP sliding window on `/auth/*` (default 10 req/60s) |
 | **Permission model** | Deny-by-default; unauthenticated users see no datasources |
 | **Error handling** | Permission failures logged and return empty data (no leak) |
-| **Audit logging** | All auth events (login, failure, lockout, register, password reset) logged to `audit_log` table |
+| **Audit logging** | All auth events (login, failure, lockout, register, password reset) logged to `audit_log` table, plus administrators' changes to accounts, groups, group data-source access and documents, document reprocessing, and downloads of the activity log, ratings, LLM usage and Brief check workbooks (`ui/backend/services/admin_audit.py`) |
 | **OAuth** | Google and Microsoft SSO with explicit minimal scopes (`openid, email, profile`); callers cannot ask for others. Each sign-in is bound to the browser that started it: `/authorize` sets an httpOnly, SameSite=Lax cookie, scoped to the callback path, holding a PKCE code verifier, and the signed state (10-minute lifetime) carries its S256 challenge. `/callback` refuses unless the state is valid and matches the cookie (constant-time comparison), then sends the verifier with the code so the provider checks it too |
 | **Email verification** | Required after registration; token sent via SMTP |
 
@@ -491,6 +491,9 @@ MD4, MD5 (for security purposes), RC4, single DES, 3DES, SHA-1 (for security pur
 | eslint-plugin-security | JS security linting | https://github.com/eslint-community/eslint-plugin-security |
 
 ## Changelog
+
+- **2026-12-03**: The audit log records administrators' changes and downloads
+  - Switching accounts on or off, making administrators, deleting accounts, group changes, group membership, group data-source access, document edits, reprocessing, and the four Excel downloads each write an `audit_log` entry naming the administrator and what changed
 
 - **2026-11-23**: Sign-in-required sites keep the activity log for signed-in people, and MCP client registration is limited
   - The `on_active` middleware no longer exempts `/activity/`: on a site that requires sign-in, logging a search or its summary needs a valid session or key, as data routes do. Sites without required sign-in still log anonymous visitors

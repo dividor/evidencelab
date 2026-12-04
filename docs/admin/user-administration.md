@@ -167,12 +167,30 @@ docker compose up -d api
 |---------|-------------|---------------|
 | **Account lockout** | Locks accounts after repeated failed logins | `AUTH_MAX_LOGIN_ATTEMPTS=5`, `AUTH_LOCKOUT_DURATION=900` (15 min) |
 | **Rate limiting** | Throttles login, registration, and reset endpoints per IP | Built-in, no configuration needed |
-| **Audit logging** | Records all security events (login, logout, password changes) in an append-only log | Automatic |
+| **Audit logging** | Records sign-ins, failed sign-ins, registrations and password resets, and what administrators change or download (below), in the `audit_log` database table | Automatic |
 | **CSRF protection** | Double-submit cookie pattern prevents cross-site request forgery | Automatic |
 | **Cookie-based sessions** | httpOnly, secure, SameSite cookies — no tokens in localStorage | Automatic |
 | **Inactivity timeout** | Signs the person out after this long without activity in any of the browser's Evidence Lab tabs, so a tab left in the background never signs out a tab in use. A sign-out or timeout in one tab signs out every tab at once. To share activity, the tabs keep only times in the browser's localStorage, nothing about the person | `AUTH_IDLE_TIMEOUT=3600` (1 hour) |
 
 ---
+
+### What the audit log records about administrators
+
+Each entry names the administrator, the address their request came from, the time, and what changed. The table has no screen in the app; read it in the database (`audit_log`).
+
+| Event | When |
+|-------|------|
+| `user_flags_changed` | An administrator switches an account on or off, makes or stops someone being an administrator, or marks an account verified. The entry lists each flag that changed, from and to |
+| `admin_user_deleted` | An administrator deletes someone's account |
+| `group_created`, `group_deleted` | A group is created or deleted |
+| `group_updated` | A group's name, description, prompt or Group Settings change. The entry names the settings that changed, not their new values |
+| `group_member_added`, `group_member_removed` | Someone is added to or removed from a group |
+| `group_datasources_set` | A group's data-source access changes. The entry lists the data sources before and after |
+| `document_edited`, `document_toc_edited` | A document's approval or its table of contents is edited |
+| `document_reprocess_started`, `document_toc_reprocess_started` | A document, or only its table of contents, is sent back through the pipeline |
+| `activity_exported`, `ratings_exported`, `llm_usage_exported`, `brief_check_exported` | An administrator downloads the activity log, the ratings, the LLM usage report or a Brief check's workbook |
+
+Summary edits, hidden documents, API keys and administrators' copies of templates and voice profiles have their own events, described with those features.
 
 ### Managing Users
 
