@@ -9,8 +9,8 @@
 
 resource "aws_s3_bucket" "transfer" {
   bucket_prefix = "${var.name}-transfer-"
-  # Teardown deletes what is left in it.
-  force_destroy = true
+  # Teardown deletes what is left in it, unless deletion_protection is on.
+  force_destroy = !var.deletion_protection
 }
 
 resource "aws_s3_bucket_public_access_block" "transfer" {

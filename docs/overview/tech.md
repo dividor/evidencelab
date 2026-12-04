@@ -216,7 +216,7 @@ The authentication module is opt-in and built on [fastapi-users](https://fastapi
 * **Account lockout** — after a configurable number of consecutive failed login attempts (default 5), the account is locked for a configurable period (default 15 minutes).
 * **Rate limiting** — login, registration, and password-reset endpoints are rate-limited per IP address to mitigate brute-force and credential-stuffing attacks.
 * **Audit logging** — all security-relevant events (login success/failure, registration, password reset, account deletion) are recorded in an append-only audit log with timestamp, user, and IP address.
-* **Domain restriction** — registration can optionally be restricted to approved email domains via `AUTH_ALLOWED_EMAIL_DOMAINS`.
+* **Domain restriction** — accounts can optionally be limited to approved email domains via `AUTH_ALLOWED_EMAIL_DOMAINS`, for password registration and Google or Microsoft sign-in.
 
 ### Permissions
 

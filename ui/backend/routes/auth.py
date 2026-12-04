@@ -25,6 +25,8 @@ from ui.backend.auth.users import (
     cookie_backend,
     cookie_transport,
     current_active_user,
+    email_domain,
+    email_domain_allowed,
     fastapi_users,
     get_user_manager,
 )
@@ -131,6 +133,8 @@ _RETRY_CLAIM = "retry"
 # Added to the app's address when the second try is refused too. The sign-in
 # screen then says the sign-in could not be finished and shows its button.
 _SIGN_IN_FAILED = "sign_in=failed"
+# The account's email domain isn't in AUTH_ALLOWED_EMAIL_DOMAINS.
+_SIGN_IN_NOT_ALLOWED = "sign_in=not_allowed"
 
 
 class _RefusedSignIn(Exception):
@@ -190,11 +194,11 @@ def _signed_return_to(claims: Optional[dict]) -> Optional[str]:
     return None
 
 
-def _sign_in_failed_url(return_to: Optional[str]) -> str:
-    """The app's address for RETURN_TO, marked to say the sign-in failed."""
+def _sign_in_failed_url(return_to: Optional[str], mark: str = _SIGN_IN_FAILED) -> str:
+    """The app's address for RETURN_TO, with MARK saying why the sign-in failed."""
     target = _APP_BASE_URL.rstrip("/") + (return_to or "/")
     parts = urlsplit(target)
-    query = f"{parts.query}&{_SIGN_IN_FAILED}" if parts.query else _SIGN_IN_FAILED
+    query = f"{parts.query}&{mark}" if parts.query else mark
     return urlunsplit(parts._replace(query=query))
 
 
@@ -425,6 +429,27 @@ class _SignInFlow:
         self.set_cookie(redirect, verifier)
         return redirect
 
+    def refuse_domain(
+        self, account_email: str, state: Optional[str]
+    ) -> RedirectResponse:
+        """Send back an account whose domain AUTH_ALLOWED_EMAIL_DOMAINS doesn't list.
+
+        No account is made or signed in. The log names the domain, not the address.
+        """
+        logger.warning(
+            "OAuth %s sign-in refused: email domain %s is not allowed",
+            self.provider_name,
+            email_domain(account_email),
+        )
+        redirect = RedirectResponse(
+            url=_sign_in_failed_url(
+                _signed_return_to(_signed_state(state)), _SIGN_IN_NOT_ALLOWED
+            ),
+            status_code=302,
+        )
+        self.clear_cookie(redirect)
+        return redirect
+
 
 def _make_oauth_router(oauth_client, provider_name: str):
     """Create an OAuth router that sets a cookie and redirects to the app.
@@ -499,6 +524,9 @@ def _make_oauth_router(oauth_client, provider_name: str):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="OAUTH_NOT_AVAILABLE_EMAIL",
             )
+
+        if not email_domain_allowed(account_email):
+            return flow.refuse_domain(account_email, state)
 
         # Create or link user
         try:

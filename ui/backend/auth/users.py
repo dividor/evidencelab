@@ -68,13 +68,24 @@ if AUTH_SECRET in _INSECURE_DEFAULTS or len(AUTH_SECRET) < 32:
 # cadence and idle timeout aligned (see AUTH_IDLE_TIMEOUT).
 TOKEN_LIFETIME_SECONDS = int(os.environ.get("AUTH_TOKEN_LIFETIME", "3600"))  # 1 hour
 
-# Registration controls — restrict who can sign up.
-# Comma-separated list of allowed email domains (e.g. "example.com,corp.org").
-# Empty string means open registration (anyone can register).
+# Who can have an account. Comma-separated list of allowed email domains
+# (e.g. "example.com,corp.org"). It applies to password registration and to
+# every Google or Microsoft sign-in. Empty means anyone can sign up.
 _ALLOWED_DOMAINS_RAW = os.environ.get("AUTH_ALLOWED_EMAIL_DOMAINS", "")
 ALLOWED_EMAIL_DOMAINS: frozenset[str] = frozenset(
     d.strip().lower() for d in _ALLOWED_DOMAINS_RAW.split(",") if d.strip()
 )
+
+
+def email_domain(email: str) -> str:
+    """The part of EMAIL after its last @, in lower case."""
+    return email.rsplit("@", 1)[-1].strip().lower()
+
+
+def email_domain_allowed(email: str) -> bool:
+    """Whether AUTH_ALLOWED_EMAIL_DOMAINS lets EMAIL have an account here."""
+    return not ALLOWED_EMAIL_DOMAINS or email_domain(email) in ALLOWED_EMAIL_DOMAINS
+
 
 # Minimum password length enforced at the backend (defence-in-depth).
 MIN_PASSWORD_LENGTH = int(os.environ.get("AUTH_MIN_PASSWORD_LENGTH", "12"))
@@ -260,13 +271,14 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         ):
             self._check_password_history(password, user)
 
-        # Domain whitelist — only on registration (not password change).
-        if ALLOWED_EMAIL_DOMAINS and isinstance(user, fu_schemas.BaseUserCreate):
-            domain = user.email.rsplit("@", 1)[-1].lower()
-            if domain not in ALLOWED_EMAIL_DOMAINS:
-                raise fu_exceptions.InvalidPasswordException(
-                    reason="Registration is restricted to approved email domains."
-                )
+        # Allowed domains — on registration (Google and Microsoft sign-ins are
+        # checked in their callback, routes/auth.py).
+        if isinstance(user, fu_schemas.BaseUserCreate) and not email_domain_allowed(
+            user.email
+        ):
+            raise fu_exceptions.InvalidPasswordException(
+                reason="Registration is restricted to approved email domains."
+            )
 
     # ------------------------------------------------------------------
     # Google and Microsoft sign-ins
