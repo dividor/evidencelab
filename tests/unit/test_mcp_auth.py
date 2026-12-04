@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import time
 
 import pytest
 from starlette.requests import Request
@@ -106,7 +107,7 @@ async def test_valid_bearer_jwt(monkeypatch):
     import jwt as pyjwt
 
     token = pyjwt.encode(
-        {"sub": "user-42", "aud": "fastapi-users:auth"},
+        {"sub": "user-42", "aud": "fastapi-users:auth", "auth_time": int(time.time())},
         "jwt-secret",
         algorithm="HS256",
     )

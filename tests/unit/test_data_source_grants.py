@@ -40,7 +40,12 @@ _LOG = logging.getLogger(__name__)
 
 def _token(sub=str(USER_ID), secret=SECRET) -> str:
     return jwt.encode(
-        {"sub": sub, "aud": ["fastapi-users:auth"], "exp": int(time.time()) + 3600},
+        {
+            "sub": sub,
+            "aud": ["fastapi-users:auth"],
+            "exp": int(time.time()) + 3600,
+            "auth_time": int(time.time()),
+        },
         secret,
         algorithm="HS256",
     )
@@ -168,14 +173,16 @@ class TestSourcesForUser:
         assert await self._sources(_user(superuser=True)) is None
 
     @pytest.mark.asyncio
-    async def test_sources_when_deactivated_then_none(self):
-        assert await self._sources(_user(active=False), {"WFP Evaluation Reports"}) == (
-            frozenset()
-        )
+    async def test_sources_when_deactivated_then_session_ended(self):
+        with pytest.raises(grants.SessionEnded) as ended:
+            await self._sources(_user(active=False), {"WFP Evaluation Reports"})
+        assert ended.value.status_code == 401
+        assert str(ended.value) == grants.SESSION_ENDED
 
     @pytest.mark.asyncio
-    async def test_sources_when_user_missing_then_none(self):
-        assert await self._sources(None) == frozenset()
+    async def test_sources_when_user_missing_then_session_ended(self):
+        with pytest.raises(grants.SessionEnded):
+            await self._sources(None)
 
 
 @pytest.mark.unit
@@ -313,6 +320,12 @@ class TestLoadRequestGrants:
         assert env.events == ["opened", "closed", "route"]
         env.sources.assert_awaited_once()
         assert env.sources.await_args.args[1] == USER_ID
+
+    def test_route_when_account_switched_off_then_401_even_without_source(self, env):
+        env.sources.side_effect = grants.SessionEnded()
+        response = self._get(env, "/sync?data_source=uneg")
+        assert response.status_code == 401
+        assert response.json()["detail"] == grants.SESSION_ENDED
 
     def test_route_when_user_module_off_then_not_limited(self, env):
         with patch.object(optional_user, "USER_MODULE_ENABLED", False):
