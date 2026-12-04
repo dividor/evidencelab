@@ -40,6 +40,20 @@ resource "aws_lb" "main" {
   # the load balancer passes the header on unchanged. Only CloudFront can
   # reach it then, so the last entry is always the one CloudFront added.
   xff_header_processing_mode = local.cloudfront ? "preserve" : "append"
+
+  # With security_logs, one line per request to the logs bucket
+  # (security_logs.tf).
+  dynamic "access_logs" {
+    for_each = local.security_logs ? [1] : []
+    content {
+      bucket  = aws_s3_bucket.security_logs[0].id
+      prefix  = local.alb_log_prefix
+      enabled = true
+    }
+  }
+
+  # The load balancer checks it may write to the bucket when logging starts.
+  depends_on = [aws_s3_bucket_policy.security_logs]
 }
 
 resource "aws_lb_target_group" "ui" {
