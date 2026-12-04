@@ -140,3 +140,28 @@ output "deletion_protection" {
   description = "Whether the deployment's data is protected against deletion; teardown.sh refuses to run while it is true."
   value       = var.deletion_protection
 }
+
+output "certificate_validation_records" {
+  description = "Without a route53_zone_id: the records to add to the domain's DNS so ACM issues the certificate (empty without a domain_name, or with Route 53, which gets them from Terraform). Leave them in place: ACM renews the certificate with them."
+  value = local.domain && !local.route53 ? [
+    for o in local.certificate.domain_validation_options : {
+      name  = o.resource_record_name
+      type  = o.resource_record_type
+      value = o.resource_record_value
+    }
+  ] : []
+}
+
+output "certificate_status" {
+  description = "The domain's ACM certificate status, for example PENDING_VALIDATION or ISSUED (null without a domain_name)."
+  value       = local.domain ? local.certificate.status : null
+}
+
+output "domain_dns_record" {
+  description = "Without a route53_zone_id: the record that points the domain at the site, to add to the domain's DNS once domain_certificate_validated is true and applied (null otherwise). A CNAME cannot sit at a zone's apex: there the zone has to move to Route 53."
+  value = local.domain_ready && !local.route53 ? {
+    name  = var.domain_name
+    type  = "CNAME"
+    value = local.cloudfront ? aws_cloudfront_distribution.site[0].domain_name : aws_lb.main.dns_name
+  } : null
+}
