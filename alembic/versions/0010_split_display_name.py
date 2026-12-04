@@ -19,8 +19,7 @@ def upgrade() -> None:
     op.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_name VARCHAR(255)")
 
     # Migrate existing data: split display_name on first space
-    op.execute(
-        """
+    op.execute("""
         UPDATE users
         SET first_name = split_part(display_name, ' ', 1),
             last_name  = CASE
@@ -29,8 +28,7 @@ def upgrade() -> None:
                 ELSE NULL
             END
         WHERE display_name IS NOT NULL
-        """
-    )
+        """)
 
     # Drop the old column
     op.execute("ALTER TABLE users DROP COLUMN IF EXISTS display_name")
@@ -41,13 +39,11 @@ def downgrade() -> None:
     op.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(255)")
 
     # Merge first_name + last_name back into display_name
-    op.execute(
-        """
+    op.execute("""
         UPDATE users
         SET display_name = TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, ''))
         WHERE first_name IS NOT NULL OR last_name IS NOT NULL
-        """
-    )
+        """)
     op.execute("UPDATE users SET display_name = NULL WHERE display_name = ''")
 
     # Drop the new columns

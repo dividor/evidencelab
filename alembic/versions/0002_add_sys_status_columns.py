@@ -14,8 +14,7 @@ depends_on = None
 
 
 def _add_column_if_not_exists(table: str, column: str, col_type: str) -> None:
-    op.execute(
-        f"""
+    op.execute(f"""
         DO $$
         BEGIN
             IF NOT EXISTS (
@@ -28,8 +27,7 @@ def _add_column_if_not_exists(table: str, column: str, col_type: str) -> None:
             END IF;
         END
         $$;
-        """
-    )
+        """)
 
 
 def upgrade() -> None:

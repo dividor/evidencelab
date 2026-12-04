@@ -31,6 +31,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 ### Document processing
 
 - A table is added to a passage only when the passage holds enough of the table's own wording. Before, sharing a year such as "2021" was enough: one table was copied into 69 of a report's 219 passages, crowding search results, and in Word files the table replaced the passage's own text (#783).
+- The document parser, Docling, is upgraded from 2.58 to 2.156. It keeps as much of each document's text as before, or more, and writes words whole that the old version split. Word footnotes and endnotes now reach search: each goes straight after the paragraph that cites it, numbered as Word numbers it. A Word file's contents list comes from its heading styles, so annex items no longer appear as headings (#784).
 
 ### Sign-in and access
 
@@ -56,6 +57,8 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - The web image installs Alpine's fixed openssl and BusyBox packages before its base image has them (#769, #773). Demo E2E's Azure job is reliable again (#771).
 - The README has a walkthrough and a feature gallery (#732, #748, #753).
 - Dependencies: mcp 1.30 (#698), setproctitle 1.3.8 (#699), docling-ibm-models 3.15.0 (#700), langchain-openai 1.8.5 (#701), qdrant-client 1.18 (#741), @typescript-eslint/parser 8.74.0 (#763), @types/node 25.9.12 (#764).
+- CI fails a pull request when the Python dependency scan (pip-audit), the Dockerfile check (Hadolint) or the API image scan (Trivy) finds a problem. Every current finding is fixed, and the base images are pinned to exact versions (#784). The web app's npm audit still only reports until Create React App is replaced.
+- The load test `scripts/performance/test_user_concurrent.py` has no built-in accounts or password. Name the test accounts with `--users` and the data source with `--data-source`, and set their shared password in the environment variable `EVIDENCELAB_TEST_PASSWORD` (#788). Use accounts made for testing, never real people's.
 
 ### Upgrade Notes
 
@@ -70,6 +73,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - **AWS:** the first deploy stops and starts the Qdrant instance once, so search is down for a few minutes. It also replaces the ui and embedding tasks, so the site can fail for a minute or two. Afterwards, run the one command that makes the Redis password required. Use `deploy.sh` for this upgrade, not `terraform apply` alone. The steps are under Upgrading in the cloud deployment guide, `docs/admin/cloud-deployment.md` (#780).
 - **AWS:** after the first deploy, restart the database once, so it uses its new parameter group. The command is under Database size, settings and alerts in `docs/admin/cloud-deployment.md` (#750).
 - **AWS:** the template now declares the variables `bedrock_daily_stop`, `deletion_protection`, `security_logs`, `security_log_retention_days`, `domain_certificate_validated`, `db_idle_in_transaction_timeout_minutes`, `db_alarm_free_memory_mb`, `db_alarm_swap_mb` and `db_alarm_connections`. If your deployment adds its own `.tf` files to `deploy/aws` that declare a variable or resource with one of these names, the plan stops with a duplicate declaration. Remove your copy and set the template's variable in your `.tfvars` instead (#750, #776, #777, #778, #787).
+- **If you build the web image yourself:** it now takes the API key as a build secret, not a build argument, so the key no longer stays in the image's history. A build that still passes `--build-arg REACT_APP_API_KEY` gets a page with no key, and its requests are refused with a 401. Pass `--secret id=react_app_api_key,env=REACT_APP_API_KEY` with `REACT_APP_API_KEY` set in the environment. `docker-compose.prod.yml`, `docker-compose.hub.yml` and the three cloud `build-ui-image.sh` scripts already do this. Deployments where sign-in is required build without a key and aren't affected (#784).
 
 **Other changes you may notice**
 
@@ -78,6 +82,8 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - `deploy/*/backend.tf` is ignored by git, because it names a private state bucket (#774).
 - The AWS `build-ui-image.sh` pushes each web image under its own tag and records it in the SSM parameter `/<name>/ui-image-tag`, which the ui service follows (#780).
 - Documents processed before this release keep their current passages. Reprocess a document to apply the chunking fixes, which matters most for Word files and reports with tables (#783).
+- Documents parsed by the new Docling differ slightly from before. Words the old parser split are whole, Word list numbers continue as Word shows them, table headers name each column in full, contents lists nest more accurately, and in one test report the labels inside two figures (52 words) were no longer in the text. Documents already processed don't change until they are reprocessed (#784).
+- The web page is rebuilt from scratch on every image build, so that a changed key always reaches it. The dependency install is still cached (#784). `Dockerfile.base` and `ui/backend/Dockerfile`, which nothing built, are removed.
 
 **Migrations, settings and dependencies**
 
@@ -85,6 +91,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - New environment variables: `AUTH_SESSION_MAX_AGE` (default 12 hours) (#779), `AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS` (default 30) (#771), and `ANTHROPIC_API_KEY` with `ANTHROPIC_BASE_URL` for Claude models on Microsoft Foundry or Anthropic's API (#756).
 - New optional `config.json` key on a `supported_llms` entry: `"supports_forced_tool_choice": false`, for models that refuse a forced tool call (#765).
 - New AWS Terraform variables, listed above. Every new feature setting is off by default.
+- Python packages: docling 2.156, transformers 5, sentence-transformers 6, and newer fastembed, rapidocr, black and pytest. pillow, lxml, soupsieve, setuptools and python-docx are pinned. deep-translator is removed; the Google translation provider makes its one web call itself (#784).
 
 ## [1.6.12] - 2026-11-27
 
