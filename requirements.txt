@@ -51,7 +51,7 @@ onnxruntime==1.23.2
 
 # Embeddings and vector DB
 sentence-transformers==6.3.0
-psycopg2-binary==2.9.12
+psycopg2-binary==2.9.13
 pgvector==0.4.2
 qdrant-client>=1.18.0
 fastembed==0.9.1
