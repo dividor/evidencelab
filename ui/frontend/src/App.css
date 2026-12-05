@@ -4163,6 +4163,9 @@ h6,
 .ai-summary-ref-link {
   text-decoration: none;
   color: var(--gray-600);
+  /* One reference ("9 p.28") never splits across two lines: a split link's
+     box spans both lines, and its middle lands on the next reference. */
+  white-space: nowrap;
 }
 
 .ai-summary-ref-link:hover {
@@ -4178,7 +4181,8 @@ h6,
 
 .ai-summary-ref-group .ai-summary-citation,
 .ai-summary-ref-group .citation-doc-group {
-  font-size: 0.95em;
+  /* The number sits inside the group, so 0.95em twice came to 11.7 px. */
+  font-size: max(0.95em, 12px);
 }
 
 

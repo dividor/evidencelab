@@ -20,6 +20,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Search and Assistant
 
+- The AI summary's reference list is readable on every screen. Citation numbers are at least 12 px (they came to 11.7 px), and a reference such as "9 p.28" no longer splits across two lines, where it lay under the next reference and couldn't be clicked (#802).
 - Administrators can choose the search embedding model per group in Group Settings → LLMs (#743). Cohere's Embed v4 and v3 models were added for Amazon Bedrock, with a way to add a model's vectors to an existing index in place (#741).
 - The Search AI Summary prompt can be edited and reset inline in Group Settings (#736).
 - The Assistant's citation check must return a verdict for every sentence it reviews, or the batch is asked again (#735, #737).
