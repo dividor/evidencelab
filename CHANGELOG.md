@@ -30,6 +30,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Document processing
 
+- A table is added to a passage only when the passage holds enough of the table's own wording. Before, sharing a year such as "2021" was enough: one table was copied into 69 of a report's 219 passages, crowding search results, and in Word files the table replaced the passage's own text (#783).
 - The document parser, Docling, is upgraded from 2.58 to 2.156. It keeps as much of each document's text as before, or more, and writes words whole that the old version split. Word footnotes and endnotes now reach search: each goes straight after the paragraph that cites it, numbered as Word numbers it. A Word file's contents list comes from its heading styles, so annex items no longer appear as headings (#784).
 
 ### Sign-in and access
@@ -85,6 +86,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - The Activity tab no longer lists highlight calls, and its Type filter no longer offers "highlight". LLM Usage still counts their cost (#754).
 - `deploy/*/backend.tf` is ignored by git, because it names a private state bucket (#774).
 - The AWS `build-ui-image.sh` pushes each web image under its own tag and records it in the SSM parameter `/<name>/ui-image-tag`, which the ui service follows (#780).
+- Documents processed before this release keep their current passages. Reprocess a document to apply the chunking fixes, which matters most for Word files and reports with tables (#783).
 - Documents parsed by the new Docling differ slightly from before. Words the old parser split are whole, Word list numbers continue as Word shows them, table headers name each column in full, contents lists nest more accurately, and in one test report the labels inside two figures (52 words) were no longer in the text. Documents already processed don't change until they are reprocessed (#784).
 - The web page is rebuilt from scratch on every image build, so that a changed key always reaches it. The dependency install is still cached (#784). `Dockerfile.base` and `ui/backend/Dockerfile`, which nothing built, are removed.
 - The production web build has no source maps, so the browser's developer tools show the built JavaScript, not the original source files (#782).
