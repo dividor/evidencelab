@@ -48,6 +48,10 @@ PAGE_HEIGHT = 842  # Standard PDF page height in points
 # A table cell holding only a number, year, percentage or date: "2021",
 # "0,465", "45%", "2021/2", "(12)".
 _NUMBER_ONLY = re.compile(r"[\d\s.,/%()+-]+")
+# A short chunk holding one of these is kept: it is structure, not noise.
+STRUCTURAL_LABELS = {"list_item", "section_header", "caption", "table_caption"}
+# Marks a chunk kept for its footnotes: small, or made only of footnotes.
+KEPT_FOR_FOOTNOTES = "_kept_for_footnotes"
 
 
 # Item labels that hold no running text of their own.
@@ -177,32 +181,14 @@ class Chunker:
                     images_by_page,
                     table_images_meta,
                 )
-                if chunk_dict:
-                    # Filter out non-substantive chunks (noise)
-                    # Exclude ListItems and Headers from filtering to preserve structure
-
-                    # Check for structural content (lists, headers)
-                    has_structural_content = any(
-                        e.get("label")
-                        in ["list_item", "section_header", "caption", "table_caption"]
-                        for e in chunk_dict.get("chunk_elements", [])
-                    )
-
-                    if (
-                        len(chunk_dict["text"].strip()) < self.min_substantive_size
-                        and not has_structural_content
-                    ):
-                        logger.debug(
-                            "Skipping small chunk %s: %s chars",
-                            chunk_idx,
-                            len(chunk_dict["text"]),
-                        )
-                        continue
-
+                if chunk_dict and self._keep_until_footnotes_placed(
+                    chunk_dict, chunk_idx
+                ):
                     processed_chunks.append(chunk_dict)
 
             # Step 6: Post-process chunks to detect inline references
             processed_chunks = post_process_chunks(doc, processed_chunks)
+            processed_chunks = self._drop_emptied_footnote_chunks(processed_chunks)
 
             # Step 7: Deduplicate chunks that ended up with identical text
             # post_process_chunks can produce duplicates when footnotes are
@@ -231,6 +217,65 @@ class Chunker:
         except Exception as e:
             logger.error("Error chunking document %s: %s", json_path, e, exc_info=True)
             return []
+
+    def _is_small(self, chunk_dict: Dict[str, Any]) -> bool:
+        """A chunk is noise when it is short and holds no list, heading or caption."""
+        has_structural_content = any(
+            e.get("label") in STRUCTURAL_LABELS
+            for e in chunk_dict.get("chunk_elements", [])
+        )
+        return (
+            len(chunk_dict["text"].strip()) < self.min_substantive_size
+            and not has_structural_content
+        )
+
+    def _keep_until_footnotes_placed(
+        self, chunk_dict: Dict[str, Any], chunk_idx: int
+    ) -> bool:
+        """Drop a small chunk, unless it holds footnotes.
+
+        The chunker sometimes puts a page's last footnotes in a chunk of their
+        own, often shorter than min_substantive_size. Dropping it before
+        post_process_chunks took those footnotes out of every chunk, even
+        though the chunk that cites them would have received a copy. Such a
+        chunk is kept until the footnotes are placed. A chunk made only of
+        footnotes is marked too, whatever its size, and
+        _drop_emptied_footnote_chunks decides about both afterwards.
+        """
+        elements = chunk_dict.get("chunk_elements", [])
+        holds_footnotes = any(e.get("is_reference") for e in elements)
+        footnotes_only = bool(elements) and all(e.get("is_reference") for e in elements)
+        small = self._is_small(chunk_dict)
+        if footnotes_only or (small and holds_footnotes):
+            chunk_dict[KEPT_FOR_FOOTNOTES] = True
+            return True
+        if small:
+            logger.debug(
+                "Skipping small chunk %s: %s chars", chunk_idx, len(chunk_dict["text"])
+            )
+            return False
+        return True
+
+    def _drop_emptied_footnote_chunks(
+        self, chunks: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """Drop the marked chunks once none of their footnotes remain in them.
+
+        post_process_chunks moves a footnote into the chunk that cites it. A
+        marked chunk left without footnotes would only repeat them: its text
+        is not rebuilt from an empty element list, so it keeps the footnotes'
+        old wording. One still holding footnotes keeps them: no chunk cites
+        them, and this is the only place they are searchable.
+        """
+        kept = []
+        for chunk in chunks:
+            if chunk.pop(KEPT_FOR_FOOTNOTES, False) and not any(
+                e.get("is_reference") for e in chunk.get("chunk_elements", [])
+            ):
+                logger.debug("Dropping a chunk whose footnotes moved elsewhere")
+                continue
+            kept.append(chunk)
+        return kept
 
     def _load_document_and_metadata(self, path: Path) -> Dict[str, Any]:
         """
