@@ -63,7 +63,7 @@ The GitHub Actions workflow includes dedicated security jobs:
 | Check | Tool | Description |
 |-------|------|-------------|
 | Python Dependencies | pip-audit | Scans `requirements.txt`, `ui/backend/requirements.txt`, `requirements.metrics.txt` and `security-requirements.txt` for known vulnerabilities |
-| JavaScript Dependencies | npm audit | Scans `package.json` for known vulnerabilities |
+| JavaScript Dependencies | npm audit | Checks the installed packages in `package-lock.json`, dev dependencies included, for known advisories |
 | Python SAST | Bandit | Static analysis for security issues (JSON report artifact) |
 | Dockerfile Linting | Hadolint | Checks all three Dockerfiles (`Dockerfile`, `ui/frontend/Dockerfile.prod`, `ui/frontend/Dockerfile`) for security best practices |
 | Secret Scanning | Gitleaks | Scans entire repository for exposed secrets |
@@ -78,22 +78,22 @@ The GitHub Actions workflow includes dedicated security jobs:
 | Trivy on the UI image in `container-scan`, high and critical | Yes |
 | pip-audit in `security-scan`, any known advisory | Yes |
 | Hadolint in `security-scan`, every Dockerfile, every level down to info | Yes |
+| npm audit of the web app in `security-scan`, high and critical, dev dependencies included | Yes |
 | npm audit of the Heatmapper app in `security-scan`, high and critical | Yes |
 | Trivy on the API image in `container-scan`, high and critical that have a fixed version | Yes |
 | Bandit report in `security-scan`, medium and above | No: a report (`bandit-report` artifact) |
-| npm audit of the web app in `security-scan` | **Not yet: it reports and the job carries on** |
 
-The web app's npm audit finds advisories in Create React App (`react-scripts`), which is no longer maintained and has no fixed version. It becomes a hard stop in the change that replaces the build tool. Until then, read its output in the job log.
+The web app's npm audit fails on a high or critical advisory, dev dependencies included, the same level as the other scanners. It finds nothing at any severity today. It only reported until December 2026: Create React App (`react-scripts`), the build tool then, is no longer maintained and had advisories with no fixed version. The web app now builds with Vite and tests with Vitest.
 
 The API image scan skips findings that Debian has not fixed yet, because nothing in this repository can clear them. The log still lists them, and the weekly run fails as soon as a fix is published.
 
-`tests/unit/test_ci_scanners_block.py` fails if a scanner that blocks goes back to only reporting (`|| true`, `continue-on-error`, `--exit-zero` or an exit code of 0), or if a Dockerfile is added that Hadolint doesn't check. Until December 2026 pip-audit, Hadolint and the API image scan only reported, and their findings built up unread for months.
+`tests/unit/test_ci_scanners_block.py` fails if a scanner that blocks goes back to only reporting (`|| true`, `continue-on-error`, `--exit-zero` or an exit code of 0), or if a Dockerfile is added that Hadolint doesn't check. Until December 2026 pip-audit, Hadolint, the API image scan and the web app's npm audit only reported, and their findings built up unread for months.
 
 #### Weekly scan of `main`
 
 A pull request is otherwise the only time the scanners run, so a new advisory against code that hasn't changed would wait for the next merge. Every Monday at 05:00 UTC CI runs again on `main` with only the security jobs: `code-quality`, `security-scan`, `sbom` and `container-scan`. The base images are pulled again, so their new advisories are found too. A check that would block a merge fails the run, and GitHub emails whoever last changed the schedule in `.github/workflows/ci.yml`. Start the same run by hand from Actions → CI → Run workflow. The unit, UI, integration and Terraform tests don't run on a schedule.
 
-The web app's npm audit only reports on the weekly run too: read its log. New advisories in dependencies are what Dependabot alerts are for (below). GitHub turns off a public repository's scheduled workflows after 60 days without activity, so a quiet repository needs the schedule turned on again under Actions.
+New advisories in dependencies are what Dependabot alerts are for (below). GitHub turns off a public repository's scheduled workflows after 60 days without activity, so a quiet repository needs the schedule turned on again under Actions.
 
 #### Pinned actions and scanners
 
@@ -133,7 +133,7 @@ Pre-commit hooks (Bandit, Gitleaks, Hadolint, detect-secrets) also run as part o
 
 ### Frontend Security Linting
 
-ESLint plugins provide JavaScript/TypeScript security analysis:
+ESLint plugins provide JavaScript/TypeScript security analysis. `npm run lint` in `ui/frontend` runs them (`eslint.config.mjs`), and the `ui-tests` job in CI fails on any error:
 
 | Plugin | Purpose |
 |--------|---------|
@@ -157,7 +157,8 @@ Version updates don't react to new advisories. Two repository settings do, as so
 
 - Security updates are prioritized and should be merged promptly
 - Major version updates require manual review for breaking changes
-- Dependabot doesn't offer major versions, because they can change parsing or embeddings. When an advisory's fix needs a major version, pip-audit fails CI and the upgrade is done by hand, with the parsed output compared before and after
+- For the Python packages, Dependabot doesn't offer major versions, because they can change parsing or embeddings. When an advisory's fix needs a major version, pip-audit fails CI and the upgrade is done by hand, with the parsed output compared before and after
+- For the web app, Dependabot offers major versions too. They held back for Create React App, which is gone, and a held-back major is how an unfixable advisory builds up. Each one still has to pass the unit tests, lint and the build in CI
 
 ## Code Security Measures
 
@@ -398,7 +399,7 @@ frame-ancestors 'none'; object-src 'none'; base-uri 'self'
 ```
 
 - Scripts and workers come from the site only. Google Analytics is the exception, and the app loads it only when it is configured and the visitor accepts analytics cookies.
-- There is no inline script and no `eval`: the production build keeps Create React App's runtime as a file (`INLINE_RUNTIME_CHUNK=false`).
+- There is no inline script and no `eval`. Vite writes the app as files only, and `scripts/check-build.js` fails the production build if `index.html` has an inline script or a script uses `eval` or the `Function` constructor. It also fails on source maps and on a font written into a stylesheet as a `data:` address, which `font-src 'self'` blocks. The charts load only the chart types the app draws (`src/components/charts/Plot.tsx`): plotly.js's full bundle includes map charts whose code calls `eval`.
 - The PDF viewer loads PDF.js from the site. `scripts/copy-pdfjs.js` copies it from the `pdfjs-dist` version in `package-lock.json` into the build at `/pdfjs/<version>/`.
 - PDF.js runs without WebAssembly (`useWasm: false`, using its JavaScript image decoders), so the policy needs no `'wasm-unsafe-eval'`.
 - The app's typefaces (Poppins and Open Sans) are bundled from `@fontsource` and served from the site, not loaded from Google Fonts, so `style-src` and `font-src` need no outside address and visitors' browsers do not contact Google for them.
@@ -497,6 +498,12 @@ MD4, MD5 (for security purposes), RC4, single DES, 3DES, SHA-1 (for security pur
 
 ## Changelog
 
+- **2026-12-04**: The web app builds with Vite, and its npm audit fails CI
+  - Create React App (`react-scripts`), which is no longer maintained and had advisories with no fixed version, is replaced by Vite for the build and development server and Vitest for the unit tests. Every web app package is on a current version, and `npm audit` finds nothing at any severity, dev dependencies included, with no overrides or exceptions
+  - The web app's npm audit now fails a pull request and the weekly scan on a high or critical advisory, dev dependencies included. A unit test fails if it goes back to only reporting
+  - `scripts/check-build.js` fails the production build on an inline script, a source map, a font written in as a `data:` address, or `eval`. The charts use only the plotly.js chart types the app draws, which drops the map charts' `eval` and halves the page's script
+  - The web image builds on Node 22, pinned by digest like the Python image
+  - ESLint runs as `npm run lint` in CI with the rules Create React App's build enforced (eslint-plugin-security, SonarJS with cognitive complexity of at most 20, the rules of React hooks)
 - **2026-12-03**: Close gaps in what the API gives away
   - Admin-made API keys are shown once, when made. Only their SHA-256 hash is stored; migration `0051_drop_stored_api_key_values` deletes the encrypted copies that let an administrator read keys back, and the keys keep working. `KEY_ENCRYPTION_KEY` is no longer used. The `/api-keys/legacy` route, which returned the server's own `API_SECRET_KEY` to any administrator, is removed
   - A state-changing request that carries the session cookie must carry the CSRF cookie and matching header. Before, a request without the CSRF cookie was not checked at all

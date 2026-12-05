@@ -109,8 +109,8 @@ docker compose exec -T -e API_BASE_URL=http://api:8000 -e UI_BASE_URL=http://ui:
 # Unit tests only
 pytest tests/unit/ -v
 
-# Frontend unit tests (React)
-docker compose exec -e CI=true ui npm test -- --watchAll=false
+# Frontend unit tests (React, with Vitest)
+docker compose exec -e CI=true ui npm test
 
 # Integration tests only (Docker)
 docker compose exec -T -e API_BASE_URL=http://api:8000 -e UI_BASE_URL=http://ui:3000 \
@@ -145,10 +145,13 @@ pytest -m "unit or integration"
 
 ## Frontend Tests (React)
 
-Frontend unit tests live in `ui/frontend/src/tests` and run with `react-scripts`.
+Frontend unit tests live in `ui/frontend/src/tests` (and next to some components) and run with Vitest in a jsdom page (`ui/frontend/vitest.config.ts`). Every mock is reset before each test, and every test gets the axios stand-in in `ui/frontend/__mocks__/axios.ts`.
 
 ```bash
-docker compose exec -e CI=true ui npm test -- --watchAll=false
+docker compose exec -e CI=true ui npm test
+# One file, or one test by name
+docker compose exec -e CI=true ui npx vitest run src/tests/briefTab.test.tsx
+docker compose exec -e CI=true ui npx vitest run -t "saves the brief"
 ```
 
 ## Visual Regression Coverage
