@@ -11,8 +11,9 @@ pull request, and dependency files no scanner or Dependabot read. These tests
 fail if any of that comes back.
 """
 
+import fnmatch
+import os
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -58,11 +59,23 @@ def _assert_step_can_fail(step: dict) -> None:
     assert "--exit-zero" not in step.get("run", ""), step["name"]
 
 
+SKIPPED_DIRS = {".git", "node_modules", ".venv", "venv", "data", "__pycache__"}
+
+
 def _tracked(pattern: str) -> list[str]:
-    out = subprocess.run(
-        ["git", "ls-files", pattern], cwd=ROOT, capture_output=True, text=True
-    )
-    return out.stdout.split()
+    """Repository files matching ``pattern``, without git (the images have none)."""
+    found = []
+    for folder, dirs, files in os.walk(ROOT):
+        # Leave out tool folders and separate repositories cloned inside this
+        # one (pipeline/integration holds one in some checkouts).
+        dirs[:] = [
+            d
+            for d in dirs
+            if d not in SKIPPED_DIRS and not (Path(folder) / d / ".git").exists()
+        ]
+        for name in fnmatch.filter(files, pattern):
+            found.append(str((Path(folder) / name).relative_to(ROOT)))
+    return found
 
 
 def test_pip_audit_when_read_then_fails_the_build_on_an_advisory():
