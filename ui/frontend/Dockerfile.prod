@@ -93,6 +93,10 @@ ENV REACT_APP_CONTACT_EMAIL=${REACT_APP_CONTACT_EMAIL}
 # this site only (script-src 'self'), with no inline exception.
 ENV INLINE_RUNTIME_CHUNK=false
 
+# Leave out source maps. They would publish the readable source of the web
+# app, comments included, to anyone who opens the site.
+ENV GENERATE_SOURCEMAP=false
+
 # The web interface's API key (REACT_APP_API_KEY) comes in as a build secret
 # named react_app_api_key, not as a build argument, because Docker keeps build
 # arguments in the image's history. For example:

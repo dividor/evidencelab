@@ -6,6 +6,7 @@ document's chunks or edit its metadata.
 """
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -23,8 +24,16 @@ ADMIN_ROUTES = {
     ("POST", "/documents/{doc_id}/reprocess"),
 }
 
-ADMIN = SimpleNamespace(id="admin-1", is_superuser=True)
+ADMIN = SimpleNamespace(id="admin-1", email="admin@example.org", is_superuser=True)
 MEMBER = SimpleNamespace(id="user-1", is_superuser=False)
+
+
+@pytest.fixture(autouse=True)
+def audit(monkeypatch):
+    """Admin changes are recorded; tests that care check what."""
+    record = AsyncMock()
+    monkeypatch.setattr(documents_routes, "record_admin_change", record)
+    return record
 
 
 def _route_dependencies(path: str, method: str) -> list:
@@ -94,7 +103,7 @@ def test_admin_routes_when_not_admin_then_refused_before_touching_data(
     assert response.status_code == expected
 
 
-def test_reprocess_when_admin_then_route_runs(monkeypatch):
+def test_reprocess_when_admin_then_route_runs(monkeypatch, audit):
     calls = []
     db = SimpleNamespace(
         get_document=lambda doc_id: {"id": doc_id, "filepath": "a.pdf"},
@@ -114,13 +123,66 @@ def test_reprocess_when_admin_then_route_runs(monkeypatch):
     assert response.status_code == 200
     assert response.json()["task_id"] == "t-1"
     assert ("delete", "doc-1") in calls
+    audit.assert_awaited_once()
+    event, who, _request = audit.await_args.args
+    assert (event, who) == ("document_reprocess_started", ADMIN)
+    assert audit.await_args.kwargs == {
+        "doc_id": "doc-1",
+        "data_source": "uneg",
+        "replace_summary": False,
+        "task_id": "t-1",
+    }
+
+
+def test_toc_edit_when_admin_then_recorded(monkeypatch, audit):
+    saved = {}
+    db = SimpleNamespace(
+        get_document=lambda doc_id: {"id": doc_id},
+        update_document=lambda doc_id, doc: saved.update(doc),
+    )
+    monkeypatch.setattr(documents_routes, "get_db_for_source", lambda _: db)
+
+    response = _client(ADMIN).put(
+        "/document/doc-1/toc?data_source=uneg", json={"toc_classified": "new"}
+    )
+
+    assert response.status_code == 200
+    assert saved["sys_toc_classified"] == "new"
+    assert audit.await_args.args[0] == "document_toc_edited"
+    assert audit.await_args.kwargs == {"doc_id": "doc-1", "data_source": "uneg"}
+
+
+def test_metadata_edit_when_admin_then_changed_fields_recorded(monkeypatch, audit):
+    db = SimpleNamespace(
+        get_document=lambda doc_id: {"id": doc_id},
+        update_document=lambda doc_id, fields: None,
+    )
+    monkeypatch.setattr(documents_routes, "get_db_for_source", lambda _: db)
+
+    response = _client(ADMIN).patch(
+        "/documents/doc-1?data_source=uneg", json={"toc_approved": True}
+    )
+
+    assert response.status_code == 200
+    assert audit.await_args.args[0] == "document_edited"
+    assert audit.await_args.kwargs["changes"] == {"toc_approved": True}
+
+
+def test_reprocess_when_refused_then_nothing_recorded(monkeypatch, audit):
+    db = SimpleNamespace(get_document=lambda doc_id: None)
+    monkeypatch.setattr(documents_routes, "get_db_for_source", lambda _: db)
+
+    response = _client(ADMIN).post("/documents/doc-1/reprocess?data_source=uneg")
+
+    assert response.status_code == 404
+    audit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_reprocess_toc_when_data_source_unknown_then_rejected():
     with pytest.raises(ValueError, match="Invalid data_source"):
         await documents_routes.reprocess_document_toc(
-            "doc-1", data_source="not-a-source"
+            "doc-1", MagicMock(), data_source="not-a-source", admin=ADMIN
         )
 
 

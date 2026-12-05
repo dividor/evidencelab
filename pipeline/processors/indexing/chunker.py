@@ -45,6 +45,33 @@ logger = logging.getLogger(__name__)
 
 # Configuration
 PAGE_HEIGHT = 842  # Standard PDF page height in points
+# A table cell holding only a number, year, percentage or date: "2021",
+# "0,465", "45%", "2021/2", "(12)".
+_NUMBER_ONLY = re.compile(r"[\d\s.,/%()+-]+")
+
+
+# Item labels that hold no running text of their own.
+_NON_TEXT_LABELS = {
+    "table",
+    "picture",
+    "chart",
+    "document_index",
+    "form",
+    "key_value_region",
+}
+
+
+def _text_without_geometry(item: Any) -> bool:
+    """A text item with no bounding box, so no chunk element is built for it.
+
+    Every paragraph of a Word file is one: Word has no pages. A chunk holding
+    one can't have its text rebuilt from its elements without losing it. The
+    chunker hands its items over as plain DocItems without their text, so the
+    label says whether an item is text.
+    """
+    if str(getattr(item, "label", "")) in _NON_TEXT_LABELS:
+        return False
+    return not any(getattr(prov, "bbox", None) for prov in getattr(item, "prov", []))
 
 
 class Chunker:
@@ -436,7 +463,7 @@ class Chunker:
         headings = [self._clean_text(h) for h in headings]
 
         # Assemble final chunk dictionary
-        return self._assemble_chunk_data(
+        chunk_data = self._assemble_chunk_data(
             chunk_text,
             page_nums,
             chunk_elements,
@@ -447,6 +474,8 @@ class Chunker:
             elements,
             images_by_page,
         )
+        chunk_data["elements_cover_text"] = metadata["elements_cover_text"]
+        return chunk_data
 
     def _clean_element_texts(self, elements: List[Dict[str, Any]]) -> None:
         for element in elements:
@@ -562,11 +591,14 @@ class Chunker:
         tables_list: List[Dict[str, Any]] = []
         # Track table items with their self_refs for image linking
         table_items_with_refs: List[Tuple[Any, str]] = []
+        elements_cover_text = True
 
         if hasattr(chunk, "meta") and hasattr(chunk.meta, "doc_items"):
             for item in chunk.meta.doc_items:
                 item_type = type(item).__name__
                 item_types.add(item_type)
+                if _text_without_geometry(item):
+                    elements_cover_text = False
 
                 table_dict = self._extract_table_item(item_type, item)
                 if table_dict:
@@ -592,6 +624,7 @@ class Chunker:
             "item_types": item_types,
             "tables_list": tables_list,
             "table_items_with_refs": table_items_with_refs,
+            "elements_cover_text": elements_cover_text,
         }
 
     def _extract_table_item(
@@ -770,21 +803,31 @@ class Chunker:
         return None
 
     def _table_matches_chunk(self, table_item: Any, chunk_text: str) -> bool:
+        """True when the chunk's text holds the table: at least two of the
+        table's distinctive cells, and at least half of them.
+
+        Counting any two cells, a year found in two cells or two acronyms from
+        a long list was enough, and one report's indicators table was copied
+        into 70 of its chunks.
+        """
         if not (hasattr(table_item, "data") and hasattr(table_item.data, "grid")):
             return False
-        matches = self._count_table_matches(table_item.data.grid, chunk_text)
-        return matches >= 2
+        cells = self._distinctive_cells(table_item.data.grid)
+        present = sum(1 for text in cells if text in chunk_text)
+        return present >= 2 and present * 2 >= len(cells)
 
-    def _count_table_matches(self, grid: Any, chunk_text: str) -> int:
-        matches = 0
-        for row in grid[:5]:
-            for cell in row[:3]:
-                if hasattr(cell, "text") and cell.text and len(cell.text) > 3:
-                    if cell.text in chunk_text:
-                        matches += 1
-                        if matches >= 2:
-                            return matches
-        return matches
+    def _distinctive_cells(self, grid: Any) -> Set[str]:
+        """The texts of the cells in the table's first 5 rows and 3 columns
+        that could identify it: longer than 3 characters and not just a number,
+        year or percentage. A text repeated in several cells counts once."""
+        return {
+            cell.text
+            for row in grid[:5]
+            for cell in row[:3]
+            if getattr(cell, "text", None)
+            and len(cell.text) > 3
+            and not _NUMBER_ONLY.fullmatch(cell.text)
+        }
 
     def _decorate_table_data(
         self,

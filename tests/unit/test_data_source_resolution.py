@@ -30,6 +30,29 @@ class TestResolveDataSource:
         with _config(ONE):
             assert resolve_data_source("other") == "other"
 
+    def test_resolve_when_display_name_then_data_subdir(self):
+        """Tables and collections are named after data_subdir, so a request
+        that names a data source by its display name must reach them too."""
+        with _config(ONE):
+            assert resolve_data_source("WFP Evaluation Reports") == "wfp"
+
+    def test_resolve_when_data_subdir_then_unchanged(self):
+        with _config(ONE):
+            assert resolve_data_source("wfp") == "wfp"
+
+    def test_db_for_source_when_display_name_then_same_client_as_data_subdir(self):
+        created = []
+        with _config(ONE), patch.object(
+            app_state, "_get_valid_data_sources", return_value={"wfp"}
+        ), patch.object(
+            app_state, "PostgresClient", side_effect=lambda s: created.append(s) or s
+        ), patch.dict(
+            app_state._pg_cache, {}, clear=True
+        ):
+            assert app_state.get_pg_for_source("WFP Evaluation Reports") == "wfp"
+            assert app_state.get_pg_for_source("wfp") == "wfp"
+        assert created == ["wfp"], "one client, named after data_subdir"
+
     @pytest.mark.parametrize("missing", [None, ""])
     def test_resolve_when_one_configured_then_uses_it(self, missing):
         with _config(ONE):

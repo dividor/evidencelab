@@ -60,6 +60,9 @@ describe('ApiKeyManager', () => {
     await waitFor(() => expect(screen.getByText('Generate')).toBeInTheDocument());
     fireEvent.click(screen.getByText('Generate'));
     await waitFor(() => expect(screen.getByText(/will not be shown again/)).toBeInTheDocument());
+    // The full key comes from the Generate answer; the list never carries it.
+    expect(screen.getByDisplayValue('el_new123full-secret')).toBeInTheDocument();
+    expect(screen.getByText('Copy')).not.toBeDisabled();
   });
 
   test('shows error on fetch failure', async () => {

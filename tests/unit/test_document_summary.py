@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import pytest
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from starlette.requests import Request
 
 from pipeline.db import config as pipeline_config
@@ -623,7 +623,12 @@ class TestReprocess:
         monkeypatch.setitem(sys.modules, "pipeline.utilities.tasks", task_module)
 
         documents_routes.reprocess_document(
-            DOC_ID, data_source="wfp", replace_summary=replace
+            DOC_ID,
+            Request({"type": "http", "headers": [], "client": ("127.0.0.1", 1)}),
+            BackgroundTasks(),
+            data_source="wfp",
+            admin=SimpleNamespace(id="admin-1", email="admin@example.org"),
+            replace_summary=replace,
         )
 
         (reset,) = updates

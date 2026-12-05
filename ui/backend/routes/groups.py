@@ -3,7 +3,7 @@
 import uuid
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -23,6 +23,7 @@ from ui.backend.auth.schemas import (
     GroupUpdate,
 )
 from ui.backend.auth.users import current_superuser
+from ui.backend.services.admin_audit import record_admin_change
 from ui.backend.services.assistant_settings import (
     AssistantSettings,
     assistant_site_defaults,
@@ -47,6 +48,13 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _changed_keys(before: dict, after: dict) -> list[str]:
+    """The Group Settings whose values differ between BEFORE and AFTER."""
+    return sorted(
+        key for key in before.keys() | after.keys() if before.get(key) != after.get(key)
+    )
 
 
 async def _group_to_read(session: AsyncSession, group: UserGroup) -> GroupRead:
@@ -93,6 +101,7 @@ async def list_groups(
 @router.post("/", response_model=GroupRead, status_code=201, tags=["groups"])
 async def create_group(
     body: GroupCreate,
+    request: Request,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ):
@@ -101,6 +110,9 @@ async def create_group(
     session.add(group)
     await session.commit()
     await session.refresh(group)
+    await record_admin_change(
+        "group_created", admin, request, group_id=group.id, group_name=group.name
+    )
     return await _group_to_read(session, group)
 
 
@@ -175,6 +187,7 @@ async def get_group(
 async def update_group(
     group_id: uuid.UUID,
     body: GroupUpdate,
+    request: Request,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ):
@@ -183,6 +196,7 @@ async def update_group(
     group = result.scalars().first()
     if group is None:
         raise HTTPException(status_code=404, detail="Group not found")
+    settings_before = dict(group.search_settings or {})
     if body.name is not None:
         group.name = body.name
     if body.description is not None:
@@ -207,12 +221,22 @@ async def update_group(
         group.summary_prompt = body.summary_prompt or None
     await session.commit()
     await session.refresh(group)
+    await record_admin_change(
+        "group_updated",
+        admin,
+        request,
+        group_id=group.id,
+        group_name=group.name,
+        changed=sorted(body.model_dump(exclude_none=True)),
+        settings_changed=_changed_keys(settings_before, group.search_settings or {}),
+    )
     return await _group_to_read(session, group)
 
 
 @router.delete("/{group_id}", status_code=204, tags=["groups"])
 async def delete_group(
     group_id: uuid.UUID,
+    request: Request,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ):
@@ -223,8 +247,12 @@ async def delete_group(
         raise HTTPException(status_code=404, detail="Group not found")
     if group.is_default:
         raise HTTPException(status_code=400, detail="Cannot delete the default group")
+    group_name = group.name
     await session.delete(group)
     await session.commit()
+    await record_admin_change(
+        "group_deleted", admin, request, group_id=group_id, group_name=group_name
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -262,20 +290,24 @@ async def list_group_members(
 async def add_group_member(
     group_id: uuid.UUID,
     body: GroupMemberAdd,
+    request: Request,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ):
     """Add a user to a group (superuser only)."""
     # Verify group exists
     g_result = await session.execute(select(UserGroup).where(UserGroup.id == group_id))
-    if g_result.scalars().first() is None:
+    group = g_result.scalars().first()
+    if group is None:
         raise HTTPException(status_code=404, detail="Group not found")
     # Verify user exists
     u_result = await session.execute(
         select(User).where(User.id == body.user_id)  # type: ignore[arg-type]
     )
-    if u_result.scalars().first() is None:
+    member = u_result.scalars().first()
+    if member is None:
         raise HTTPException(status_code=404, detail="User not found")
+    group_name, member_email = group.name, member.email
     # Check if already a member
     existing = await session.execute(
         select(UserGroupMember).where(
@@ -288,6 +320,15 @@ async def add_group_member(
     membership = UserGroupMember(user_id=body.user_id, group_id=group_id)
     session.add(membership)
     await session.commit()
+    await record_admin_change(
+        "group_member_added",
+        admin,
+        request,
+        group_id=group_id,
+        group_name=group_name,
+        target_user_id=body.user_id,
+        target_email=member_email,
+    )
     return {"status": "added"}
 
 
@@ -295,6 +336,7 @@ async def add_group_member(
 async def remove_group_member(
     group_id: uuid.UUID,
     user_id: uuid.UUID,
+    request: Request,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ):
@@ -308,6 +350,13 @@ async def remove_group_member(
     if result.rowcount == 0:  # type: ignore[attr-defined]
         raise HTTPException(status_code=404, detail="Membership not found")
     await session.commit()
+    await record_admin_change(
+        "group_member_removed",
+        admin,
+        request,
+        group_id=group_id,
+        target_user_id=user_id,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -319,6 +368,7 @@ async def remove_group_member(
 async def set_group_datasources(
     group_id: uuid.UUID,
     body: GroupDatasourceSet,
+    request: Request,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ):
@@ -328,6 +378,12 @@ async def set_group_datasources(
     if group is None:
         raise HTTPException(status_code=404, detail="Group not found")
 
+    before = await session.execute(
+        select(GroupDatasourceAccess.datasource_key).where(
+            GroupDatasourceAccess.group_id == group_id
+        )
+    )
+    previous = set(before.scalars().all())
     # Remove existing grants
     await session.execute(
         delete(GroupDatasourceAccess).where(GroupDatasourceAccess.group_id == group_id)
@@ -336,4 +392,13 @@ async def set_group_datasources(
     for key in body.datasource_keys:
         session.add(GroupDatasourceAccess(group_id=group_id, datasource_key=key))
     await session.commit()
+    await record_admin_change(
+        "group_datasources_set",
+        admin,
+        request,
+        group_id=group_id,
+        group_name=group.name,
+        before=previous,
+        after=set(body.datasource_keys),
+    )
     return await _group_to_read(session, group)
