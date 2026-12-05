@@ -1,0 +1,9 @@
+# Findings Gitleaks reports that are not secrets, one fingerprint per line
+# (file:rule:line). Keep each entry to one exact finding.
+#
+# .secrets.baseline line 134 is detect-secrets' SHA-1 of the Hugging Face
+# commit hash that config.json pins as tokenizer_revision: a public model
+# version, audited in the baseline as not a secret ("is_secret": false).
+# The line number moves if entries are added above it in the baseline;
+# update this entry then.
+.secrets.baseline:generic-api-key:134

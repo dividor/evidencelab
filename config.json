@@ -508,7 +508,8 @@
         "chunk": {
           "max_tokens": 450,
           "min_substantive_size": 50,
-          "tokenizer": "intfloat/multilingual-e5-large"
+          "tokenizer": "intfloat/multilingual-e5-large",
+          "tokenizer_revision": "3d7cfbdacd47fdda877c5cd8a79fbcc4f2a574f3"
         },
         "summarize": {
           "enabled": true,
@@ -755,7 +756,8 @@
         "chunk": {
           "max_tokens": 450,
           "min_substantive_size": 50,
-          "tokenizer": "intfloat/multilingual-e5-large"
+          "tokenizer": "intfloat/multilingual-e5-large",
+          "tokenizer_revision": "3d7cfbdacd47fdda877c5cd8a79fbcc4f2a574f3"
         },
         "summarize": {
           "enabled": true,
@@ -958,7 +960,8 @@
         "chunk": {
           "max_tokens": 450,
           "min_substantive_size": 50,
-          "tokenizer": "intfloat/multilingual-e5-large"
+          "tokenizer": "intfloat/multilingual-e5-large",
+          "tokenizer_revision": "3d7cfbdacd47fdda877c5cd8a79fbcc4f2a574f3"
         },
         "summarize": {
           "enabled": true,

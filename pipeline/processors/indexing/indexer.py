@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from docling.chunking import HybridChunker
+from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
 from docling_core.types.doc import DoclingDocument
 from dotenv import load_dotenv
 from fastembed import SparseTextEmbedding
@@ -117,6 +118,13 @@ class IndexProcessor(BaseProcessor):
                 "Indexer: 'tokenizer' is required in chunk config. "
                 "Add it to datasources.<name>.pipeline.chunk in config.json."
             )
+        if not self.chunk_config.get("tokenizer_revision"):
+            raise ValueError(
+                "Indexer: 'tokenizer_revision' is required in chunk config: the "
+                "commit hash of the tokenizer model on Hugging Face, so every run "
+                "downloads the same files. Add it to datasources.<name>.pipeline.chunk "
+                "in config.json."
+            )
         if "max_tokens" not in self.chunk_config:
             raise ValueError(
                 "Indexer: 'max_tokens' is required in chunk config. "
@@ -125,6 +133,7 @@ class IndexProcessor(BaseProcessor):
         self.max_chunk_tokens = self.chunk_config["max_tokens"]
         self.min_sub_size = self.chunk_config.get("min_substantive_size", 100)
         self.tokenizer_model_id = self.chunk_config["tokenizer"]
+        self.tokenizer_revision = self.chunk_config["tokenizer_revision"]
 
         self.batch_size = self.index_config.get("batch_size", 10)
         self.embedding_workers = self.index_config.get("embedding_workers", 4)
@@ -241,10 +250,15 @@ class IndexProcessor(BaseProcessor):
     def _init_tokenizer_and_chunker(self) -> None:
         if not self.tokenizer_model_id:
             raise ValueError("Indexer: 'tokenizer' missing in chunk config")
-        self._tokenizer = AutoTokenizer.from_pretrained(self.tokenizer_model_id)
-        hybrid_chunker = HybridChunker(  # type: ignore[call-arg]
-            tokenizer=self.tokenizer_model_id,
-            max_tokens=self.max_chunk_tokens,
+        # One download, pinned to a commit, serves both the token counts here
+        # and Docling's chunker.
+        self._tokenizer = AutoTokenizer.from_pretrained(
+            self.tokenizer_model_id, revision=self.tokenizer_revision
+        )
+        hybrid_chunker = HybridChunker(
+            tokenizer=HuggingFaceTokenizer(
+                tokenizer=self._tokenizer, max_tokens=self.max_chunk_tokens
+            ),
             merge_peers=True,
         )
         self._chunker_instance = Chunker(
