@@ -91,7 +91,7 @@ An answer that streams back piece by piece, such as an AI summary or the Researc
 | Storage | Only the SHA-256 hash is stored. The full key is shown once, when it is made, and cannot be read back from the database or the admin panel. Earlier versions also stored keys encrypted so administrators could copy them later; upgrading deletes those copies, and the keys keep working. |
 | Lookup | In-memory cache of active hashes, invalidated on create/revoke |
 | Access control | Superuser-only (admin panel) |
-| Audit logging | Key creation and revocation events are logged |
+| Audit logging | Making a key (`api_key_created`) and deleting one (`api_key_deleted`) are written to the audit log, with the administrator, the address the request came from, the key's label and its displayed prefix. The key itself is never logged |
 | Cookie auth | Logged-in UI users authenticate via session cookies — no API key needed for browser use |
 
 ---

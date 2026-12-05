@@ -12,6 +12,7 @@ from starlette.requests import Request
 from ui.backend.auth.models import ApiKey
 from ui.backend.auth.schemas import ApiKeyCreate, ApiKeyRead
 from ui.backend.routes import api_keys as api_key_routes
+from ui.backend.services import admin_audit
 from ui.backend.utils.app_limits import limiter
 
 pytestmark = pytest.mark.unit
@@ -19,9 +20,18 @@ pytestmark = pytest.mark.unit
 ADMIN = SimpleNamespace(id=uuid.uuid4(), email="admin@example.org")
 
 
-def _request() -> Request:
+ADDRESS = "203.0.113.7"
+
+
+def _request(method: str = "POST") -> Request:
     return Request(
-        {"type": "http", "method": "POST", "path": "/api-keys/", "headers": []}
+        {
+            "type": "http",
+            "method": method,
+            "path": "/api-keys/",
+            "headers": [],
+            "client": (ADDRESS, 50000),
+        }
     )
 
 
@@ -43,7 +53,7 @@ class TestCreateApiKey:
     def quiet(self, monkeypatch):
         monkeypatch.setattr(limiter, "enabled", False)
         monkeypatch.setattr(api_key_routes, "invalidate_cache", MagicMock())
-        monkeypatch.setattr(api_key_routes, "write_audit_event", AsyncMock())
+        monkeypatch.setattr(admin_audit, "write_audit_event", AsyncMock())
 
     @pytest.mark.asyncio
     async def test_create_when_called_then_key_returned_and_only_hash_kept(self):
@@ -67,6 +77,74 @@ class TestCreateApiKey:
         assert created.key not in {
             str(value) for value in vars(stored).values() if value is not None
         }
+
+
+def _session_for_create():
+    async def refresh(obj):
+        obj.id = uuid.uuid4()
+        obj.is_active = True
+        obj.created_at = datetime.now(timezone.utc)
+
+    return SimpleNamespace(
+        add=lambda _obj: None,
+        commit=AsyncMock(),
+        refresh=AsyncMock(side_effect=refresh),
+    )
+
+
+class TestApiKeyAudit:
+    """Making or deleting a key is audited with the address the request came from."""
+
+    @pytest.fixture(autouse=True)
+    def audit(self, monkeypatch):
+        monkeypatch.setattr(limiter, "enabled", False)
+        monkeypatch.setattr(api_key_routes, "invalidate_cache", MagicMock())
+        audit = AsyncMock()
+        monkeypatch.setattr(admin_audit, "write_audit_event", audit)
+        return audit
+
+    @pytest.mark.asyncio
+    async def test_create_when_called_then_audit_names_admin_and_address(self, audit):
+        created = await api_key_routes.create_api_key(
+            _request(),
+            ApiKeyCreate(label="Reports"),
+            admin=ADMIN,
+            session=_session_for_create(),
+        )
+
+        audit.assert_awaited_once()
+        event, kwargs = audit.await_args.args[0], audit.await_args.kwargs
+        assert event == "api_key_created"
+        assert kwargs["ip_address"] == ADDRESS
+        assert kwargs["user_email"] == ADMIN.email
+        assert kwargs["details"] == {
+            "label": "Reports",
+            "key_prefix": created.key_prefix,
+        }
+        assert created.key not in str(kwargs)
+
+    @pytest.mark.asyncio
+    async def test_delete_when_called_then_audit_names_admin_and_address(self, audit):
+        key = ApiKey(
+            id=uuid.uuid4(), label="Reports", key_hash="0" * 64, key_prefix="el_abc1234"
+        )
+        result = MagicMock()
+        result.scalars.return_value.first.return_value = key
+        session = SimpleNamespace(
+            execute=AsyncMock(return_value=result),
+            delete=AsyncMock(),
+            commit=AsyncMock(),
+        )
+
+        await api_key_routes.delete_api_key(
+            key.id, _request("DELETE"), admin=ADMIN, session=session
+        )
+
+        audit.assert_awaited_once()
+        event, kwargs = audit.await_args.args[0], audit.await_args.kwargs
+        assert event == "api_key_deleted"
+        assert kwargs["ip_address"] == ADDRESS
+        assert kwargs["details"] == {"label": "Reports", "key_prefix": "el_abc1234"}
 
 
 class TestListApiKeys:
