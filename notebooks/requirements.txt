@@ -1,9 +1,9 @@
 # Environment for the analysis notebooks in this directory.
 #
-# Install into a DEDICATED virtualenv (Python 3.11), not the repo's app
+# Install into a DEDICATED virtualenv (Python 3.12), not the repo's app
 # environment, so notebook-only dependencies never leak into the app build:
 #
-#   python3.11 -m venv ~/.venvs/evidencelab-notebooks
+#   python3.12 -m venv ~/.venvs/evidencelab-notebooks
 #   ~/.venvs/evidencelab-notebooks/bin/pip install -r notebooks/requirements.txt
 #   ~/.venvs/evidencelab-notebooks/bin/jupyter lab notebooks/
 #

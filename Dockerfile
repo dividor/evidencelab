@@ -22,7 +22,7 @@ RUN npm run build
 COPY ui/frontend/public/logo.png /build/dist/logo.png
 
 # Stage 1: system packages and Python dependencies shared by every target
-FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS base
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 
 # LibreOffice converts Word and spreadsheet files. The font packages stay
 # here because LibreOffice uses installed fonts when it renders documents.
@@ -34,7 +34,7 @@ FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f44
 # thing for the image scan to flag. The fonts LibreOffice and poppler used
 # from that set are listed by name, so converted documents look the same.
 # apt-get upgrade takes Debian's security fixes that the base image doesn't
-# have yet: on 3 December 2026 the newest python:3.11-slim still had
+# have yet: on 3 December 2026 the newest python:3.11-slim (the base image then) still had
 # libzstd1 1.5.7+dfsg-1, which the image scan fails, while Debian had the fix.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
