@@ -115,7 +115,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - New AWS Terraform variables, listed above. Every new feature setting is off by default.
 - Python packages: docling 2.156, transformers 5, sentence-transformers 6, and newer fastembed, rapidocr, black and pytest. pillow, lxml, soupsieve, setuptools and python-docx are pinned. deep-translator is removed; the Google translation provider makes its one web call itself (#784).
 - Migration `0051_drop_stored_api_key_values` (#782). New setting `DOCSEARCH_MAX_RESULTS` (default 50000). The API no longer uses `KEY_ENCRYPTION_KEY`. Leave it set for now: the demo script, CI and the cloud templates still pass it, and a later change removes it (#782).
-- Python package: ecologits 0.12.0, up from 0.11.3 (#810).
+- Python package: ecologits 0.12.0, up from 0.11.3 (#790). Evidence Lab now calls the functions EcoLogits 0.12 recommends (#810).
 
 ## [1.6.12] - 2026-11-27
 
