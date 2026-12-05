@@ -215,6 +215,13 @@ Follow `SECURITY.md` protocols. Key rules:
 - Timing-safe comparison for credentials: `secrets.compare_digest()`.
 - Password history enforcement, account lockout after N failures, email domain whitelist for registration.
 
+### Dependency Advisories
+- **A critical or high advisory must never reach `main`.** Every dependency and image scanner fails CI on critical and high findings: pip-audit, Trivy on both images, npm audit of the Heatmapper app, and npm audit of the web app. `tests/unit/test_ci_scanners_block.py` fails if one goes back to only reporting. SECURITY.md's "Which checks block a merge" table must match.
+- **A scanner that only reports is a defect, fixed at once.** Never add `|| true`, `continue-on-error`, `--exit-zero` or a "reports only" step, and never leave one in place. Until December 2026 the web app's npm audit only reported, and a critical advisory in plotly.js, a library shipped to every user, sat unread with an ordinary fix available.
+- **Fix findings with real upgrades.** No npm `overrides` or `resolutions`, no `--force`, no audit exceptions or ignore-lists. If no fixed version exists upstream, stop and tell the user which advisory and package chain it is.
+- **Read the scan before describing it.** Run the scanner and read each finding's package chain and fixed version before saying it "comes from" a package, "has no fix" or "is build-time only". Use `npm audit --package-lock-only --json` and `pip-audit -r requirements.txt` (never `npm install` on the host).
+- **Run the audit when adding or upgrading a dependency.** A new critical or high finding blocks the change. A major upgrade that can change parsing, chunking or embeddings is compared before and after on real documents.
+
 ### Dangerous Functions
 - **NEVER use** `eval()`, `exec()`, or `subprocess.run(shell=True)`.
 
@@ -222,7 +229,7 @@ Follow `SECURITY.md` protocols. Key rules:
 All responses include: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (restricts camera/mic/geo), and `Content-Security-Policy` (hash-based scripts, no `unsafe-inline`). Sensitive endpoints (`/auth/`, `/users/`) add `Cache-Control: no-store`.
 
 ### PR Security Checklist
-Before submitting, verify: no hardcoded secrets, input validation in place, no dangerous functions (`eval`/`exec`/`shell=True`), pre-commit hooks pass (Bandit, Gitleaks, detect-secrets), no new warnings in CI (pip-audit, npm audit, Trivy), file ops validate paths, CORS not using wildcards, error responses sanitized, rate limiting on new endpoints.
+Before submitting, verify: no hardcoded secrets, input validation in place, no dangerous functions (`eval`/`exec`/`shell=True`), pre-commit hooks pass (Bandit, Gitleaks, detect-secrets), no critical or high findings from pip-audit, npm audit or Trivy (they block the merge; see Dependency Advisories), file ops validate paths, CORS not using wildcards, error responses sanitized, rate limiting on new endpoints.
 
 ## Code Patterns
 

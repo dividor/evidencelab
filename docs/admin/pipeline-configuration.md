@@ -448,7 +448,7 @@ When a placeholder resolves to `null`, both it and its preceding flag are cleanl
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `max_tokens` | int | **Yes** | Maximum token count per chunk |
-| `min_substantive_size` | int | No (default: 100) | Minimum character count to keep a chunk |
+| `min_substantive_size` | int | No (default: 100) | Minimum number of characters a chunk needs to be kept. A shorter chunk is dropped unless it holds a list item, a heading, a caption or footnotes. The stock `config.json` sets 50. A change applies to documents processed after it |
 | `tokenizer` | string | **Yes** | Tokenizer model ID for counting tokens |
 
 #### Summarize
