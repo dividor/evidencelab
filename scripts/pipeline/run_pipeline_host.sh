@@ -58,8 +58,11 @@ if [ ! -d "$VENV_DIR" ]; then
     echo "⚡️ Virtual environment not found. Creating at $VENV_DIR..."
     mkdir -p "$(dirname "$VENV_DIR")"
 
-    # helper to find python version
-    PYTHON_CMD=$(which python3.11 || which python3.10 || which python3)
+    # The project runs on Python 3.12 (the Docker image's version).
+    PYTHON_CMD=$(command -v python3.12) || {
+        echo "❌ Python 3.12 is required to create $VENV_DIR (brew install python@3.12)." >&2
+        exit 1
+    }
     echo "   Using Python: $PYTHON_CMD"
 
     $PYTHON_CMD -m venv "$VENV_DIR"
@@ -73,6 +76,15 @@ if [ ! -d "$VENV_DIR" ]; then
     grep -vE "onnxruntime|sentence-transformers" "$REQUIREMENTS_FILE" > "$VENV_DIR/requirements_host_filtered.txt"
 
     "$VENV_DIR/bin/pip" install -r "$VENV_DIR/requirements_host_filtered.txt"
+fi
+
+# A venv made before the move to Python 3.12 runs the old version: stop rather
+# than run the pipeline on a Python the project no longer supports.
+VENV_PYTHON=$("$VENV_DIR/bin/python" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')
+if [ "$VENV_PYTHON" != "3.12" ]; then
+    echo "❌ $VENV_DIR runs Python $VENV_PYTHON, but the project needs 3.12." >&2
+    echo "   👉 Remove it (rm -rf $VENV_DIR) and run this script again to rebuild it." >&2
+    exit 1
 fi
 
 # 2. Activate Environment
