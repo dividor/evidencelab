@@ -7,16 +7,22 @@ import {
   patchNodeInTree,
 } from '../utils/drilldownUtils';
 
+const CASH_TRANSFERS_IN_NIGER = 'cash transfers in Niger';
+const IMPROVED_FOOD_SECURITY = 'improved food security';
+const GENDER_OUTCOMES = 'gender outcomes';
+const CASH_TRANSFERS = 'cash transfers';
+const ROOT_SUMMARY_ABOUT_CLIMATE = 'Root summary about climate';
+
 describe('getAncestorLabels', () => {
   const tree: DrilldownNode = {
     id: 'root',
-    label: 'cash transfers in Niger',
+    label: CASH_TRANSFERS_IN_NIGER,
     children: [
       {
         id: 'a',
-        label: 'improved food security',
+        label: IMPROVED_FOOD_SECURITY,
         children: [
-          { id: 'a1', label: 'gender outcomes', children: [] },
+          { id: 'a1', label: GENDER_OUTCOMES, children: [] },
           { id: 'a2', label: 'follow-up', children: [] },
         ],
       },
@@ -25,20 +31,20 @@ describe('getAncestorLabels', () => {
   };
 
   test('returns just the root label when target is the root', () => {
-    expect(getAncestorLabels(tree, 'root')).toEqual(['cash transfers in Niger']);
+    expect(getAncestorLabels(tree, 'root')).toEqual([CASH_TRANSFERS_IN_NIGER]);
   });
 
   test('returns root + leaf for a top-level child', () => {
     expect(getAncestorLabels(tree, 'a'))
-      .toEqual(['cash transfers in Niger', 'improved food security']);
+      .toEqual([CASH_TRANSFERS_IN_NIGER, IMPROVED_FOOD_SECURITY]);
   });
 
   test('returns full path for a deeply-nested target', () => {
     expect(getAncestorLabels(tree, 'a1'))
       .toEqual([
-        'cash transfers in Niger',
-        'improved food security',
-        'gender outcomes',
+        CASH_TRANSFERS_IN_NIGER,
+        IMPROVED_FOOD_SECURITY,
+        GENDER_OUTCOMES,
       ]);
   });
 
@@ -60,22 +66,22 @@ describe('getAncestorLabels', () => {
 
 describe('buildContextualSearchQuery', () => {
   test('returns leaf only when there is no root context', () => {
-    expect(buildContextualSearchQuery('cash transfers', '', null))
-      .toBe('cash transfers');
+    expect(buildContextualSearchQuery(CASH_TRANSFERS, '', null))
+      .toBe(CASH_TRANSFERS);
   });
 
   test('appends root context to leaf at the top level', () => {
     // No parent label yet — user is one level into the drilldown.
-    expect(buildContextualSearchQuery('improved food security', 'cash transfers in Niger', null))
+    expect(buildContextualSearchQuery(IMPROVED_FOOD_SECURITY, CASH_TRANSFERS_IN_NIGER, null))
       .toBe('improved food security cash transfers in Niger');
   });
 
   test('inserts parent label between leaf and root for deeper drilldowns', () => {
     expect(
       buildContextualSearchQuery(
-        'gender outcomes',
-        'cash transfers in Niger',
-        'improved food security',
+        GENDER_OUTCOMES,
+        CASH_TRANSFERS_IN_NIGER,
+        IMPROVED_FOOD_SECURITY,
       ),
     ).toBe('gender outcomes improved food security cash transfers in Niger');
   });
@@ -84,8 +90,8 @@ describe('buildContextualSearchQuery', () => {
     expect(
       buildContextualSearchQuery(
         'follow-up',
-        'cash transfers in Niger',
-        'cash transfers in Niger',
+        CASH_TRANSFERS_IN_NIGER,
+        CASH_TRANSFERS_IN_NIGER,
       ),
     ).toBe('follow-up cash transfers in Niger');
   });
@@ -94,15 +100,15 @@ describe('buildContextualSearchQuery', () => {
     expect(
       buildContextualSearchQuery(
         'food security',
-        'cash transfers in Niger',
+        CASH_TRANSFERS_IN_NIGER,
         'food security',
       ),
     ).toBe('food security cash transfers in Niger');
   });
 
   test('returns leaf only when leaf equals root', () => {
-    expect(buildContextualSearchQuery('cash transfers', 'cash transfers', null))
-      .toBe('cash transfers');
+    expect(buildContextualSearchQuery(CASH_TRANSFERS, CASH_TRANSFERS, null))
+      .toBe(CASH_TRANSFERS);
   });
 
   test('trims whitespace on inputs', () => {
@@ -119,7 +125,7 @@ describe('buildContextualSearchQuery', () => {
 const makeSampleTree = (): DrilldownNode => ({
   id: 'root',
   label: 'Climate adaptation',
-  summary: 'Root summary about climate',
+  summary: ROOT_SUMMARY_ABOUT_CLIMATE,
   prompt: 'Summarize climate adaptation',
   results: [{
     chunk_id: 'r1', doc_id: 'd1', text: 'result text', title: 'Doc 1', score: 0.9,
@@ -198,7 +204,7 @@ describe('serializeFullDrilldownTree', () => {
     const serialized = serializeFullDrilldownTree(tree);
 
     expect(serialized.id).toBe('root');
-    expect(serialized.summary).toBe('Root summary about climate');
+    expect(serialized.summary).toBe(ROOT_SUMMARY_ABOUT_CLIMATE);
     // Prompt is stripped to empty string to save space
     expect(serialized.prompt).toBe('');
     expect(serialized.results).toHaveLength(1);
@@ -258,7 +264,7 @@ describe('patchNodeInTree', () => {
     expect(patched.summary).toBe('Updated root summary');
     expect(patched.results).toEqual(newResults);
     // Original tree is not mutated
-    expect(tree.summary).toBe('Root summary about climate');
+    expect(tree.summary).toBe(ROOT_SUMMARY_ABOUT_CLIMATE);
   });
 
   test('patches a child node', () => {
@@ -267,7 +273,7 @@ describe('patchNodeInTree', () => {
 
     expect(patched.children[0].summary).toBe('Updated child');
     // Root is unchanged
-    expect(patched.summary).toBe('Root summary about climate');
+    expect(patched.summary).toBe(ROOT_SUMMARY_ABOUT_CLIMATE);
     // Sibling is unchanged
     expect(patched.children[1].summary).toBe('Food security summary');
   });
@@ -285,7 +291,7 @@ describe('patchNodeInTree', () => {
     const tree = makeSampleTree();
     const patched = patchNodeInTree(tree, 'nonexistent', 'No effect', []);
 
-    expect(patched.summary).toBe('Root summary about climate');
+    expect(patched.summary).toBe(ROOT_SUMMARY_ABOUT_CLIMATE);
     expect(patched.children[0].summary).toBe('Child summary about resilience');
   });
 });

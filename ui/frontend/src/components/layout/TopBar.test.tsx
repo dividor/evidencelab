@@ -4,10 +4,10 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import { TopBar } from './TopBar';
 
 // Isolate the brand: stub child components that pull in auth/model context.
-// jest.mock is hoisted above the imports by the transform, so the mocks
+// vi.mock is hoisted above the imports by the transform, so the mocks
 // still apply to the TopBar import above.
-jest.mock('./ModelComboPanel', () => ({ ModelComboPanel: () => null }));
-jest.mock('../auth/UserMenu', () => () => null);
+vi.mock('./ModelComboPanel', () => ({ ModelComboPanel: () => null }));
+vi.mock('../auth/UserMenu', () => ({ default: () => null }));
 
 const noop = () => {};
 
@@ -51,8 +51,8 @@ describe('TopBar brand link', () => {
   });
 
   it('navigates home via SPA history on a plain click (no full reload)', () => {
-    const pushState = jest.spyOn(window.history, 'pushState');
-    const dispatch = jest.spyOn(window, 'dispatchEvent');
+    const pushState = vi.spyOn(window.history, 'pushState');
+    const dispatch = vi.spyOn(window, 'dispatchEvent');
     render(<TopBar {...baseProps} />);
 
     const link = screen.getByRole('link', { name: /go to home page/i });
@@ -70,7 +70,7 @@ describe('TopBar brand link', () => {
   });
 
   it('does not hijack modified clicks (e.g. open-in-new-tab)', () => {
-    const pushState = jest.spyOn(window.history, 'pushState');
+    const pushState = vi.spyOn(window.history, 'pushState');
     render(<TopBar {...baseProps} />);
 
     const link = screen.getByRole('link', { name: /go to home page/i });
@@ -83,8 +83,8 @@ describe('TopBar brand link', () => {
 
 describe('TopBar dropdown dismissal', () => {
   it('offers separate Docs and Admin entries in the Info menu', () => {
-    const onDocsClick = jest.fn();
-    const onAdminDocsClick = jest.fn();
+    const onDocsClick = vi.fn();
+    const onAdminDocsClick = vi.fn();
     render(<TopBar {...baseProps} helpDropdownOpen onDocsClick={onDocsClick} onAdminDocsClick={onAdminDocsClick} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Docs' }));
@@ -96,11 +96,11 @@ describe('TopBar dropdown dismissal', () => {
   });
 
   afterEach(() => {
-    jest.useRealTimers();
+    vi.useRealTimers();
   });
 
   it('closes the open Info dropdown on mouse-down outside it, but not inside it', () => {
-    const onCloseHelpDropdown = jest.fn();
+    const onCloseHelpDropdown = vi.fn();
     render(<TopBar {...baseProps} helpDropdownOpen onCloseHelpDropdown={onCloseHelpDropdown} />);
     fireEvent.mouseDown(screen.getByText('About'));
     expect(onCloseHelpDropdown).not.toHaveBeenCalled();
@@ -109,14 +109,14 @@ describe('TopBar dropdown dismissal', () => {
   });
 
   it('keeps an Info item clickable long after the trigger lost focus', () => {
-    jest.useFakeTimers();
-    const onAboutClick = jest.fn();
+    vi.useFakeTimers();
+    const onAboutClick = vi.fn();
     render(<TopBar {...baseProps} helpDropdownOpen onAboutClick={onAboutClick} />);
     const item = screen.getByText('About');
     fireEvent.mouseDown(item);
     fireEvent.focusOut(screen.getByText('Info'));
     act(() => {
-      jest.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(1000);
     });
     fireEvent.click(item);
     expect(onAboutClick).toHaveBeenCalledTimes(1);

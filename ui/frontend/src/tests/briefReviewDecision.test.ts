@@ -1,7 +1,9 @@
+import type { Mock } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import type { RemoteBrief } from '../components/brief/briefTypes';
 import { errorText } from '../components/brief/briefErrors';
+import * as citationsApiMock from '../components/brief/briefCitationsApi';
 import { useBrief } from '../components/brief/useBrief';
 
 /**
@@ -13,7 +15,7 @@ import { useBrief } from '../components/brief/useBrief';
  * time, and a refusal shows the API's own reason.
  */
 
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
   API_KEY: undefined,
@@ -21,14 +23,14 @@ jest.mock('../config', () => ({
   SEARCH_SEMANTIC_HIGHLIGHTS: false,
   SEMANTIC_HIGHLIGHT_THRESHOLD: 0.5,
 }));
-jest.mock('axios', () => ({
+vi.mock('axios', () => ({
   __esModule: true,
-  default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
-// Keep and Reject answer when the test says so (plain functions: CRA's jest
-// config resets jest.fn implementations before each test).
-jest.mock('../components/brief/briefCitationsApi', () => {
-  const api = require('./helpers/fakeBriefCitations').fakeCitationsApi();
+// Keep and Reject answer when the test says so (plain functions: every mock
+// is reset before each test, by mockReset in vitest.config.ts).
+vi.mock('../components/brief/briefCitationsApi', async () => {
+  const api = (await import('./helpers/fakeBriefCitations')).fakeCitationsApi();
   const review = {
     calls: [] as string[],
     answer: (): Promise<unknown> => Promise.reject(new Error('no answer set')),
@@ -40,14 +42,14 @@ jest.mock('../components/brief/briefCitationsApi', () => {
   return { ...api, review, keepRun: decide('keep'), rejectRun: decide('reject') };
 });
 
-const mockGetBrief = jest.fn();
-jest.mock('../components/brief/briefCentralApi', () => ({
+const mockGetBrief = vi.fn();
+vi.mock('../components/brief/briefCentralApi', () => ({
   __esModule: true,
-  createBrief: jest.fn(),
-  updateBrief: jest.fn(),
+  createBrief: vi.fn(),
+  updateBrief: vi.fn(),
   getBrief: (...args: unknown[]) => mockGetBrief(...args),
   listMyBriefs: async () => [],
-  deleteBriefRemote: jest.fn(),
+  deleteBriefRemote: vi.fn(),
 }));
 
 const KEEP_SENT = 'keep B-s1 r2';
@@ -55,7 +57,7 @@ const NOT_AWAITING = 'This change is no longer awaiting review';
 const SAVE_FAILED = 'Could not save the brief.';
 
 const review = (): { calls: string[]; answer: () => Promise<unknown> } =>
-  (jest.requireMock('../components/brief/briefCitationsApi') as {
+  (citationsApiMock as unknown as {
     review: { calls: string[]; answer: () => Promise<unknown> };
   }).review;
 
@@ -122,8 +124,8 @@ const held = () => {
 
 beforeEach(() => {
   review().calls.length = 0;
-  (axios.get as jest.Mock).mockResolvedValue({ data: [] });
-  (axios.post as jest.Mock).mockResolvedValue({ data: {} });
+  (axios.get as Mock).mockResolvedValue({ data: [] });
+  (axios.post as Mock).mockResolvedValue({ data: {} });
 });
 
 test('a second Keep while the first is on its way sends nothing', async () => {

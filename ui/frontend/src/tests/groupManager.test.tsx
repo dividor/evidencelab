@@ -1,18 +1,19 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 
 // Mock config
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
 }));
 
-// Mock axios — note: `delete` is a JS keyword so jest.mock doesn't auto-mock it.
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+// Mock axios — note: `delete` is a JS keyword so vi.mock doesn't auto-mock it.
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 if (!mockedAxios.delete) {
-  (mockedAxios as any).delete = jest.fn();
+  (mockedAxios as any).delete = vi.fn();
 }
 
 import GroupManager from '../components/admin/GroupManager';
@@ -38,10 +39,14 @@ const mockGroups = [
   },
 ];
 
+const ALICE_TEST_COM = 'alice@test.com';
+const NEW_GROUP_NAME = 'New group name';
+const FAILED_TO_LOAD_GROUPS = 'Failed to load groups';
+
 const mockUsers = [
   {
     id: 'user-1',
-    email: 'alice@test.com',
+    email: ALICE_TEST_COM,
     first_name: 'Alice',
     last_name: null,
     display_name: 'Alice',
@@ -62,14 +67,14 @@ const mockUsers = [
 ];
 
 const mockMembers = [
-  { id: 'user-1', email: 'alice@test.com', first_name: 'Alice', last_name: null, display_name: 'Alice', is_active: true },
+  { id: 'user-1', email: ALICE_TEST_COM, first_name: 'Alice', last_name: null, display_name: 'Alice', is_active: true },
 ];
 
 const mockDatasources = ['UNEG', 'ACLED', 'OCHA'];
 
 describe('GroupManager', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
 
     mockedAxios.get.mockImplementation((url: string) => {
       if (url.includes('/groups/datasource-keys')) {
@@ -145,14 +150,14 @@ describe('GroupManager', () => {
   test('shows member list for selected group', async () => {
     render(<GroupManager />);
     await waitFor(() => {
-      expect(screen.getByText('alice@test.com')).toBeInTheDocument();
+      expect(screen.getByText(ALICE_TEST_COM)).toBeInTheDocument();
     });
   });
 
   test('shows create group form', async () => {
     render(<GroupManager />);
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('New group name')).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(NEW_GROUP_NAME)).toBeInTheDocument();
     });
     expect(screen.getByPlaceholderText('Description (optional)')).toBeInTheDocument();
   });
@@ -161,10 +166,10 @@ describe('GroupManager', () => {
     mockedAxios.post.mockResolvedValue({ data: {} });
     render(<GroupManager />);
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('New group name')).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(NEW_GROUP_NAME)).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByPlaceholderText('New group name'), {
+    fireEvent.change(screen.getByPlaceholderText(NEW_GROUP_NAME), {
       target: { value: 'New Team' },
     });
     fireEvent.click(screen.getByText('Create'));
@@ -196,7 +201,7 @@ describe('GroupManager', () => {
     mockedAxios.get.mockRejectedValue(new Error('Network error'));
     render(<GroupManager />);
     await waitFor(() => {
-      expect(screen.getByText('Failed to load groups')).toBeInTheDocument();
+      expect(screen.getByText(FAILED_TO_LOAD_GROUPS)).toBeInTheDocument();
     });
   });
 
@@ -211,7 +216,7 @@ describe('GroupManager', () => {
     mockedAxios.delete.mockResolvedValue({});
     render(<GroupManager />);
     await waitFor(() => {
-      expect(screen.getByText('alice@test.com')).toBeInTheDocument();
+      expect(screen.getByText(ALICE_TEST_COM)).toBeInTheDocument();
     });
 
     const removeBtn = screen.getByText('Remove');
@@ -228,9 +233,9 @@ describe('GroupManager', () => {
     mockedAxios.get.mockRejectedValue(new Error('fail'));
     render(<GroupManager />);
     await waitFor(() => {
-      expect(screen.getByText('Failed to load groups')).toBeInTheDocument();
+      expect(screen.getByText(FAILED_TO_LOAD_GROUPS)).toBeInTheDocument();
     });
     fireEvent.click(screen.getByText('×'));
-    expect(screen.queryByText('Failed to load groups')).not.toBeInTheDocument();
+    expect(screen.queryByText(FAILED_TO_LOAD_GROUPS)).not.toBeInTheDocument();
   });
 });

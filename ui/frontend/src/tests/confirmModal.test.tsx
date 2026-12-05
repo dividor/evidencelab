@@ -6,12 +6,12 @@ describe('ConfirmModal', () => {
   const defaultProps = {
     title: 'Delete Item',
     message: 'Are you sure you want to delete this?',
-    onConfirm: jest.fn(),
-    onCancel: jest.fn(),
+    onConfirm: vi.fn(),
+    onCancel: vi.fn(),
   };
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
   });
 
   test('renders title and message', () => {

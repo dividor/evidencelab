@@ -10,6 +10,7 @@ import { useCarouselScroll } from '../../hooks/useCarouselScroll';
 import type { GroupSortBy } from '../../utils/resultGrouping';
 import type { ExpansionCommand } from '../SearchResultsList';
 import { useRatings } from '../../hooks/useRatings';
+import type { Rating } from '../../hooks/useRatings';
 import { useAuth } from '../../hooks/useAuth';
 import RatingModal from '../ratings/RatingModal';
 import { serializeDrilldownTree } from '../../utils/drilldownUtils';
@@ -318,6 +319,29 @@ const resolveAiRatingScope = (
   itemId: drilldownNodeId || undefined,
 });
 
+/** The rating dialog for the AI summary, while it is open. */
+export const AiSummaryRatingModal: React.FC<{
+  isOpen: boolean;
+  initialScore: number;
+  rating?: Rating;
+  onClose: () => void;
+  onSubmit: (score: number, comment: string) => void;
+  onDelete: (ratingId: string) => void;
+}> = ({ isOpen, initialScore, rating, onClose, onSubmit, onDelete }) => {
+  if (!isOpen) return null;
+  return (
+    <RatingModal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Rate this AI summary"
+      initialScore={initialScore}
+      initialComment={rating?.comment || ''}
+      onSubmit={onSubmit}
+      onDelete={rating?.id ? () => onDelete(rating.id) : undefined}
+    />
+  );
+};
+
 export const SearchTabContent: React.FC<SearchTabContentProps> = ({
   filtersExpanded,
   activeFiltersCount,
@@ -571,7 +595,6 @@ export const SearchTabContent: React.FC<SearchTabContentProps> = ({
       .filter((r) => filteredOrgs.length === 0 || filteredOrgs.includes(r.organization || 'Unknown'))
       .filter((r) => filteredDocIds.length === 0 || filteredDocIds.includes(r.doc_id));
     onRegenerateAiSummary(filtered);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [results]);
 
   // Regenerate AI summary and sync URL when user changes carousel filters
@@ -840,32 +863,29 @@ export const SearchTabContent: React.FC<SearchTabContentProps> = ({
               setAiRatingModalOpen(true);
             }}
           />
-          {aiRatingModalOpen && (
-            <RatingModal
-              isOpen={aiRatingModalOpen}
-              onClose={() => setAiRatingModalOpen(false)}
-              title="Rate this AI summary"
-              initialScore={aiRatingModalInitialScore}
-              initialComment={aiRating?.comment || ''}
-              onSubmit={(score, comment) => {
-                submitAiRating({
-                  ratingType: 'ai_summary',
-                  referenceId: searchId,
-                  itemId: aiRatingScope.itemId,
-                  score,
-                  comment,
-                  context: {
-                    query,
-                    ai_summary: aiSummary || '',
-                    results_snapshot: buildResultsSnapshot(),
-                    link: window.location.href,
-                    ...(aiDrilldownTree ? { drilldown_tree: serializeDrilldownTree(aiDrilldownTree) } : {}),
-                  },
-                });
-              }}
-              onDelete={aiRating?.id ? () => deleteAiRating(aiRating.id) : undefined}
-            />
-          )}
+          <AiSummaryRatingModal
+            isOpen={aiRatingModalOpen}
+            onClose={() => setAiRatingModalOpen(false)}
+            initialScore={aiRatingModalInitialScore}
+            rating={aiRating}
+            onSubmit={(score, comment) => {
+              submitAiRating({
+                ratingType: 'ai_summary',
+                referenceId: searchId,
+                itemId: aiRatingScope.itemId,
+                score,
+                comment,
+                context: {
+                  query,
+                  ai_summary: aiSummary || '',
+                  results_snapshot: buildResultsSnapshot(),
+                  link: window.location.href,
+                  ...(aiDrilldownTree ? { drilldown_tree: serializeDrilldownTree(aiDrilldownTree) } : {}),
+                },
+              });
+            }}
+            onDelete={deleteAiRating}
+          />
 
           <ResultsHeaderRow
             results={effectiveResults}

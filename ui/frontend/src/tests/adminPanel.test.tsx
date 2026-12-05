@@ -2,52 +2,57 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 // Mock config module before importing component
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
   USER_MODULE: true,
 }));
 
 // Mock useAuth hook
-const mockUseAuth = jest.fn();
-jest.mock('../hooks/useAuth', () => ({
+const mockUseAuth = vi.fn();
+vi.mock('../hooks/useAuth', () => ({
   useAuth: () => mockUseAuth(),
 }));
 
 // Mock child components
-jest.mock('../components/admin/UserManager', () => {
-  return function MockUserManager() {
+vi.mock('../components/admin/UserManager', () => ({
+  default: function MockUserManager() {
     return <div data-testid="user-manager">UserManager</div>;
-  };
-});
+  },
+}));
 
-jest.mock('../components/admin/GroupManager', () => {
-  return function MockGroupManager() {
+vi.mock('../components/admin/GroupManager', () => ({
+  default: function MockGroupManager() {
     return <div data-testid="group-manager">GroupManager</div>;
-  };
-});
+  },
+}));
 
-jest.mock('../components/admin/GroupSettingsManager', () => {
-  return function MockGroupSettingsManager() {
+vi.mock('../components/admin/GroupSettingsManager', () => ({
+  default: function MockGroupSettingsManager() {
     return <div data-testid="group-settings-manager">GroupSettingsManager</div>;
-  };
-});
+  },
+}));
 
-jest.mock('../components/admin/TestingManager', () => {
-  return function MockTestingManager() {
+vi.mock('../components/admin/TestingManager', () => ({
+  default: function MockTestingManager() {
     return <div data-testid="testing-manager">TestingManager</div>;
-  };
-});
+  },
+}));
 
-jest.mock('../components/admin/BriefTestingManager', () => () => <div>Saved brief checks</div>);
+vi.mock('../components/admin/BriefTestingManager', () => ({ default: () => <div>Saved brief checks</div> }));
 
 import { restoreAdminPath } from '../utils/adminLocation';
 import AdminPanel from '../components/admin/AdminPanel';
 
+const USER_MANAGER = 'user-manager';
+const GROUP_MANAGER = 'group-manager';
+const GROUP_SETTINGS_MANAGER = 'group-settings-manager';
+const ADMIN_TAB_ACTIVE = 'admin-tab-active';
+
 describe('AdminPanel', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/admin');
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     mockUseAuth.mockReturnValue({
       user: { id: '1', email: 'admin@test.com', is_superuser: true },
     });
@@ -90,31 +95,31 @@ describe('AdminPanel', () => {
 
   test('shows Users tab by default', () => {
     render(<AdminPanel isActive={true} />);
-    expect(screen.getByTestId('user-manager')).toBeInTheDocument();
-    expect(screen.queryByTestId('group-manager')).not.toBeInTheDocument();
+    expect(screen.getByTestId(USER_MANAGER)).toBeInTheDocument();
+    expect(screen.queryByTestId(GROUP_MANAGER)).not.toBeInTheDocument();
   });
 
   test('switches to Groups tab on click', () => {
     render(<AdminPanel isActive={true} />);
     fireEvent.click(screen.getByText('Groups'));
-    expect(screen.getByTestId('group-manager')).toBeInTheDocument();
-    expect(screen.queryByTestId('user-manager')).not.toBeInTheDocument();
+    expect(screen.getByTestId(GROUP_MANAGER)).toBeInTheDocument();
+    expect(screen.queryByTestId(USER_MANAGER)).not.toBeInTheDocument();
   });
 
   test('switches back to Users tab on click', () => {
     render(<AdminPanel isActive={true} />);
     fireEvent.click(screen.getByText('Groups'));
     fireEvent.click(screen.getByText('Users'));
-    expect(screen.getByTestId('user-manager')).toBeInTheDocument();
-    expect(screen.queryByTestId('group-manager')).not.toBeInTheDocument();
+    expect(screen.getByTestId(USER_MANAGER)).toBeInTheDocument();
+    expect(screen.queryByTestId(GROUP_MANAGER)).not.toBeInTheDocument();
   });
 
   test('switches to Group Settings tab on click', () => {
     render(<AdminPanel isActive={true} />);
     fireEvent.click(screen.getByText('Group Settings'));
-    expect(screen.getByTestId('group-settings-manager')).toBeInTheDocument();
-    expect(screen.queryByTestId('user-manager')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('group-manager')).not.toBeInTheDocument();
+    expect(screen.getByTestId(GROUP_SETTINGS_MANAGER)).toBeInTheDocument();
+    expect(screen.queryByTestId(USER_MANAGER)).not.toBeInTheDocument();
+    expect(screen.queryByTestId(GROUP_MANAGER)).not.toBeInTheDocument();
   });
 
   test('switches to Testing tab on click (admin-only harness)', () => {
@@ -122,18 +127,18 @@ describe('AdminPanel', () => {
     fireEvent.click(screen.getByRole('button', {name:'Testing'}));
     fireEvent.click(screen.getByRole('button', {name:'Experiments'}));
     expect(screen.getByTestId('testing-manager')).toBeInTheDocument();
-    expect(screen.queryByTestId('user-manager')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(USER_MANAGER)).not.toBeInTheDocument();
   });
 
   test('has active class on selected tab', () => {
     render(<AdminPanel isActive={true} />);
     const usersTab = screen.getByText('Users');
-    expect(usersTab.className).toContain('admin-tab-active');
+    expect(usersTab.className).toContain(ADMIN_TAB_ACTIVE);
 
     fireEvent.click(screen.getByText('Groups'));
     const groupsTab = screen.getByText('Groups');
-    expect(groupsTab.className).toContain('admin-tab-active');
-    expect(usersTab.className).not.toContain('admin-tab-active');
+    expect(groupsTab.className).toContain(ADMIN_TAB_ACTIVE);
+    expect(usersTab.className).not.toContain(ADMIN_TAB_ACTIVE);
   });
 });
 
@@ -148,12 +153,12 @@ test('refresh and history restore the Admin page while preserving other URL sett
   expect(window.location.hash).toBe('#section');
   screenBeforeRefresh.unmount();
   render(<AdminPanel isActive />);
-  expect(screen.getByTestId('group-settings-manager')).toBeVisible();
+  expect(screen.getByTestId(GROUP_SETTINGS_MANAGER)).toBeVisible();
   fireEvent.click(screen.getByRole('button', {name:'Testing'}));
   fireEvent.click(screen.getByRole('button', {name:'Experiments'}));
   window.history.replaceState(null, '', saved);
   fireEvent.popState(window);
-  expect(screen.getByTestId('group-settings-manager')).toBeVisible();
+  expect(screen.getByTestId(GROUP_SETTINGS_MANAGER)).toBeVisible();
 });
 
 test('the Testing menu opens saved briefs, closes on Escape and returns focus to Testing', () => {
@@ -171,6 +176,6 @@ test('the Testing menu opens saved briefs, closes on Escape and returns focus to
   fireEvent.click(trigger);
   fireEvent.click(screen.getByRole('button', {name: 'Saved Briefs'}));
   expect(new URLSearchParams(window.location.search).get('admin_page')).toBe('testing-brief');
-  expect(trigger).toHaveClass('admin-tab-active');
+  expect(trigger).toHaveClass(ADMIN_TAB_ACTIVE);
   expect(screen.getByText('Saved brief checks')).toBeVisible();
 });

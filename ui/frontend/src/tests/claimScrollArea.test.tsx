@@ -12,7 +12,7 @@ test('See more scrolls the actual viewport and disappears at the bottom', () => 
     scrollHeight: { configurable: true, value: 700 },
     scrollTop: { configurable: true, value: 0, writable: true },
   });
-  viewport.scrollBy = jest.fn();
+  viewport.scrollBy = vi.fn();
   fireEvent.scroll(viewport);
   fireEvent.click(screen.getByRole('button', { name: 'See more' }));
   expect(viewport.scrollBy).toHaveBeenCalledWith({ top: 150, behavior: 'smooth' });

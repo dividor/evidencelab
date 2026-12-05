@@ -317,7 +317,8 @@ services:
     # front (BusyBox awk, part of the image). pipefail stops the container
     # with an error if any command in the pipe fails: when `ts` went missing
     # from the image, the dev server stopped and tee's 0 hid why.
-    # Copy config.json to src before starting to satisfy CRA restrictions
+    # Copy config.json into src/ before starting: the app imports it from there
+    # (src/config.ts).
     command: sh -c "set -o pipefail; cp /tmp/config.json /app/src/config.json && cd /app/logs && mv ui.log.2 ui.log.3 2>/dev/null; mv ui.log.1 ui.log.2 2>/dev/null; mv ui.log ui.log.1 2>/dev/null; cd /app && npm start 2>&1 | awk '{ print strftime(\"%Y-%m-%d %H:%M:%S\"), $$0; fflush() }' | tee -a /app/logs/ui.log"
     stdin_open: true
     tty: true

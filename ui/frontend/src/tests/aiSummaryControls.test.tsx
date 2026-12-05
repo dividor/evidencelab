@@ -7,11 +7,11 @@ const MAX_LABEL = 'Max results for summary';
 const renderControls = (overrides: Partial<React.ComponentProps<typeof AiSummaryControls>> = {}) => {
   const props = {
     summaryLimitResults: true,
-    onSummaryLimitResultsChange: jest.fn(),
+    onSummaryLimitResultsChange: vi.fn(),
     summaryMaxResults: 20,
-    onSummaryMaxResultsChange: jest.fn(),
+    onSummaryMaxResultsChange: vi.fn(),
     summaryTemperature: 0,
-    onSummaryTemperatureChange: jest.fn(),
+    onSummaryTemperatureChange: vi.fn(),
     ...overrides,
   };
   render(<AiSummaryControls {...props} />);

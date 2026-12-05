@@ -47,6 +47,7 @@ import { DocsSection, notifyDocsLocation } from './utils/docsLocation';
 import { CookieConsent } from './components/CookieConsent';
 import { getAnalyticsConsent } from './utils/analytics';
 import { resolveDefaultModelCombo } from './utils/defaultModelCombo';
+import { buildFacetParams, contentOnceLoaded, isBackendUnreachable, resolveModelCombo } from './appHelpers';
 import { applyDeploymentFacts, contactEmail } from './utils/deploymentText';
 import FeedbackButton from './components/feedback/FeedbackButton';
 import SavedResearchModal from './components/SavedResearchModal';
@@ -531,11 +532,7 @@ function App() {
 
   const availableModelCombos = Object.keys(modelCombos);
   const defaultModelCombo = resolveDefaultModelCombo(availableModelCombos, modelCombos);
-  const resolvedModelCombo = (
-    selectedModelCombo && availableModelCombos.includes(selectedModelCombo)
-  )
-    ? selectedModelCombo
-    : (defaultModelCombo || 'Models');
+  const resolvedModelCombo = resolveModelCombo(selectedModelCombo, availableModelCombos, defaultModelCombo);
 
   const [selectedDomain, setSelectedDomain] = useState<string>(() => {
     // Initial state setup needs to handle empty config initially,
@@ -1435,17 +1432,8 @@ function App() {
       const includeQuery = options?.includeQuery ?? false;
       const filtersToUse = options?.filtersOverride ?? filters;
       const queryToUse = options?.queryValue;
-      const params = new URLSearchParams();
-      // Add all filter values using core field names
-      for (const [field, value] of Object.entries(filtersToUse)) {
-        if (value) {
-          params.append(field, value);
-        }
-      }
-      params.append('data_source', dataSource);
-      if (includeQuery && queryToUse && queryToUse.trim()) {
-        params.append('q', queryToUse.trim());
-      }
+      // All filter values (core field names), the data source and the query.
+      const params = buildFacetParams(filtersToUse, dataSource, includeQuery ? queryToUse : undefined);
 
       const url = `${API_BASE_URL}/facets?${params}`;
       const response = await axios.get<Facets>(url);
@@ -1456,7 +1444,7 @@ function App() {
       setFacetsDataSource(dataSource);
     } catch (error: any) {
       console.error('Error loading facets:', error);
-      if (error?.response?.status === 502 || error?.response?.status === 503 || error?.response?.status === 504) {
+      if (isBackendUnreachable(error)) {
         console.warn('Backend server is unreachable (502 Bad Gateway). Facets will not be available until the backend is running.');
       }
     }
@@ -2402,7 +2390,7 @@ function App() {
       );
       window.history.pushState(null, '', withBasePath(searchParams ? `/?${searchParams}` : '/'));
     }
-  }, [query, performSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, performSearch]);
 
   // Activity logging: update summary when AI summary stream finishes
   // Track the searchId that was used for the activity POST, so the PATCH
@@ -2761,9 +2749,9 @@ function App() {
     </div>
   );
 
-  const documentsTab = dataSourceLoading ? (
-    dataSourceLoadingContent
-  ) : (
+  const documentsTab = contentOnceLoaded(
+    dataSourceLoading,
+    dataSourceLoadingContent,
     <Documents
       key={`documents-${dataSource}`}
       dataSource={dataSource}
@@ -2771,19 +2759,19 @@ function App() {
       dataSourceConfig={currentDataSourceConfig}
       summaryModelConfig={summaryModelConfig}
       summaryGroupDefaults={groupDefaults}
-    />
+    />,
   );
 
-  const pipelineTab = dataSourceLoading ? (
-    pipelineLoadingContent
-  ) : (
-    <Pipeline key={`pipeline-${dataSource}`} dataSource={dataSource} />
+  const pipelineTab = contentOnceLoaded(
+    dataSourceLoading,
+    pipelineLoadingContent,
+    <Pipeline key={`pipeline-${dataSource}`} dataSource={dataSource} />,
   );
 
-  const processingTab = dataSourceLoading ? (
-    pipelineLoadingContent
-  ) : (
-    <Processing key={`processing-${dataSource}`} dataSource={dataSource} />
+  const processingTab = contentOnceLoaded(
+    dataSourceLoading,
+    pipelineLoadingContent,
+    <Processing key={`processing-${dataSource}`} dataSource={dataSource} />,
   );
 
   const handleNavigateToDocuments = (filter: { category: string; value: string }) => {
@@ -2807,14 +2795,14 @@ function App() {
     // So ensuring URL is correct before Documents mounts is key.
   };
 
-  const statsTab = dataSourceLoading ? (
-    dataSourceLoadingContent
-  ) : (
+  const statsTab = contentOnceLoaded(
+    dataSourceLoading,
+    dataSourceLoadingContent,
     <Stats
       key={`stats-${dataSource}`}
       dataSource={dataSource}
       onNavigateToDocuments={handleNavigateToDocuments}
-    />
+    />,
   );
 
   const activeFiltersCount = Object.values(filters).filter(Boolean).length;

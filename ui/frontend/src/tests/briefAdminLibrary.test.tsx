@@ -5,11 +5,11 @@ import { filterLibraryItems } from '../components/brief/briefSearch';
 import { AdminTemplateItem, AdminVoiceItem, BriefTemplate, VoiceProfile } from '../components/brief/briefTypes';
 import { CentralTab, UseBriefCentralReturn } from '../components/brief/useBriefCentral';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined, USER_MODULE: true }));
-jest.mock('../components/brief/briefCentralApi', () => ({
+vi.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined, USER_MODULE: true }));
+vi.mock('../components/brief/briefCentralApi', () => ({
   __esModule: true,
-  recordTemplateUse: jest.fn(async () => ({})),
-  searchShareTargets: jest.fn(async () => ({ users: [], groups: [] })),
+  recordTemplateUse: vi.fn(async () => ({})),
+  searchShareTargets: vi.fn(async () => ({ users: [], groups: [] })),
 }));
 
 const NOW = '2026-12-01T10:00:00Z';
@@ -76,7 +76,7 @@ describe('filterLibraryItems', () => {
 const fakeCentral = (tab: CentralTab, overrides: Partial<UseBriefCentralReturn> = {}): UseBriefCentralReturn =>
   ({
     tab,
-    setTab: jest.fn(),
+    setTab: vi.fn(),
     myBriefs: [],
     sharedBriefs: [],
     templates: [],
@@ -87,25 +87,25 @@ const fakeCentral = (tab: CentralTab, overrides: Partial<UseBriefCentralReturn> 
     isAdmin: true,
     loading: false,
     error: null,
-    setError: jest.fn(),
-    refresh: jest.fn(),
-    removeBrief: jest.fn(),
-    copyBrief: jest.fn(),
-    saveTemplate: jest.fn(),
-    copyTemplate: jest.fn().mockResolvedValue({ id: 'copy-t', name: `Copy of ${COUNTRY}` } as BriefTemplate),
-    removeTemplate: jest.fn(),
-    setTemplateShareCount: jest.fn(),
-    saveVoice: jest.fn(),
-    copyVoice: jest.fn().mockResolvedValue({ id: 'copy-v', name: `Copy of ${HOUSE}` } as VoiceProfile),
-    removeVoice: jest.fn(),
-    setVoiceShareCount: jest.fn(),
-    refreshVoices: jest.fn().mockResolvedValue(undefined),
+    setError: vi.fn(),
+    refresh: vi.fn(),
+    removeBrief: vi.fn(),
+    copyBrief: vi.fn(),
+    saveTemplate: vi.fn(),
+    copyTemplate: vi.fn().mockResolvedValue({ id: 'copy-t', name: `Copy of ${COUNTRY}` } as BriefTemplate),
+    removeTemplate: vi.fn(),
+    setTemplateShareCount: vi.fn(),
+    saveVoice: vi.fn(),
+    copyVoice: vi.fn().mockResolvedValue({ id: 'copy-v', name: `Copy of ${HOUSE}` } as VoiceProfile),
+    removeVoice: vi.fn(),
+    setVoiceShareCount: vi.fn(),
+    refreshVoices: vi.fn().mockResolvedValue(undefined),
     voiceById: () => null,
     ...overrides,
   }) as unknown as UseBriefCentralReturn;
 
 const show = (central: UseBriefCentralReturn) =>
-  render(<BriefCentral central={central} onOpenBrief={jest.fn()} onCreateBrief={jest.fn()} />);
+  render(<BriefCentral central={central} onOpenBrief={vi.fn()} onCreateBrief={vi.fn()} />);
 
 const card = (title: string): HTMLElement => screen.getByText(title).closest('.bc-card') as HTMLElement;
 
@@ -114,7 +114,7 @@ describe('the administrators’ library tabs', () => {
     const { rerender } = show(fakeCentral('mine', { isAdmin: false }));
     expect(screen.queryByRole('tab', { name: TEMPLATES_TAB })).toBeNull();
     expect(screen.queryByRole('tab', { name: VOICES_TAB })).toBeNull();
-    rerender(<BriefCentral central={fakeCentral('mine')} onOpenBrief={jest.fn()} onCreateBrief={jest.fn()} />);
+    rerender(<BriefCentral central={fakeCentral('mine')} onOpenBrief={vi.fn()} onCreateBrief={vi.fn()} />);
     expect(screen.getByRole('tab', { name: TEMPLATES_TAB })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: VOICES_TAB })).toBeInTheDocument();
   });
@@ -174,7 +174,7 @@ describe('the All Templates (Admin) tab', () => {
 
   test('a failed copy is reported', async () => {
     const central = fakeCentral('allTemplates', {
-      copyTemplate: jest.fn().mockRejectedValue(new Error('Template not found')),
+      copyTemplate: vi.fn().mockRejectedValue(new Error('Template not found')),
     });
     show(central);
     fireEvent.click(within(card(SYNTHESIS)).getByRole('button', { name: /Copy/ }));

@@ -1,6 +1,6 @@
 import { streamAiSummary } from '../utils/aiSummaryStream';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
+vi.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
 
 describe('streamAiSummary request body', () => {
   const originalFetch = global.fetch;
@@ -9,9 +9,9 @@ describe('streamAiSummary request body', () => {
   });
 
   const captureBody = async (temperature?: number | null) => {
-    const fetchMock = jest.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
     global.fetch = fetchMock as unknown as typeof fetch;
-    const handlers = { onPrompt: jest.fn(), onToken: jest.fn(), onDone: jest.fn(), onError: jest.fn() };
+    const handlers = { onPrompt: vi.fn(), onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn() };
     try {
       await streamAiSummary({ apiBaseUrl: '/api', dataSource: 'wfp', query: 'q', results: [], temperature, handlers });
     } catch {

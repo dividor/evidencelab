@@ -1,17 +1,18 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import axios from 'axios';
 import { Pipeline } from '../components/Pipeline';
 
-jest.mock('axios');
-jest.mock('react-plotly.js', () => ({
+vi.mock('axios');
+vi.mock('../components/charts/Plot', () => ({
   __esModule: true,
   default: () => <div data-testid="plot" />,
 }));
 
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+const mockedAxios = axios as Mocked<typeof axios>;
 
-jest.setTimeout(20000);
+vi.setConfig({ testTimeout: 20000 });
 
 const statsResponse = {
   total_documents: 10,

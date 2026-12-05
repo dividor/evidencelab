@@ -4,15 +4,15 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { SearchTabContent } from '../components/app/SearchTabContent';
 import { SearchResult } from '../types/api';
 
-jest.mock('../components/AiSummaryPanel', () => ({
+vi.mock('../components/AiSummaryPanel', () => ({
   AiSummaryPanel: () => <div>AI Summary</div>,
 }));
 
-jest.mock('../components/filters/FiltersPanel', () => ({
+vi.mock('../components/filters/FiltersPanel', () => ({
   FiltersPanel: () => <div>Filters Panel</div>,
 }));
 
-jest.mock('../components/SearchResultsList', () => ({
+vi.mock('../components/SearchResultsList', () => ({
   SearchResultsList: ({ results }: { results: SearchResult[] }) => (
     <div data-testid="results-list">
       {results.map((r) => (
@@ -41,8 +41,8 @@ const buildResult = (overrides: Partial<SearchResult> = {}): SearchResult => ({
 const baseProps = {
   filtersExpanded: false,
   activeFiltersCount: 0,
-  onToggleFiltersExpanded: jest.fn(),
-  onClearFilters: jest.fn(),
+  onToggleFiltersExpanded: vi.fn(),
+  onClearFilters: vi.fn(),
   facets: null,
   selectedFilters: {},
   collapsedFilters: new Set<string>(),
@@ -50,36 +50,36 @@ const baseProps = {
   filterSearchTerms: {},
   titleSearchResults: [],
   facetSearchResults: {},
-  onRemoveFilter: jest.fn(),
-  onToggleFilter: jest.fn(),
-  onFilterSearchTermChange: jest.fn(),
-  onToggleFilterListExpansion: jest.fn(),
-  onFilterValuesChange: jest.fn(),
+  onRemoveFilter: vi.fn(),
+  onToggleFilter: vi.fn(),
+  onFilterSearchTermChange: vi.fn(),
+  onToggleFilterListExpansion: vi.fn(),
+  onFilterValuesChange: vi.fn(),
   searchDenseWeight: 0.8,
-  onSearchDenseWeightChange: jest.fn(),
+  onSearchDenseWeightChange: vi.fn(),
   keywordBoostShortQueries: true,
-  onKeywordBoostChange: jest.fn(),
+  onKeywordBoostChange: vi.fn(),
   semanticHighlighting: true,
-  onSemanticHighlightingChange: jest.fn(),
+  onSemanticHighlightingChange: vi.fn(),
   minScore: 0,
   maxScore: 1,
-  onMinScoreChange: jest.fn(),
+  onMinScoreChange: vi.fn(),
   autoMinScore: false,
-  onAutoMinScoreToggle: jest.fn(),
+  onAutoMinScoreToggle: vi.fn(),
   rerankEnabled: false,
-  onRerankToggle: jest.fn(),
+  onRerankToggle: vi.fn(),
   recencyBoostEnabled: false,
-  onRecencyBoostToggle: jest.fn(),
+  onRecencyBoostToggle: vi.fn(),
   recencyWeight: 0.15,
-  onRecencyWeightChange: jest.fn(),
+  onRecencyWeightChange: vi.fn(),
   recencyScaleDays: 365,
-  onRecencyScaleDaysChange: jest.fn(),
+  onRecencyScaleDaysChange: vi.fn(),
   minChunkSize: 100,
-  onMinChunkSizeChange: jest.fn(),
+  onMinChunkSizeChange: vi.fn(),
   sectionTypes: [] as string[],
-  onSectionTypesChange: jest.fn(),
+  onSectionTypesChange: vi.fn(),
   deduplicateEnabled: false,
-  onDeduplicateToggle: jest.fn(),
+  onDeduplicateToggle: vi.fn(),
   aiSummaryEnabled: false,
   aiSummaryCollapsed: false,
   aiSummaryExpanded: false,
@@ -93,13 +93,13 @@ const baseProps = {
   loading: false,
   query: 'test',
   selectedDoc: null,
-  onResultClick: jest.fn(),
-  onOpenPrompt: jest.fn(),
-  onClosePrompt: jest.fn(),
-  onToggleCollapsed: jest.fn(),
-  onToggleExpanded: jest.fn(),
-  onOpenMetadata: jest.fn(),
-  onLanguageChange: jest.fn(),
+  onResultClick: vi.fn(),
+  onOpenPrompt: vi.fn(),
+  onClosePrompt: vi.fn(),
+  onToggleCollapsed: vi.fn(),
+  onToggleExpanded: vi.fn(),
+  onOpenMetadata: vi.fn(),
+  onLanguageChange: vi.fn(),
   searchId: 0,
 };
 
@@ -134,7 +134,7 @@ describe('SearchTabContent grouped by document', () => {
   });
 
   test('the header checkbox mirrors the setting in both modes and toggles it', () => {
-    const onToggle = jest.fn();
+    const onToggle = vi.fn();
     const flat = render(<SearchTabContent {...baseProps} groupByDocument={false} onGroupByDocumentToggle={onToggle} results={twoDocuments()} />);
     const box = screen.getByRole('checkbox', { name: 'Group by document' });
     expect(box).not.toBeChecked();

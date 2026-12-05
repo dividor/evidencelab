@@ -117,7 +117,7 @@ describe('AssertionMatrix', () => {
 
 
 test('template selection is explicit and uses display names for the grading columns', () => {
-  const change = jest.fn();
+  const change = vi.fn();
   render(<AssertionMatrix capability="brief" cases={cases} value={{columns:[{type:'brief_voice'}],cases:{}}} onChange={change} />);
   expect(screen.getByText('Selected voice and tone profile')).toBeVisible();
   expect(screen.getByRole('checkbox',{name:'alpha'})).not.toBeChecked();

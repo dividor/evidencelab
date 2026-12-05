@@ -1,6 +1,6 @@
 import { streamAiSummary } from '../utils/aiSummaryStream';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
+vi.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
 
 describe('streamAiSummary when the API refuses', () => {
   const originalFetch = global.fetch;
@@ -14,18 +14,18 @@ describe('streamAiSummary when the API refuses', () => {
     body: unknown,
     withOnRefused = false,
   ) => {
-    global.fetch = jest.fn().mockResolvedValue({
+    global.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status,
       statusText,
       json: async () => body,
     }) as unknown as typeof fetch;
     const handlers = {
-      onPrompt: jest.fn(),
-      onToken: jest.fn(),
-      onDone: jest.fn(),
-      onError: jest.fn(),
-      ...(withOnRefused ? { onRefused: jest.fn() } : {}),
+      onPrompt: vi.fn(),
+      onToken: vi.fn(),
+      onDone: vi.fn(),
+      onError: vi.fn(),
+      ...(withOnRefused ? { onRefused: vi.fn() } : {}),
     };
     await streamAiSummary({ apiBaseUrl: '/api', dataSource: 'wfp', query: 'q', results: [], handlers });
     return handlers;

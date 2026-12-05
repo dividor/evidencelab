@@ -1,7 +1,9 @@
+import type { Mock } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import type { RemoteBrief } from '../components/brief/briefTypes';
 import type { SourceReference, SummaryModelConfig } from '../types/api';
+import * as citationsApiMock from '../components/brief/briefCitationsApi';
 import { useBrief } from '../components/brief/useBrief';
 
 /**
@@ -13,7 +15,7 @@ import { useBrief } from '../components/brief/useBrief';
  * opening a shared brief. The highlights are still shown, just not stored.
  */
 
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
   API_KEY: undefined,
@@ -21,14 +23,14 @@ jest.mock('../config', () => ({
   SEARCH_SEMANTIC_HIGHLIGHTS: true,
   SEMANTIC_HIGHLIGHT_THRESHOLD: 0.5,
 }));
-jest.mock('axios', () => ({
+vi.mock('axios', () => ({
   __esModule: true,
-  default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 // The citation API double, with highlight stores logged (plain functions:
-// CRA's jest config resets jest.fn implementations before each test).
-jest.mock('../components/brief/briefCitationsApi', () => {
-  const api = require('./helpers/fakeBriefCitations').fakeCitationsApi();
+// every mock is reset before each test, by mockReset in vitest.config.ts).
+vi.mock('../components/brief/briefCitationsApi', async () => {
+  const api = (await import('./helpers/fakeBriefCitations')).fakeCitationsApi();
   const highlightStores: string[] = [];
   return {
     ...api,
@@ -40,28 +42,28 @@ jest.mock('../components/brief/briefCitationsApi', () => {
   };
 });
 // The highlighter calls a model; here every cited source gets one match.
-jest.mock('../components/brief/briefHighlights', () => {
+vi.mock('../components/brief/briefHighlights', async () => {
   const matched = (source: { text?: string }) => ({
     ...source,
     claimMatches: [{ claim: 'cash helped', matches: [{ start: 0, end: 7 }] }],
   });
   return {
-    ...jest.requireActual('../components/brief/briefHighlights'),
+    ...(await vi.importActual('../components/brief/briefHighlights')),
     highlightOneSource: async ({ source }: { source: { text?: string } }) => matched(source),
     highlightSectionSources: async ({ sources }: { sources: Array<{ text?: string }> }) =>
       sources.map(matched),
   };
 });
 
-const mockGetBrief = jest.fn();
-jest.mock('../components/brief/briefCentralApi', () => ({
+const mockGetBrief = vi.fn();
+vi.mock('../components/brief/briefCentralApi', () => ({
   __esModule: true,
-  createBrief: jest.fn(),
-  updateBrief: jest.fn(),
+  createBrief: vi.fn(),
+  updateBrief: vi.fn(),
   getBrief: (...args: unknown[]) => mockGetBrief(...args),
-  // A plain function: CRA resets jest.fn implementations before each test.
+  // A plain function: every mock is reset before each test.
   listMyBriefs: async () => [],
-  deleteBriefRemote: jest.fn(),
+  deleteBriefRemote: vi.fn(),
 }));
 
 const SOURCE: SourceReference = {
@@ -81,16 +83,18 @@ const MODEL: SummaryModelConfig = {
   chunk_tokens_ratio: 0.5,
 };
 
+const EVIDENCE_BRIEF = 'Evidence brief';
+
 const brief = (canEdit: boolean): RemoteBrief => ({
   id: 'B',
   user_id: canEdit ? 'u-1' : 'owner-1',
-  title: 'Evidence brief',
+  title: EVIDENCE_BRIEF,
   query: 'cash',
   data_source: 'wfp',
   voice_profile_id: null,
   content: {
     id: 'B',
-    title: 'Evidence brief',
+    title: EVIDENCE_BRIEF,
     query: 'cash',
     date: 1,
     sectionCount: 1,
@@ -118,8 +122,7 @@ const brief = (canEdit: boolean): RemoteBrief => ({
 });
 
 const highlightStores = (): string[] =>
-  (jest.requireMock('../components/brief/briefCitationsApi') as { highlightStores: string[] })
-    .highlightStores;
+  (citationsApiMock as unknown as { highlightStores: string[] }).highlightStores;
 
 const openAndHighlight = async (canEdit: boolean) => {
   mockGetBrief.mockImplementation(async () => brief(canEdit));
@@ -135,7 +138,7 @@ const openAndHighlight = async (canEdit: boolean) => {
   await act(async () => {
     hook.result.current.openBriefById('B');
   });
-  await waitFor(() => expect(hook.result.current.briefTitle).toBe('Evidence brief'));
+  await waitFor(() => expect(hook.result.current.briefTitle).toBe(EVIDENCE_BRIEF));
   // Opening the citation's hover card highlights its excerpt.
   await act(async () => {
     hook.result.current.requestSourceHighlight('B-s1', 'c1');
@@ -146,8 +149,8 @@ const openAndHighlight = async (canEdit: boolean) => {
 
 beforeEach(() => {
   highlightStores().length = 0;
-  (axios.get as jest.Mock).mockResolvedValue({ data: [] });
-  (axios.post as jest.Mock).mockResolvedValue({ data: {} });
+  (axios.get as Mock).mockResolvedValue({ data: [] });
+  (axios.post as Mock).mockResolvedValue({ data: {} });
 });
 
 test('a brief shared with the user shows highlights but never stores them', async () => {
