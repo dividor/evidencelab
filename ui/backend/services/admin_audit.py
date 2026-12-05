@@ -12,6 +12,8 @@ the request came from, and what changed in ``details``. Event names:
   ``document_reprocess_started``, ``document_toc_reprocess_started``.
 * Downloads: ``activity_exported``, ``ratings_exported``,
   ``llm_usage_exported``, ``brief_check_exported``.
+* API keys: ``api_key_created``, ``api_key_deleted`` (label and the
+  key's displayed prefix, never the key).
 """
 
 from typing import Any, Optional
