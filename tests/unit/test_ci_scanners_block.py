@@ -14,6 +14,7 @@ fail if any of that comes back.
 import fnmatch
 import os
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -267,3 +268,31 @@ def test_bandit_when_read_then_pre_commit_skips_no_check_or_file():
     assert hook["args"] == ["-ll", "--ignore-nosec"]
     assert "exclude" not in hook
     assert "files" not in hook
+
+
+def test_gitleaks_when_read_then_ci_runs_the_default_rules_with_no_allowlist():
+    # Until December 2026 gitleaks.toml held only an allowlist, so CI's
+    # Gitleaks step loaded no rules and could never fail.
+    step = STEPS["Run Gitleaks"]
+    _assert_step_can_fail(step)
+    config_file = ROOT / step["env"]["GITLEAKS_CONFIG"]
+    config = tomllib.loads(config_file.read_text())
+    assert config["extend"]["useDefault"] is True
+    assert "allowlist" not in config and "allowlists" not in config
+    assert "rules" not in config
+
+
+def test_gitleaks_when_read_then_ignored_findings_are_single_fingerprints():
+    # Known non-secrets are recorded one finding at a time: file:rule:line,
+    # or commit:file:rule:line for a past commit. Never a folder or pattern.
+    entries = [
+        line
+        for line in (ROOT / ".gitleaksignore").read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    assert entries
+    for entry in entries:
+        parts = entry.split(":")
+        assert len(parts) in (3, 4), entry
+        assert parts[-1].isdigit(), entry
+        assert "*" not in entry, entry

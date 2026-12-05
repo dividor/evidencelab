@@ -100,7 +100,7 @@ python scripts/quality/code_metrics.py --fail-on-bad --skip-js-cognitive
 docker compose exec -T pipeline alembic upgrade head
 
 # Security scans
-bandit -r pipeline/ ui/backend/ -lll --exclude tests,node_modules,.venv
+bandit -r pipeline/ ui/backend/ mcp_server/ a2a_server/ scripts/ -ll   # what CI runs: fails on medium and above
 pip-audit -r requirements.txt --desc on
 cd ui/frontend && npm audit --audit-level=high
 

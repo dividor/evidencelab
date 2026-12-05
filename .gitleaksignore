@@ -7,3 +7,18 @@
 # The line number moves if entries are added above it in the baseline;
 # update this entry then.
 .secrets.baseline:generic-api-key:134
+
+# Past commits. Each line is one finding in one commit (commit:file:rule:line).
+# docs/admin/api-keys.md: the curl examples use the placeholder "your-api-key".
+12fe27c7aeb351a800434ddab63889660c608e6b:docs/admin/api-keys.md:curl-auth-header:83
+753bfd09d9c98b78f10fb25b59b0b02f751677d8:docs/admin/api-keys.md:curl-auth-header:54
+753bfd09d9c98b78f10fb25b59b0b02f751677d8:docs/admin/api-keys.md:curl-auth-header:60
+753bfd09d9c98b78f10fb25b59b0b02f751677d8:docs/admin/api-keys.md:curl-auth-header:67
+f56c0a1d09aa87a2119047847a973c52f7e0b7d5:docs/admin/api-keys.md:curl-auth-header:58
+# Test values: a URL with "api:8000", a test-only key constant, and the
+# deliberately wrong key "invalid-key-xyz-000".
+18a2508a018366d686794770acb411309de781cc:tests/unit/test_saved_brief.py:generic-api-key:94
+c65aaf473de43615257fdfb61ff29e4b8e775e1a:tests/unit/test_api_auth.py:generic-api-key:633
+6e6fd47e0405473e4365f6cd1c8da63c96e799ef:tests/integration/test_a2a_integration.py:generic-api-key:203
+# The first commit's indexer passed a tokenizer object by name; no secret.
+447f3ac7cb2b1c1129beea779ba20453587ef470:pipeline/processors/indexing/indexer.py:generic-api-key:230
