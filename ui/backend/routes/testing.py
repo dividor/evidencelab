@@ -64,6 +64,7 @@ from ui.backend.schemas.testing import (
 )
 from ui.backend.services import brief_check_reads, brief_check_runs
 from ui.backend.services import brief_version_store as versions
+from ui.backend.services.admin_audit import record_admin_change
 from ui.backend.services.ai_daily_limit import require_ai_allowance
 from ui.backend.services.brief_citation_model import BriefCitationError
 from ui.backend.services.brief_claim_records import check_rows, uses_claim_records
@@ -857,6 +858,13 @@ async def export_brief_check(
     """The review workbook (Flagged / All judgements / Summary), as the
     notebook writes it."""
     check = await _get_check(session, check_id, admin)
+    await record_admin_change(
+        "brief_check_exported",
+        admin,
+        request,
+        check_id=check_id,
+        brief_id=check.brief_id,
+    )
     await session.refresh(check, attribute_names=["passages", "section_results"])
     if uses_claim_records(check):
         await brief_check_reads.stored_quote_checks(session, check)

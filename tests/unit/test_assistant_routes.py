@@ -328,6 +328,7 @@ class TestStreamAssistantChat:
         mock_stream.return_value = mock_gen()
 
         from ui.backend.routes.assistant import stream_assistant_chat
+        from ui.backend.utils.errors import STREAM_FAILED_DETAIL
 
         request = _make_request(path="/assistant/chat/stream")
         body = AssistantChatRequest(query="test")
@@ -343,10 +344,12 @@ class TestStreamAssistantChat:
         async for chunk in response.body_iterator:
             chunks.append(chunk)
 
-        # Last event should be an error
+        # Last event is an error with a fixed message: the raw text can name
+        # servers, deployments or SQL, so it goes to the log only.
         last_data = json.loads(chunks[-1][len("data: ") : -2])
         assert last_data["type"] == "error"
-        assert "LLM failed" in last_data["error"]
+        assert last_data["error"] == STREAM_FAILED_DETAIL
+        assert "LLM failed" not in last_data["error"]
 
 
 class TestSSEEventTypes:

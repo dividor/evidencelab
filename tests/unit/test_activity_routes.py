@@ -5,10 +5,11 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 
+from ui.backend.routes import activity as activity_routes
 from ui.backend.routes.activity import (
     _SORT_COL_MAP,
     _activity_to_read,
@@ -803,6 +804,10 @@ class TestUsageOnlyRowsHidden:
     @pytest.mark.asyncio
     async def test_export_when_asked_then_reads_no_highlight_rows(self):
         session = _RecordingSession()
-        await export_activity(admin=_make_user(), session=session)
+        admin = _make_user()
+        request = MagicMock()
+        with patch.object(activity_routes, "record_admin_change", AsyncMock()) as audit:
+            await export_activity(request=request, admin=admin, session=session)
         (exported,) = session.sql()
         assert _LEAVES_OUT_HIGHLIGHT in exported
+        audit.assert_awaited_once_with("activity_exported", admin, request)

@@ -8,7 +8,6 @@ interface ApiKeyItem {
   id: string;
   label: string;
   key_prefix: string;
-  key_value: string | null;
   is_active: boolean;
   created_at: string;
   created_by_email: string | null;
@@ -23,6 +22,9 @@ const MASK = '••••••••••••••••••••••
 
 const ApiKeyManager: React.FC = () => {
   const [currentKey, setCurrentKey] = useState<ApiKeyItem | null>(null);
+  // The full key exists only in the answer to Generate: the server keeps a
+  // hash, so it cannot be shown again after this screen is left.
+  const [newKey, setNewKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [generating, setGenerating] = useState(false);
@@ -54,11 +56,8 @@ const ApiKeyManager: React.FC = () => {
         await axios.delete(`${API_BASE_URL}/api-keys/${currentKey.id}`);
       }
       const resp = await axios.post<CreatedKey>(`${API_BASE_URL}/api-keys/`, { label: 'API Key' });
-      // Merge the returned full key into the fetched record
+      setNewKey(resp.data.key);
       await fetchKey();
-      // key_value will now be in currentKey after fetchKey resolves,
-      // but we can also set it immediately from the creation response
-      setCurrentKey((prev) => prev ? { ...prev, key_value: resp.data.key } : prev);
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Failed to generate API key');
     } finally {
@@ -67,10 +66,9 @@ const ApiKeyManager: React.FC = () => {
   };
 
   const handleCopy = async () => {
-    const value = currentKey?.key_value || '';
-    if (!value) return;
+    if (!newKey) return;
     try {
-      await navigator.clipboard.writeText(value);
+      await navigator.clipboard.writeText(newKey);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -80,7 +78,7 @@ const ApiKeyManager: React.FC = () => {
 
   if (loading) return <WanderingSpinner label="Loading API keys" />;
 
-  const fullKey = currentKey?.key_value || null;
+  const fullKey = newKey;
   const displayValue = fullKey || (currentKey ? `${currentKey.key_prefix}${MASK}` : '');
 
   return (

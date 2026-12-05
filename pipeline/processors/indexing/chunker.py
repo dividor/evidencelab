@@ -45,6 +45,9 @@ logger = logging.getLogger(__name__)
 
 # Configuration
 PAGE_HEIGHT = 842  # Standard PDF page height in points
+# A table cell holding only a number, year, percentage or date: "2021",
+# "0,465", "45%", "2021/2", "(12)".
+_NUMBER_ONLY = re.compile(r"[\d\s.,/%()+-]+")
 
 
 # Item labels that hold no running text of their own.
@@ -800,21 +803,31 @@ class Chunker:
         return None
 
     def _table_matches_chunk(self, table_item: Any, chunk_text: str) -> bool:
+        """True when the chunk's text holds the table: at least two of the
+        table's distinctive cells, and at least half of them.
+
+        Counting any two cells, a year found in two cells or two acronyms from
+        a long list was enough, and one report's indicators table was copied
+        into 70 of its chunks.
+        """
         if not (hasattr(table_item, "data") and hasattr(table_item.data, "grid")):
             return False
-        matches = self._count_table_matches(table_item.data.grid, chunk_text)
-        return matches >= 2
+        cells = self._distinctive_cells(table_item.data.grid)
+        present = sum(1 for text in cells if text in chunk_text)
+        return present >= 2 and present * 2 >= len(cells)
 
-    def _count_table_matches(self, grid: Any, chunk_text: str) -> int:
-        matches = 0
-        for row in grid[:5]:
-            for cell in row[:3]:
-                if hasattr(cell, "text") and cell.text and len(cell.text) > 3:
-                    if cell.text in chunk_text:
-                        matches += 1
-                        if matches >= 2:
-                            return matches
-        return matches
+    def _distinctive_cells(self, grid: Any) -> Set[str]:
+        """The texts of the cells in the table's first 5 rows and 3 columns
+        that could identify it: longer than 3 characters and not just a number,
+        year or percentage. A text repeated in several cells counts once."""
+        return {
+            cell.text
+            for row in grid[:5]
+            for cell in row[:3]
+            if getattr(cell, "text", None)
+            and len(cell.text) > 3
+            and not _NUMBER_ONLY.fullmatch(cell.text)
+        }
 
     def _decorate_table_data(
         self,

@@ -339,6 +339,10 @@ Each datasource is a named entry under `datasources`. The key is a human-readabl
 | `metadata_panel_fields` | object | Fields shown in the document metadata panel |
 | `pipeline` | object | Processing pipeline configuration (see below) |
 
+#### Which data source a request uses when it names none
+
+Most requests name their data source. When one doesn't, such as an MCP or A2A client that leaves it out, Evidence Lab uses the deployment's only data source. With several data sources, set `DEFAULT_DATA_SOURCE` in `.env` to the `data_subdir` of the one to use (for example `DEFAULT_DATA_SOURCE=uneg`). Without it, such a request is refused with a 400 that lists the valid sources. The setting does not give anyone access: a signed-in user still needs a group that grants the source.
+
 #### Field Mapping
 
 The `field_mapping` object is how you tell Evidence Lab which fields in your source metadata correspond to its internal schema. The left side is Evidence Lab's field name, the right side is your metadata's field name.
