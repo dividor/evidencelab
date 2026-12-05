@@ -12,6 +12,7 @@ const ADMIN_ARTICLES = 'Admin articles';
 const DATA_SOURCES = 'Data sources';
 const SECTION_LENGTH = 'Section length';
 const ON_THIS_PAGE = 'On this page';
+const ADMIN_URL = '/?tab=docs&section=admin';
 const MANIFEST = {
   title: 'Evidence Lab Documentation',
   tree: [
@@ -123,8 +124,29 @@ describe('DocsPage', () => {
     expect(await screen.findByRole('heading', { name: 'Search' })).toBeInTheDocument();
   });
 
+  test('the folder holding the open article is never shown collapsed', async () => {
+    setDocsUrl(ADMIN_URL);
+    // Record the Admin folder each time the page changes, so a moment when it is
+    // drawn collapsed is caught even if it opens right after.
+    const expanded: string[] = [];
+    const observer = new MutationObserver(() => {
+      const header = Array.from(document.querySelectorAll('.docs-nav-folder-header'))
+        .find(button => button.textContent?.includes('Admin'));
+      if (header) expanded.push(header.getAttribute('aria-expanded') ?? '');
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+
+    render(<DocsPage />);
+    const sidebar = await screen.findByRole('navigation', { name: ADMIN_ARTICLES });
+    await within(sidebar).findByRole('button', { name: PIPELINE_TITLE });
+    observer.disconnect();
+
+    expect(expanded.length).toBeGreaterThan(0);
+    expect(expanded.every(value => value === 'true')).toBe(true);
+  });
+
   test('opens Admin and switches back to Docs while the viewer stays mounted', async () => {
-    setDocsUrl('/?tab=docs&section=admin');
+    setDocsUrl(ADMIN_URL);
     render(<DocsPage />);
 
     const sidebar = await screen.findByRole('navigation', { name: ADMIN_ARTICLES });
@@ -153,7 +175,7 @@ describe('DocsPage', () => {
     expect(within(docs).queryByRole('button', { name: PIPELINE_TITLE })).toBeNull();
     expect(fetchDocs).not.toHaveBeenCalledWith(expect.stringContaining('/docs/admin/'), expect.anything());
 
-    setDocsUrl('/?tab=docs&section=admin');
+    setDocsUrl(ADMIN_URL);
     fireEvent.change(await screen.findByRole('searchbox', { name: 'Search admin docs' }), {
       target: { value: 'term in both guides' },
     });

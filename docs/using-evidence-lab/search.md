@@ -141,4 +141,5 @@ Evidence Lab supports searching across languages. You can:
 
 - **Search in one language, find results in another** — the semantic search engine understands meaning across languages, so a query in English can surface relevant French, Spanish, or Arabic documents.
 - **Translate results** — use the language dropdown on any result card or the AI summary to translate content on the fly.
+- **If a translation fails**, the card or summary says "Translation failed. Please try again." and keeps the original text. Choose the language again to retry.
 - **Semantic highlighting works cross-lingually** — even when your query language differs from the document language, relevant phrases are still highlighted in the results.

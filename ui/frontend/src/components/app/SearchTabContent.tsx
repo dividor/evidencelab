@@ -107,6 +107,7 @@ interface SearchTabContentProps {
   aiSummaryTranslatedText?: string | null;
   aiSummaryTranslatingLang?: string | null;
   aiSummaryTranslatedLang?: string | null;
+  aiSummaryTranslationError?: string | null;
   onAiSummaryLanguageChange?: (newLang: string) => void;
   searchId: string;
   aiDrilldownStackDepth?: number;
@@ -430,6 +431,7 @@ export const SearchTabContent: React.FC<SearchTabContentProps> = ({
   aiSummaryTranslatedText,
   aiSummaryTranslatingLang,
   aiSummaryTranslatedLang,
+  aiSummaryTranslationError,
   onAiSummaryLanguageChange,
   searchId,
   aiDrilldownStackDepth,
@@ -826,6 +828,7 @@ export const SearchTabContent: React.FC<SearchTabContentProps> = ({
             translatedLang={aiSummaryTranslatedLang}
             isTranslating={!!aiSummaryTranslatingLang}
             translatingLang={aiSummaryTranslatingLang}
+            translationError={aiSummaryTranslationError}
             onLanguageChange={onAiSummaryLanguageChange}
             onToggleCollapsed={onToggleCollapsed}
             onToggleExpanded={onToggleExpanded}

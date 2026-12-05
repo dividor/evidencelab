@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom';
 import axios from 'axios';
 import * as XLSX from 'xlsx-js-style';
 import API_BASE_URL, {
-  API_KEY,
   HEATMAP_CELL_LIMIT,
   SEARCH_SEMANTIC_HIGHLIGHTS,
   SEMANTIC_HIGHLIGHT_THRESHOLD,
@@ -32,11 +31,7 @@ import { generateUUID } from '../../utils/uuid';
 import { cellModalRowHeading, resolveResultUrl } from './heatmapHelpers';
 import { canRate } from '../../utils/ratingAccess';
 import { escapeFilterValue, joinFilterValues, splitFilterValues } from '../../utils/filterValues';
-
-const getCsrfToken = (): string | null => {
-  const match = document.cookie.match(/(?:^|;\s*)evidencelab_csrf=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : null;
-};
+import { requestTranslation, translationErrorMessage } from '../../utils/translation';
 
 // Top N% of score range to display (0.2 = show only top 20%)
 const HEATMAP_SCORE_PERCENTILE = 0.2;
@@ -1084,25 +1079,6 @@ const HeatmapGridContent = ({
   );
 };
 
-const translateWithFallback = async (text: string, newLang: string, label: string) => {
-  try {
-    const csrfToken = getCsrfToken();
-    const resp = await fetch(`${API_BASE_URL}/translate`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', ...(API_KEY ? { 'X-API-Key': API_KEY } : {}), ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) },
-      body: JSON.stringify({ text, target_language: newLang }),
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      return data.translated_text;
-    }
-  } catch (error) {
-    console.error(`Heatmap ${label} translation failed`, error);
-  }
-  return text;
-};
-
 const getChunkTextForTranslation = (result: SearchResult) => {
   if (result.chunk_elements && result.chunk_elements.length > 0) {
     return result.chunk_elements
@@ -1118,7 +1094,7 @@ const translateHeadings = async (headings: string[] | undefined, newLang: string
     return undefined;
   }
   const headingsText = headings.join(' > ');
-  return translateWithFallback(headingsText, newLang, 'headings');
+  return requestTranslation(headingsText, newLang);
 };
 
 const getTranslatedSemanticMatches = async (
@@ -2840,6 +2816,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
             translated_title: undefined,
             translated_headings_display: undefined,
             translated_language: undefined,
+            translation_error: undefined,
             highlightedText: undefined,
           };
         });
@@ -2854,17 +2831,22 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
         if (r.chunk_id !== result.chunk_id) {
           return r;
         }
-        return { ...r, translated_language: newLang, is_translating: true };
+        return {
+          ...r,
+          translated_language: newLang,
+          translation_error: undefined,
+          is_translating: true,
+        };
       });
 
       try {
         const textToTranslate = getChunkTextForTranslation(result);
         const queryToTranslate = activeQuery.trim() ? activeQuery : '';
         const [translatedTitle, translatedText, translatedQuery] = await Promise.all([
-          translateWithFallback(result.title, newLang, 'title'),
-          translateWithFallback(textToTranslate, newLang, 'text'),
+          requestTranslation(result.title, newLang),
+          requestTranslation(textToTranslate, newLang),
           queryToTranslate
-            ? translateWithFallback(queryToTranslate, newLang, 'query')
+            ? requestTranslation(queryToTranslate, newLang)
             : Promise.resolve(queryToTranslate),
         ]);
         const translatedHeadings = await translateHeadings(result.headings, newLang);
@@ -2894,7 +2876,12 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
           if (r.chunk_id !== result.chunk_id) {
             return r;
           }
-          return { ...r, translated_language: undefined, is_translating: false };
+          return {
+            ...r,
+            translated_language: undefined,
+            translation_error: translationErrorMessage(error),
+            is_translating: false,
+          };
         });
       }
     },

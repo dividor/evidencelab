@@ -24,6 +24,12 @@ EXEMPT_PATHS = (
     "/api-keys",
 )
 
+# The shared helper in ui/frontend/src/utils/requestHeaders.ts that builds a
+# fetch request's headers. test_json_request_headers_helper_sets_api_key
+# checks that it really adds X-API-Key, so a call that uses it has the key.
+HEADERS_HELPER = "jsonRequestHeaders()"
+HEADERS_HELPER_FILE = SRC_DIR / "utils" / "requestHeaders.ts"
+
 
 def _find_fetch_calls_missing_credentials():
     """Return list of (file, line_number, line) for fetch calls without credentials."""
@@ -61,7 +67,7 @@ def _find_fetch_calls_missing_api_key():
                 # Look in surrounding context (headers may be built above)
                 start = max(0, i - 10)
                 block = "\n".join(lines[start : i + 8])
-                if "X-API-Key" not in block:
+                if "X-API-Key" not in block and HEADERS_HELPER not in block:
                     issues.append((str(ts_file), i + 1, line.strip()))
     return issues
 
@@ -84,3 +90,11 @@ def test_all_api_fetch_calls_include_api_key():
         for path, lineno, line in issues:
             msg += f"  {path}:{lineno}: {line}\n"
         pytest.fail(msg)
+
+
+def test_json_request_headers_helper_sets_api_key():
+    """The shared header helper adds X-API-Key, so the scan above may count a
+    fetch that uses it as sending the key."""
+    source = HEADERS_HELPER_FILE.read_text()
+    assert "export const jsonRequestHeaders" in source
+    assert "headers['X-API-Key'] = API_KEY" in source

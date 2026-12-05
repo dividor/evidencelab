@@ -16,6 +16,8 @@ from ui.backend.services.translation_providers import (
     LlmTranslationProvider,
     TranslationConfigError,
     TranslationDisabledError,
+    TranslationError,
+    TranslationFailedError,
     TranslationProvider,
 )
 from ui.backend.services.translation_service import (
@@ -41,10 +43,41 @@ class RecordingProvider(TranslationProvider):
 
 
 class FailingProvider(TranslationProvider):
+    """Raises on the request numbered ``fail_on`` (1-based), else echoes."""
+
     name = "failing"
 
+    def __init__(self, fail_on: int = 1, limit: int = DEFAULT_REQUEST_CHAR_LIMIT):
+        self.calls = 0
+        self._fail_on = fail_on
+        self.max_request_chars = limit
+
     def translate(self, text: str, source: str, target: str) -> str:
-        raise RuntimeError("Translation service down")
+        self.calls += 1
+        if self.calls == self._fail_on:
+            raise TranslationError("Google Translate refused: too many requests")
+        return text
+
+
+class EmptyReplyProvider(TranslationProvider):
+    """Answers request number ``empty_on`` (1-based) with ``reply``, else echoes."""
+
+    name = "empty"
+
+    def __init__(
+        self,
+        reply: str = "",
+        empty_on: int = 1,
+        limit: int = DEFAULT_REQUEST_CHAR_LIMIT,
+    ):
+        self.calls = 0
+        self._reply = reply
+        self._empty_on = empty_on
+        self.max_request_chars = limit
+
+    def translate(self, text: str, source: str, target: str) -> str:
+        self.calls += 1
+        return self._reply if self.calls == self._empty_on else text
 
 
 @pytest.mark.unit
@@ -75,12 +108,98 @@ async def test_translate_text_protects_references_and_newlines():
     assert result == "Bonjour [123] le monde.\n\nC'est un test.\nMerci."
 
 
+_LONG_PARAGRAPH = (
+    "The evaluation found significant improvements in enrolment and retention "
+    "for girls in rural districts [1]. Funding constraints limited scale-up [2]."
+)
+_LONG_TEXT = "\n\n".join([_LONG_PARAGRAPH] * 40)
+
+
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_translate_text_returns_original_when_provider_fails():
-    result = await translate_text("Hello world", "french", provider=FailingProvider())
+async def test_translate_text_when_provider_raises_then_translation_failed():
+    """A provider error fails the translation; the English text is never
+    returned in its place."""
+    with pytest.raises(TranslationFailedError, match="too many requests") as exc:
+        await translate_text("Hello world", "french", provider=FailingProvider())
 
-    assert result == "Hello world"
+    assert isinstance(exc.value.__cause__, TranslationError)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_translate_text_when_provider_raises_any_error_then_translation_failed():
+    """Errors that are not TranslationError (a timeout, an LLM error) fail the
+    same way, with the original error chained for the log."""
+
+    class TimeoutProvider(TranslationProvider):
+        name = "timeout"
+
+        def translate(self, text: str, source: str, target: str) -> str:
+            raise TimeoutError("read timed out")
+
+    with pytest.raises(TranslationFailedError, match="timeout") as exc:
+        await translate_text("Hello world", "french", provider=TimeoutProvider())
+
+    assert isinstance(exc.value.__cause__, TimeoutError)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_translate_text_when_a_later_chunk_fails_then_translation_failed():
+    """A long text fails as a whole when any one of its chunks fails, instead
+    of mixing translated and English paragraphs."""
+    provider = FailingProvider(fail_on=2)
+
+    with pytest.raises(TranslationFailedError):
+        await translate_text(_LONG_TEXT, "french", "en", provider=provider)
+
+    assert provider.calls >= 2
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", ["", "   "])
+async def test_translate_text_when_provider_returns_empty_then_translation_failed(
+    reply,
+):
+    provider = EmptyReplyProvider(reply=reply)
+
+    with pytest.raises(TranslationFailedError, match="returned no text"):
+        await translate_text("Hello world", "french", provider=provider)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_translate_text_when_a_paragraph_chunk_is_empty_then_translation_failed():
+    provider = EmptyReplyProvider(empty_on=2)
+
+    with pytest.raises(TranslationFailedError, match="returned no text"):
+        await translate_text(_LONG_TEXT, "french", "en", provider=provider)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_translate_text_when_a_sentence_chunk_is_empty_then_translation_failed():
+    """The oversized-paragraph path (split on sentences) checks every piece."""
+    sentence = "This is a sentence about programme outcomes. "
+    one_paragraph = (sentence * 10).strip()
+    provider = EmptyReplyProvider(empty_on=2, limit=120)
+
+    with pytest.raises(TranslationFailedError, match="returned no text"):
+        await translate_text(one_paragraph, "french", "en", provider=provider)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_translate_text_when_a_word_chunk_is_empty_then_translation_failed():
+    """The last-resort path (one sentence longer than the cap, packed on
+    words) checks every piece too."""
+    one_sentence = " ".join(["word"] * 60)
+    provider = EmptyReplyProvider(empty_on=2, limit=40)
+
+    with pytest.raises(TranslationFailedError, match="returned no text"):
+        await translate_text(one_sentence, "french", "en", provider=provider)
 
 
 @pytest.mark.unit
@@ -193,8 +312,8 @@ async def test_chunking_honours_a_provider_specific_cap():
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_disabled_provider_propagates(monkeypatch):
-    """``TRANSLATION_PROVIDER=off`` is a deployment decision, not a flaky
-    endpoint, so it must not be swallowed into 'return the original text'."""
+    """``TRANSLATION_PROVIDER=off`` is a deployment decision, reported as
+    disabled (501), not as a failed translation (502)."""
     from ui.backend.services import translation_providers
 
     monkeypatch.setenv("TRANSLATION_PROVIDER", "off")

@@ -6,7 +6,6 @@ import './App.css';
 import './custom-theme.css';
 import API_BASE_URL, {
   AI_SUMMARY_ON,
-  API_KEY,
   SEARCH_SEMANTIC_HIGHLIGHTS,
   SEMANTIC_HIGHLIGHT_THRESHOLD,
   SEARCH_RESULTS_PAGE_SIZE,
@@ -28,6 +27,7 @@ import {
   DrilldownNode,
 } from './types/api';
 import { useDrilldownTree, AiSummarySnapshot } from './hooks/useDrilldownTree';
+import { requestTranslation, translationErrorMessage } from './utils/translation';
 import { Documents } from './components/Documents';
 import { Stats } from './components/Stats';
 import { Pipeline, Processing } from './components/Pipeline';
@@ -87,11 +87,6 @@ const LoadResearchModalWrapper: React.FC<{
 }> = ({ show, onClose, onLoad }) => {
   if (!show) return null;
   return <SavedResearchModal onClose={onClose} onLoadResearch={onLoad} />;
-};
-
-const getCsrfToken = (): string | null => {
-  const match = document.cookie.match(/(?:^|;\s*)evidencelab_csrf=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : null;
 };
 
 // Type for datasource configuration
@@ -161,25 +156,6 @@ const buildSearchErrorMessage = (error: any): string => {
   return 'Search failed. Make sure the backend is running.';
 };
 
-const translateViaApi = async (text: string, targetLanguage: string, sourceLanguage?: string): Promise<string | null> => {
-  try {
-    const csrfToken = getCsrfToken();
-    const resp = await fetch(`${API_BASE_URL}/translate`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', ...(API_KEY ? { 'X-API-Key': API_KEY } : {}), ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) },
-      body: JSON.stringify({ text, target_language: targetLanguage, source_language: sourceLanguage })
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      return data.translated_text;
-    }
-  } catch (e) {
-    console.error('Translation failed', e);
-  }
-  return null;
-};
-
 const buildChunkTextForTranslation = (result: SearchResult): string => {
   if (result.chunk_elements && result.chunk_elements.length > 0) {
     return result.chunk_elements
@@ -198,8 +174,7 @@ const translateHeadings = async (
   if (!headings.length) {
     return undefined;
   }
-  const translated = await translateViaApi(headings.join(' > '), targetLanguage, sourceLanguage);
-  return translated ?? undefined;
+  return requestTranslation(headings.join(' > '), targetLanguage, sourceLanguage);
 };
 
 const updateResultsForChunk = (
@@ -222,6 +197,7 @@ const resetTranslationState = (
     translated_title: undefined,
     translated_headings_display: undefined,
     translated_language: undefined,
+    translation_error: undefined,
     highlightedText: undefined
   }));
 };
@@ -234,17 +210,20 @@ const setTranslationInProgress = (
   updateResultsForChunk(setResults, chunkId, (r) => ({
     ...r,
     translated_language: newLang,
+    translation_error: undefined,
     is_translating: true
   }));
 };
 
 const applyTranslationError = (
   setResults: React.Dispatch<React.SetStateAction<SearchResult[]>>,
-  chunkId: string
+  chunkId: string,
+  message: string
 ) => {
   updateResultsForChunk(setResults, chunkId, (r) => ({
     ...r,
     translated_language: undefined,
+    translation_error: message,
     is_translating: false
   }));
 };
@@ -253,15 +232,15 @@ const applyTranslationResult = (
   setResults: React.Dispatch<React.SetStateAction<SearchResult[]>>,
   result: SearchResult,
   newLang: string,
-  translatedTitle: string | null,
-  translatedText: string | null,
+  translatedTitle: string,
+  translatedText: string,
   translatedHeadings: string | undefined,
   translatedSemanticMatches: TextMatch[] | undefined
 ) => {
   updateResultsForChunk(setResults, result.chunk_id, (r) => ({
     ...r,
-    translated_title: translatedTitle ?? result.title,
-    translated_snippet: translatedText ?? result.text,
+    translated_title: translatedTitle,
+    translated_snippet: translatedText,
     translated_headings_display: translatedHeadings,
     translated_language: newLang,
     translatedSemanticMatches,
@@ -272,26 +251,20 @@ const applyTranslationResult = (
 const computeTranslatedSemanticMatches = async ({
   translatedText,
   translatedQuery,
-  originalText,
   originalQuery,
   semanticHighlightModelConfig,
 }: {
-  translatedText: string | null;
+  translatedText: string;
   translatedQuery: string | null;
-  originalText: string;
   originalQuery: string;
   semanticHighlightModelConfig: SummaryModelConfig | null;
 }): Promise<TextMatch[] | undefined> => {
-  if (!SEARCH_SEMANTIC_HIGHLIGHTS) {
-    return undefined;
-  }
-  const textForHighlight = translatedText ?? originalText;
-  if (!textForHighlight) {
+  if (!SEARCH_SEMANTIC_HIGHLIGHTS || !translatedText) {
     return undefined;
   }
   try {
     return await findSemanticMatches(
-      textForHighlight,
+      translatedText,
       translatedQuery ?? originalQuery,
       SEMANTIC_HIGHLIGHT_THRESHOLD,
       semanticHighlightModelConfig
@@ -813,6 +786,7 @@ function App() {
   const [aiSummaryTranslatedText, setAiSummaryTranslatedText] = useState<string | null>(null);
   const [aiSummaryTranslatingLang, setAiSummaryTranslatingLang] = useState<string | null>(null);
   const [aiSummaryTranslatedLang, setAiSummaryTranslatedLang] = useState<string | null>(null);
+  const [aiSummaryTranslationError, setAiSummaryTranslationError] = useState<string | null>(null);
 
   // AI Summary Drilldown state (tree-based)
   const {
@@ -1744,6 +1718,7 @@ function App() {
     setAiSummaryTranslatedText(null);
     setAiSummaryTranslatingLang(null);
     setAiSummaryTranslatedLang(null);
+    setAiSummaryTranslationError(null);
 
     const leanResults = streamResults.map((r) => ({
       chunk_id: r.chunk_id,
@@ -1847,6 +1822,7 @@ function App() {
     setAiSummaryTranslatedText(node.translatedText);
     setAiSummaryTranslatedLang(node.translatedLang);
     setAiSummaryTranslatingLang(null);
+    setAiSummaryTranslationError(null);
     setAiSummaryLoading(false);
   }, []);
 
@@ -2636,16 +2612,15 @@ function App() {
       const textToTranslate = buildChunkTextForTranslation(result);
       const [translatedTitle, translatedText, translatedQuery, translatedHeadings] =
         await Promise.all([
-          translateViaApi(result.title, newLang, originalLanguage),
-          translateViaApi(textToTranslate, newLang, originalLanguage),
-          query.trim() ? translateViaApi(query, newLang) : Promise.resolve(null),
+          requestTranslation(result.title, newLang, originalLanguage),
+          requestTranslation(textToTranslate, newLang, originalLanguage),
+          query.trim() ? requestTranslation(query, newLang) : Promise.resolve(null),
           translateHeadings(result.headings ?? [], newLang, originalLanguage)
         ]);
 
       const translatedSemanticMatches = await computeTranslatedSemanticMatches({
         translatedText,
         translatedQuery,
-        originalText: result.text,
         originalQuery: query,
         semanticHighlightModelConfig,
       });
@@ -2661,7 +2636,7 @@ function App() {
       );
     } catch (error) {
       console.error("Translation error", error);
-      applyTranslationError(setResults, result.chunk_id);
+      applyTranslationError(setResults, result.chunk_id, translationErrorMessage(error));
     }
   };
 
@@ -2670,18 +2645,21 @@ function App() {
       setAiSummaryTranslatedText(null);
       setAiSummaryTranslatingLang(null);
       setAiSummaryTranslatedLang(null);
+      setAiSummaryTranslationError(null);
       return;
     }
     if (aiSummaryTranslatedLang === newLang) {
       return;
     }
     setAiSummaryTranslatingLang(newLang);
+    setAiSummaryTranslationError(null);
     try {
-      const translated = await translateViaApi(aiSummary, newLang, 'en');
+      const translated = await requestTranslation(aiSummary, newLang, 'en');
       setAiSummaryTranslatedText(translated);
       setAiSummaryTranslatedLang(newLang);
     } catch (error) {
       console.error('AI summary translation error', error);
+      setAiSummaryTranslationError(translationErrorMessage(error));
     }
     setAiSummaryTranslatingLang(null);
   };
@@ -2937,6 +2915,7 @@ function App() {
       aiSummaryTranslatedText={aiSummaryTranslatedText}
       aiSummaryTranslatingLang={aiSummaryTranslatingLang}
       aiSummaryTranslatedLang={aiSummaryTranslatedLang}
+      aiSummaryTranslationError={aiSummaryTranslationError}
       onAiSummaryLanguageChange={handleAiSummaryLanguageChange}
       aiDrilldownStackDepth={isDrilldown ? 1 : 0}
       aiDrilldownHighlight={drilldownHighlight}

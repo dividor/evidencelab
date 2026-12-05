@@ -25,6 +25,7 @@ from ui.backend.services.data_source_grants import check_request_grant
 from ui.backend.services.translation_providers import (
     TranslationConfigError,
     TranslationDisabledError,
+    TranslationFailedError,
 )
 from ui.backend.utils.app_limits import get_rate_limits
 from ui.backend.utils.app_state import (
@@ -35,7 +36,7 @@ from ui.backend.utils.app_state import (
 )
 from ui.backend.utils.document_utils import normalize_document_payload
 from ui.backend.utils.documents_sys_merge import merge_sys_data_for_doc
-from ui.backend.utils.errors import server_error
+from ui.backend.utils.errors import server_error, translation_failed
 from ui.backend.utils.filter_helpers import parse_filter_values
 
 RATE_LIMIT_SEARCH, RATE_LIMIT_DEFAULT, RATE_LIMIT_AI = get_rate_limits()
@@ -368,6 +369,8 @@ async def get_documents(
 
     except (TranslationDisabledError, TranslationConfigError) as exc:
         raise _translation_unavailable(exc)
+    except TranslationFailedError as exc:
+        raise translation_failed(exc, logger) from exc
     except AiDailyLimitReached:
         raise
     except Exception as e:
@@ -663,6 +666,8 @@ async def get_document_chunks(
         raise
     except (TranslationDisabledError, TranslationConfigError) as exc:
         raise _translation_unavailable(exc)
+    except TranslationFailedError as exc:
+        raise translation_failed(exc, logger) from exc
     except AiDailyLimitReached:
         raise
     except Exception as e:

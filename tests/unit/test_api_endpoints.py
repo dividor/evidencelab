@@ -10,7 +10,11 @@ from starlette.requests import Request
 
 from ui.backend import main as main_module
 from ui.backend.services import translation_service
-from ui.backend.services.translation_providers import TranslationDisabledError
+from ui.backend.services.translation_providers import (
+    TranslationDisabledError,
+    TranslationError,
+    TranslationProvider,
+)
 from ui.backend.utils import facet_helpers as facet_module
 from ui.backend.utils import filter_helpers as filter_helpers_module
 from ui.backend.utils.language_codes import LANGUAGE_CODES, LANGUAGE_NAMES
@@ -94,6 +98,105 @@ async def test_translate_disabled_returns_501(monkeypatch):
 
     assert exc.value.status_code == 501
     assert "disabled" in exc.value.detail
+
+
+class _RefusingProvider(TranslationProvider):
+    """A provider that is refused, as Google refuses GitHub's runners."""
+
+    name = "refusing"
+
+    def translate(self, text: str, source: str, target: str) -> str:
+        raise TranslationError("Google Translate refused: too many requests")
+
+
+class _EmptyProvider(TranslationProvider):
+    """A provider that answers with no text."""
+
+    name = "empty"
+
+    def translate(self, text: str, source: str, target: str) -> str:
+        return ""
+
+
+def _use_provider(monkeypatch, provider: TranslationProvider) -> None:
+    """The real ``translate_text`` runs; only the configured provider is fake."""
+    monkeypatch.setattr(
+        translation_service, "get_translation_provider", lambda: provider
+    )
+
+
+def _assert_translation_failed_response(exc: HTTPException) -> None:
+    assert exc.status_code == 502
+    assert exc.detail == "Translation failed. Please try again."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", [_RefusingProvider(), _EmptyProvider()])
+async def test_translate_when_provider_fails_then_502_without_internals(
+    monkeypatch, caplog, provider
+):
+    """The English text is never returned as the translation; the client gets
+    a short message, the provider's error goes to the server log."""
+    _use_provider(monkeypatch, provider)
+
+    request = _make_request(method="POST", path="/translate")
+    body = main_module.TranslateRequest(text="hello", target_language="fr")
+    with caplog.at_level("ERROR"):
+        with pytest.raises(HTTPException) as exc:
+            await main_module.translate(request, body)
+
+    _assert_translation_failed_response(exc.value)
+    assert provider.name in exc.value.__cause__.args[0]
+    assert "Translation failed" in caplog.text
+    assert provider.name in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_get_documents_when_translation_fails_then_502(monkeypatch):
+    class PgMock:
+        def get_paginated_documents(self, **kwargs):
+            return {
+                "documents": [
+                    {"title": "Doc", "full_summary": "Summary", "language": "en"}
+                ],
+                "total": 1,
+            }
+
+    monkeypatch.setattr(main_module, "get_pg_for_source", lambda _: PgMock())
+    _use_provider(monkeypatch, _RefusingProvider())
+
+    with pytest.raises(HTTPException) as exc:
+        await main_module.get_documents(target_language="fr")
+
+    _assert_translation_failed_response(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_get_document_chunks_when_translation_fails_then_502(monkeypatch):
+    import ui.backend.routes.documents as documents_routes
+
+    monkeypatch.setattr(
+        documents_routes, "get_pg_for_source", documents_routes.get_pg_for_source
+    )
+    monkeypatch.setattr(
+        documents_routes, "get_db_for_source", documents_routes.get_db_for_source
+    )
+    monkeypatch.setattr(
+        documents_routes,
+        "_document_chunks_sync",
+        lambda doc_id, data_source, target_language: (
+            [{"chunk_id": "c1", "text": "Chunk text"}],
+            True,
+        ),
+    )
+    _use_provider(monkeypatch, _EmptyProvider())
+
+    with pytest.raises(HTTPException) as exc:
+        await main_module.get_document_chunks(
+            "doc-1", data_source=None, target_language="fr"
+        )
+
+    _assert_translation_failed_response(exc.value)
 
 
 def test_root_endpoint():

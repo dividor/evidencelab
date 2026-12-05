@@ -21,6 +21,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 ### Search and Assistant
 
 - The AI summary on the Search page no longer cites results that don't exist. It now removes the report's own paragraph numbers, footnote markers and bibliography numbers from the passages it sends to the model, as the Assistant already does, because some models cited those numbers as result numbers. The page, the References list and exports still show the report's own text (#696).
+- A translation that fails now says so. Before, when the translation service refused a request, the API sent back the original English as if it were the translation, so a reader who asked for French got English without being told. Now the API answers 502 with "Translation failed. Please try again.", and search results, the AI summary and Heatmapper results show that message and keep the original text. (#813)
 - The language picker on each search result and on the AI summary is at least 24 px tall, so it is easier to tap on a phone (it was 20 to 21 px) (#808).
 - The AI summary's reference list is readable on every screen. Citation numbers are at least 12 px (they came to 11.7 px), and a reference such as "9 p.28" no longer splits across two lines, where it lay under the next reference and couldn't be clicked (#802).
 - Administrators can choose the search embedding model per group in Group Settings → LLMs (#743). Cohere's Embed v4 and v3 models were added for Amazon Bedrock, with a way to add a model's vectors to an existing index in place (#741).
@@ -51,6 +52,8 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Reliability and admin
 
+- The Docs sidebar opens the folder holding the open article as soon as it appears. Before, the folder showed closed for a moment and then opened (#812).
+- Group Settings now waits for a group's saved settings before showing its form. Before, the form showed the site defaults for a moment and then replaced them, so a change made in that moment was lost. Tests caught this when moving to React 19, which loads the saved settings a little later (#812).
 - Brief check pages no longer overload the API and database. One open page had taken a deployment down twice (#751). No page asks the API for updates on a fixed timer any more (#752).
 - Highlighting no longer adds a row to the Activity tab for every passage. Its cost is still counted in LLM Usage and the daily AI limit (#754).
 - The audit log records what administrators do: switching accounts on or off, making someone an administrator, deleting accounts, creating, editing and deleting groups, changing a group's members or Dataset Access, editing or reprocessing documents, and downloading the Activity, Ratings, LLM Usage and Brief check Excel files. Each entry names the administrator, the address the request came from and what changed (#781). The User Administration guide lists every entry under "What the audit log records about administrators".
@@ -74,6 +77,8 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - Dependencies: mcp 1.30 (#698), setproctitle 1.3.8 (#699), docling-ibm-models 3.15.0 (#700), langchain-openai 1.8.5 (#701), qdrant-client 1.18 (#741), @typescript-eslint/parser 8.74.0 (#763), @types/node 25.9.12 (#764), ecologits 0.12 (#790), python-dotenv 1.2.4 (#791), langchain-aws 1.10 (#794), numpy 2.5.5 (#697), openai 3.62.2 for the notebooks (#807), the actions setup-node 7.2.0 (#803) and code-action 1.0.292 (#804).
 - CI fails a pull request when the Python dependency scan (pip-audit), the Dockerfile check (Hadolint) or the API image scan (Trivy) finds a problem. Every current finding is fixed, and the base images are pinned to exact versions (#784).
 - The web app builds with Vite and runs its tests with Vitest, replacing Create React App, which is no longer maintained. Every web app package is up to date, its npm audit finds nothing at any severity, and CI now fails a pull request on a high or critical web app advisory. The web image builds on Node 22. CI also lints the web app and checks that the production build has no inline script, source map, inline font or `eval`, which the pages' Content-Security-Policy would block. The charts load only the chart types the app draws, which halves the page's JavaScript. On AWS, CloudFront caches and compresses the web app's built files under their new `/assets/` folder (it looked for `/static/`, where Create React App put them) (#802).
+- The web app runs on React 19 (React and React DOM 19.3.1), up from React 18 (#812).
+- The translation integration tests fail the build again. They had been allowed to fail because Google's free translate page refuses GitHub's test servers, and they failed on every run. CI now translates with the project's Azure Foundry model (`TRANSLATION_PROVIDER=llm`, `TRANSLATION_LLM_MODEL=gpt-4.1-mini`). (#813)
 - Evidence Lab runs on Python 3.12, up from 3.11. The image, CI and the pre-commit hooks all use it (#808).
 - The load test `scripts/performance/test_user_concurrent.py` has no built-in accounts or password. Name the test accounts with `--users` and the data source with `--data-source`, and set their shared password in the environment variable `EVIDENCELAB_TEST_PASSWORD` (#788). Use accounts made for testing, never real people's.
 
@@ -100,6 +105,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 **Other changes you may notice**
 
+- **Translation failures are shown, not hidden.** With the stock `TRANSLATION_PROVIDER=google`, Google can refuse requests, and users now see "Translation failed. Please try again." where they used to get the untranslated text. If that happens often, set `TRANSLATION_PROVIDER` to `llm` or `libretranslate` (see `docs/admin/third-party-services.md`). (#813)
 - A member of several groups now gets a named group's model choice before the Default group's (#735).
 - The Activity tab no longer lists highlight calls, and its Type filter no longer offers "highlight". LLM Usage still counts their cost (#754).
 - `deploy/*/backend.tf` is ignored by git, because it names a private state bucket (#774).
