@@ -28,14 +28,6 @@ updates:
     labels:
       - "dependencies"
       - "javascript"
-    ignore:
-      # Ignore major version updates (React 18/CRA5 ecosystem)
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      # docx 9.7.x ships an ESM bundle that react-scripts cannot compile in the
-      # production build (#435); stay on 9.6.1 until the frontend toolchain moves.
-      - dependency-name: "docx"
-        versions: [">9.6.1"]
 
   # The browser tool the UX review in CI drives (.github/review/ux)
   - package-ecosystem: "npm"
