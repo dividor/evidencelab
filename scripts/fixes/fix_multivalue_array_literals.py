@@ -356,8 +356,9 @@ def _parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = _parse_args(argv)
-    # create_indexes=False: the script only reads and rewrites payload values.
-    db = Database(validate_source(args.data_source), create_indexes=False)
+    # existing_only=True: the script only reads and rewrites values already
+    # stored, so it creates no table, collection or index and checks no vectors.
+    db = Database(validate_source(args.data_source), existing_only=True)
     with db.pg._get_conn() as conn:
         fields = pg_map_columns(conn, db.pg.docs_table)
     logger.info(

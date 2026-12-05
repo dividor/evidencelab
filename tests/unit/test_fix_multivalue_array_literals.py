@@ -7,6 +7,7 @@ docs table and the two Qdrant collections.
 
 import contextlib
 import importlib.util
+import inspect
 from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -188,8 +189,8 @@ def run_main(monkeypatch):
     """Run the script's main() against a FakeDb for data source ``demo``."""
 
     def _run(db: FakeDb, *argv: str, source: str = "demo") -> int:
-        def _database(name, create_indexes):
-            assert (name, create_indexes) == ("demo", False)
+        def _database(name, existing_only):
+            assert (name, existing_only) == ("demo", True)
             return db
 
         monkeypatch.setattr(fix, "Database", _database)
@@ -377,6 +378,12 @@ def _all_themes(db: FakeDb) -> List[Optional[str]]:
 
 
 class TestMain:
+    def test_database_when_opened_by_script_then_takes_existing_only(self):
+        # main() opens the real Database with existing_only=True; the stand-in
+        # above would hide a renamed or removed keyword.
+        parameters = inspect.signature(fix.Database).parameters
+        assert parameters["existing_only"].kind is inspect.Parameter.KEYWORD_ONLY
+
     def test_main_when_dry_run_then_nothing_written(self, run_main):
         db = _make_db([FOOD_GENDER, GENDER_NUTRITION, "Gender"])
         before = _all_themes(db)
