@@ -80,8 +80,43 @@ def assistant_search_defaults(deep: bool) -> tuple[int, int]:
     return cfg.get("max_queries", 4), 2
 
 
-def assistant_site_defaults() -> AssistantSettings:
-    """Return the default research limits and prompts for Group Settings."""
+def model_planning_instructions(model_key: Optional[str]) -> Optional[str]:
+    """The planning instructions ``config.json`` sets on this model, if any."""
+    return db_config.SUPPORTED_LLMS.get(model_key or "", {}).get(
+        "planning_instructions"
+    )
+
+
+def with_model_planning_instructions(
+    settings: Optional[AssistantSettings], model_key: Optional[str]
+) -> AssistantSettings:
+    """Choose the planning instructions for a research run.
+
+    The group's Planning prompt wins, then the model's ``planning_instructions``
+    in ``config.json``. With neither, ``planningInstructions`` stays empty and
+    the planner uses the built-in ``assistant_planning_instructions.j2``.
+    ``settings`` is None for a run with no group settings (A2A, Brief
+    experiments).
+    """
+    settings = settings or AssistantSettings()
+    if settings.planningInstructions is not None:
+        return settings
+    configured = model_planning_instructions(model_key)
+    if configured is None:
+        return settings
+    return settings.model_copy(update={"planningInstructions": configured})
+
+
+def assistant_site_defaults(model_key: Optional[str] = None) -> AssistantSettings:
+    """Return the default research limits and prompts for Group Settings.
+
+    The default planning prompt is the model's own ``planning_instructions``
+    when ``config.json`` sets one, and the built-in instructions otherwise.
+    """
+    if model_key is not None and model_key not in db_config.SUPPORTED_LLMS:
+        raise HTTPException(
+            status_code=422, detail="Choose an Assistant model this site offers."
+        )
     searches, per_stream = assistant_search_defaults(False)
     deep_searches, deep_per_stream = assistant_search_defaults(True)
     return AssistantSettings(
@@ -91,7 +126,8 @@ def assistant_site_defaults() -> AssistantSettings:
         deepSearchesPerStream=deep_per_stream,
         deepResearchByDefault=False,
         citationCheck=CITATION_CHECK_DEFAULT,
-        planningInstructions=assistant_prompt_templates.get_template(
+        planningInstructions=model_planning_instructions(model_key)
+        or assistant_prompt_templates.get_template(
             "assistant_planning_instructions.j2"
         ).render(),
         answerInstructions=assistant_prompt_templates.get_template(

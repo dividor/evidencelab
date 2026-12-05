@@ -337,6 +337,7 @@ Choose **Assistant** in **Group Settings** to set defaults for the group's Assis
 - **Starting research mode** controls whether Deep Research starts selected. Users can switch modes for a conversation.
 - The search limits apply separately to a focused question and to each stream of a broad question. A broad question also starts with one search for the original question.
 - **Planning prompt** controls how the Assistant chooses follow-up searches. **Answer prompt** guides the final cited answer. The editors show the current defaults, including the group's Search AI Summary instructions in the default answer prompt. Use **Reset to Default** to restore either prompt.
+- The default planning prompt depends on the model. When `config.json` gives a model its own planning instructions, the editor shows those as the default for that model, and shows the built-in instructions for every other model. It uses the group's chosen **Model**, or the default model combination's model when **Model** is blank, and changes when you choose another model. A group's own planning prompt is used instead of the model's. See [A model's own planning prompt](pipeline-configuration.md#a-models-own-planning-prompt).
 
 Click **Save Settings** to apply the settings to the group.
 
