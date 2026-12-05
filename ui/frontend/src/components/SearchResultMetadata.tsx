@@ -26,6 +26,7 @@ const EXCLUDE_FIELDS = new Set([
   'translated_headings_display',
   'translated_language',
   'is_translating',
+  'translation_error',
   'chunk_elements',
   'elements',
   'images',

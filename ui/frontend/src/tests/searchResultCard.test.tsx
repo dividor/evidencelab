@@ -125,4 +125,40 @@ describe('SearchResultCard', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Language' }), { target: { value: 'fr' } });
     expect(onLanguageChange).toHaveBeenCalledWith(result, 'fr');
   });
+
+  test('a failed translation is shown as an error, with the original text kept', () => {
+    const result = buildResult({
+      text: 'Original English text',
+      translation_error: 'Translation failed. Please try again.',
+    });
+
+    render(
+      <SearchResultCard
+        result={result}
+        query=""
+        isSelected={false}
+        onClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onLanguageChange={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Translation failed. Please try again.');
+    expect(screen.getByRole('combobox', { name: 'Language' })).toHaveValue('en');
+  });
+
+  test('no error is shown when translation has not failed', () => {
+    render(
+      <SearchResultCard
+        result={buildResult()}
+        query=""
+        isSelected={false}
+        onClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onLanguageChange={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });

@@ -6,6 +6,7 @@ import { SearchResult, DrilldownNode, SummaryModelConfig } from '../types/api';
 import API_BASE_URL from '../config';
 import { LANGUAGES } from '../constants';
 import { RainbowText } from './RainbowText';
+import { TranslationErrorNotice } from './TranslationErrorNotice';
 import { AiSummaryWithCitations } from './AiSummaryWithCitations';
 import { AiSummaryReferences } from './AiSummaryReferences';
 import { DigDeeperPopover, DrilldownMode } from './DigDeeperPopover';
@@ -30,6 +31,8 @@ interface AiSummaryPanelProps {
   translatedLang?: string | null;
   isTranslating?: boolean;
   translatingLang?: string | null;
+  /** Why the last translation of the summary failed, ready to show. */
+  translationError?: string | null;
   onLanguageChange?: (newLang: string) => void;
   onToggleCollapsed: () => void;
   onToggleExpanded: () => void;
@@ -745,6 +748,7 @@ export const AiSummaryPanel = ({
   translatedLang,
   isTranslating,
   translatingLang,
+  translationError,
   onLanguageChange,
   onToggleCollapsed,
   onToggleExpanded,
@@ -889,6 +893,7 @@ export const AiSummaryPanel = ({
           onLanguageChange={onLanguageChange}
           onToggleCollapsed={onToggleCollapsed}
         />
+        <TranslationErrorNotice message={translationError} />
         <SummaryHintText
           collapsed={aiSummaryCollapsed}
           summary={aiSummary}

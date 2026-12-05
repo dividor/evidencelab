@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import { SearchResult } from '../types/api';
 import { LANGUAGES } from '../constants';
 import { RainbowText } from './RainbowText';
+import { TranslationErrorNotice } from './TranslationErrorNotice';
 import { SearchResultElements } from './SearchResultElements';
 import { buildOrderedElements, shouldShowSnippetText } from './searchResultCardUtils';
 import {
@@ -332,6 +333,7 @@ const SearchResultCard = memo(({
         >
             <ResultTitleRow result={result} onClick={onClick} hidePageNumber={hidePageNumber} />
             <ResultSubtitleRow result={result} onLanguageChange={onLanguageChange} />
+            <TranslationErrorNotice message={result.translation_error} />
 
             <div className="result-snippet-container">
                 <ResultHeadings result={result} />
