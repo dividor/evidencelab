@@ -50,6 +50,30 @@ PAGE_HEIGHT = 842  # Standard PDF page height in points
 _NUMBER_ONLY = re.compile(r"[\d\s.,/%()+-]+")
 
 
+# Item labels that hold no running text of their own.
+_NON_TEXT_LABELS = {
+    "table",
+    "picture",
+    "chart",
+    "document_index",
+    "form",
+    "key_value_region",
+}
+
+
+def _text_without_geometry(item: Any) -> bool:
+    """A text item with no bounding box, so no chunk element is built for it.
+
+    Every paragraph of a Word file is one: Word has no pages. A chunk holding
+    one can't have its text rebuilt from its elements without losing it. The
+    chunker hands its items over as plain DocItems without their text, so the
+    label says whether an item is text.
+    """
+    if str(getattr(item, "label", "")) in _NON_TEXT_LABELS:
+        return False
+    return not any(getattr(prov, "bbox", None) for prov in getattr(item, "prov", []))
+
+
 class Chunker:
     """
     Document chunking processor with metadata enrichment.
@@ -439,7 +463,7 @@ class Chunker:
         headings = [self._clean_text(h) for h in headings]
 
         # Assemble final chunk dictionary
-        return self._assemble_chunk_data(
+        chunk_data = self._assemble_chunk_data(
             chunk_text,
             page_nums,
             chunk_elements,
@@ -450,6 +474,8 @@ class Chunker:
             elements,
             images_by_page,
         )
+        chunk_data["elements_cover_text"] = metadata["elements_cover_text"]
+        return chunk_data
 
     def _clean_element_texts(self, elements: List[Dict[str, Any]]) -> None:
         for element in elements:
@@ -565,11 +591,14 @@ class Chunker:
         tables_list: List[Dict[str, Any]] = []
         # Track table items with their self_refs for image linking
         table_items_with_refs: List[Tuple[Any, str]] = []
+        elements_cover_text = True
 
         if hasattr(chunk, "meta") and hasattr(chunk.meta, "doc_items"):
             for item in chunk.meta.doc_items:
                 item_type = type(item).__name__
                 item_types.add(item_type)
+                if _text_without_geometry(item):
+                    elements_cover_text = False
 
                 table_dict = self._extract_table_item(item_type, item)
                 if table_dict:
@@ -595,6 +624,7 @@ class Chunker:
             "item_types": item_types,
             "tables_list": tables_list,
             "table_items_with_refs": table_items_with_refs,
+            "elements_cover_text": elements_cover_text,
         }
 
     def _extract_table_item(

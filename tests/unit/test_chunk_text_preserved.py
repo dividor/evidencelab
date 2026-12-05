@@ -78,3 +78,34 @@ def test_headings_are_still_prefixed_when_the_text_is_kept(doc):
 
     assert "Findings" in chunks[0]["text"]
     assert "Body of the section." in chunks[0]["text"]
+
+
+def test_word_chunk_with_a_table_keeps_its_paragraphs(doc):
+    """A Word chunk's only elements are its tables: its paragraphs have no
+    bounding box. Rebuilding from the table replaced the paragraphs, and the
+    footnotes after them, with the table's text."""
+    table = {
+        "element_type": "table",
+        "rows": [[{"text": "Project Title"}, {"text": "Turkmenistan"}]],
+    }
+    chunk = _chunk(
+        "The livestock subsector is dominated by the private sector.\n\n"
+        "7 The livestock subsector is dominated by the private sector (80 percent).",
+        elements=[table],
+    )
+    chunk["elements_cover_text"] = False
+
+    post_process_chunks(doc, [chunk])
+
+    assert "livestock subsector is dominated" in chunk["text"]
+    assert "80 percent" in chunk["text"]
+
+
+def test_chunk_whose_elements_hold_all_its_text_is_still_rebuilt(doc):
+    elements = [{"element_type": "text", "text": "Rebuilt body text.", "label": "text"}]
+    chunk = _chunk("original text", elements=elements)
+    chunk["elements_cover_text"] = True
+
+    post_process_chunks(doc, [chunk])
+
+    assert "Rebuilt body text." in chunk["text"]
