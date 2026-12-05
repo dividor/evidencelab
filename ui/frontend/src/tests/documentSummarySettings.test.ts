@@ -10,7 +10,7 @@ import {
   generateDocumentSummary,
 } from '../components/documents/summary/documentSummaryApi';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined, USER_MODULE: true }));
+vi.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined, USER_MODULE: true }));
 
 const ALL = ['executive_summary', 'findings', 'annexes'];
 const CONFIG: SummaryConfigDefaults = {
@@ -98,7 +98,7 @@ const SETTINGS = { mode: 'map_reduce' as const, sectionTypes: ['findings'], prom
 const MODEL = { model: 'gemini-2.5-flash', max_tokens: 2000, temperature: 0.2, chunk_overlap: 800, chunk_tokens_ratio: 0.5 };
 
 describe('generateDocumentSummary', () => {
-  const fetchMock = jest.fn();
+  const fetchMock = vi.fn();
   beforeEach(() => {
     (global as any).fetch = fetchMock;
   });
@@ -113,8 +113,8 @@ describe('generateDocumentSummary', () => {
         done.slice(20),
       ]),
     });
-    const onProgress = jest.fn();
-    const onMeta = jest.fn();
+    const onProgress = vi.fn();
+    const onMeta = vi.fn();
 
     const result = await generateDocumentSummary({
       dataSource: 'wfp',

@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../../WanderingSpinner';
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL, { APP_BASE_PATH } from '../../../config';
@@ -74,7 +75,7 @@ export default function BriefEvaluationTemplates({ dataset, onBack, onViewExperi
       <button className="btn-sm" onClick={() => onViewExperiments(dataset)}>View experiments</button>
     </div>
     {error && <p role="alert">{error}</p>}
-    {loading ? <p>Loading templates…</p> : !error && templates.length === 0 ? <p>No Brief templates yet.</p> : (
+    {loading ? <WanderingSpinner label="Loading templates" /> : !error && templates.length === 0 ? <p>No Brief templates yet.</p> : (
       <table className="admin-table"><thead><tr><th>Template</th><th>Owner</th><th>Sections</th><th>Actions</th></tr></thead>
         <tbody>{templates.map(t => <tr key={t.id}>
           <td><strong>{t.name}</strong>{t.description && <div>{t.description}</div>}</td>

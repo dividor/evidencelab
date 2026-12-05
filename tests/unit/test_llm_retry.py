@@ -13,8 +13,8 @@ import pytest
 from pipeline.utilities import llm_retry
 from pipeline.utilities.llm_retry import (
     DEFAULT_MAX_RETRIES,
-    _delay_for_attempt,
     _retry_after_seconds,
+    delay_for_attempt,
     invoke_with_retry,
 )
 
@@ -166,22 +166,22 @@ class TestBackoff:
         random.seed(1234)
         for attempt in (1, 2, 3, 4):
             window = min(30.0, 1.0 * (2 ** (attempt - 1)))
-            delay = _delay_for_attempt(attempt, base=1.0, cap=30.0, retry_after=None)
+            delay = delay_for_attempt(attempt, base=1.0, cap=30.0, retry_after=None)
             assert window / 2.0 <= delay <= window
 
     def test_delay_never_exceeds_cap(self):
         random.seed(7)
         for attempt in range(1, 15):
-            delay = _delay_for_attempt(attempt, base=1.0, cap=20.0, retry_after=None)
+            delay = delay_for_attempt(attempt, base=1.0, cap=20.0, retry_after=None)
             assert delay <= 20.0
 
     def test_jitter_desynchronises_workers(self):
         random.seed(99)
         delays = {
-            _delay_for_attempt(5, base=1.0, cap=60.0, retry_after=None)
+            delay_for_attempt(5, base=1.0, cap=60.0, retry_after=None)
             for _ in range(20)
         }
         assert len(delays) > 1, "identical delays would re-collide every retry"
 
     def test_retry_after_takes_precedence_over_backoff(self):
-        assert _delay_for_attempt(1, base=1.0, cap=60.0, retry_after=3.0) == 3.0
+        assert delay_for_attempt(1, base=1.0, cap=60.0, retry_after=3.0) == 3.0

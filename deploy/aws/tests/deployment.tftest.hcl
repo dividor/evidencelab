@@ -9,7 +9,19 @@ mock_provider "aws" {
   }
   mock_data "aws_rds_engine_version" {
     defaults = {
-      version_actual = "17.9"
+      version_actual         = "17.9"
+      parameter_group_family = "postgres17"
+    }
+  }
+  mock_resource "aws_db_parameter_group" {
+    # Known while planning, so tests can follow the group to the database.
+    # Every computed value is set, so planning and applying agree.
+    override_during = plan
+    defaults = {
+      id     = "evidencelab-20261129000000000000000001"
+      name   = "evidencelab-20261129000000000000000001"
+      arn    = "arn:aws:rds:us-east-2:123456789012:pg:evidencelab-20261129000000000000000001"
+      region = "us-east-2"
     }
   }
   mock_data "aws_ssm_parameter" {
@@ -28,10 +40,15 @@ mock_provider "aws" {
     }
   }
   mock_resource "aws_iam_role" {
-    # Known while planning, so tests can compare role ARNs.
+    # Known while planning, so tests can compare role ARNs. Every computed
+    # value is set, so planning and applying agree when a run applies a role.
     override_during = plan
     defaults = {
-      arn = "arn:aws:iam::123456789012:role/evidencelab-ecs-execution"
+      arn         = "arn:aws:iam::123456789012:role/evidencelab-ecs-execution"
+      id          = "evidencelab-ecs-execution"
+      name_prefix = ""
+      create_date = "2026-11-20T00:00:00Z"
+      unique_id   = "role-unique-id-for-tests"
     }
   }
   mock_resource "aws_lb" {
@@ -119,7 +136,19 @@ variables {
   bedrock_alarms                  = null
   bedrock_call_log                = null
   bedrock_call_log_retention_days = null
+  security_logs                   = null
+  security_log_retention_days     = null
+  bedrock_daily_stop              = null
   extra_environment               = {}
+
+  # null takes the defaults (the variables are not nullable), so the runs check
+  # the shipped database size, timeout and alarm levels, not a deployment's.
+  db_instance_class                      = null
+  db_idle_in_transaction_timeout_minutes = null
+  db_alarm_free_memory_mb                = null
+  db_alarm_swap_mb                       = null
+  db_alarm_connections                   = null
+  deletion_protection                    = null
 }
 
 run "without_a_domain_serves_plain_http_on_the_load_balancer" {
@@ -230,7 +259,7 @@ run "containers_get_the_load_balancer_settings" {
     error_message = "Postgres connections should verify the server certificate."
   }
   assert {
-    condition     = startswith(local.app_environment["RATELIMIT_STORAGE_URL"], "rediss://")
+    condition     = startswith(nonsensitive(local.app_secrets["RATELIMIT_STORAGE_URL"]), "rediss://")
     error_message = "Rate-limit counts should be shared through Redis over TLS."
   }
   assert {
@@ -422,6 +451,103 @@ run "without_alert_emails_there_is_no_topic_and_no_alarm" {
     condition     = length(aws_sns_topic.alerts) == 0 && length(aws_sns_topic_subscription.alerts) == 0 && length(aws_cloudwatch_metric_alarm.bedrock) == 0
     error_message = "By default no alert topic, subscription or alarm should be made."
   }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.database) == 0
+    error_message = "With no one to email, the database should get no alarms."
+  }
+}
+
+# A deployment's 1 GB database ran out of memory and stopped accepting
+# connections. The day before, CloudWatch showed 70 MB of free memory and 1 GB
+# of swap: the default levels must have fired on those numbers.
+run "database_alarms_watch_memory_swap_and_connections_when_alerts_are_on" {
+  command = plan
+
+  variables {
+    alert_emails = ["ops@example.org"]
+  }
+
+  assert {
+    condition     = sort(keys(aws_cloudwatch_metric_alarm.database)) == sort(["low on memory", "using swap", "connections near the limit"])
+    error_message = "With alert_emails, the database should get alarms on memory, swap and connections."
+  }
+  assert {
+    condition = alltrue([
+      for a in values(aws_cloudwatch_metric_alarm.database) : (
+        a.namespace == "AWS/RDS"
+        && a.dimensions == tomap({ DBInstanceIdentifier = "evidencelab" })
+        && a.statistic == "Average"
+        && a.period == 60
+        && a.evaluation_periods == a.datapoints_to_alarm
+        && startswith(a.alarm_name, "evidencelab database ")
+      )
+    ])
+    error_message = "Each database alarm should watch this deployment's RDS instance, minute by minute, and need every minute of its window."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.database["low on memory"].metric_name == "FreeableMemory"
+      && aws_cloudwatch_metric_alarm.database["low on memory"].comparison_operator == "LessThanThreshold"
+      && aws_cloudwatch_metric_alarm.database["low on memory"].threshold == 512 * 1048576
+      && aws_cloudwatch_metric_alarm.database["low on memory"].evaluation_periods == 15
+      && aws_cloudwatch_metric_alarm.database["low on memory"].threshold > 70 * 1048576
+    )
+    error_message = "The memory alarm should fire after 15 minutes below 512 MB free, so 70 MB free would have set it off."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.database["using swap"].metric_name == "SwapUsage"
+      && aws_cloudwatch_metric_alarm.database["using swap"].comparison_operator == "GreaterThanThreshold"
+      && aws_cloudwatch_metric_alarm.database["using swap"].threshold == 256 * 1048576
+      && aws_cloudwatch_metric_alarm.database["using swap"].evaluation_periods == 15
+      && aws_cloudwatch_metric_alarm.database["using swap"].threshold < 1024 * 1048576
+    )
+    error_message = "The swap alarm should fire after 15 minutes above 256 MB of swap, so 1 GB of swap would have set it off."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.database["connections near the limit"].metric_name == "DatabaseConnections"
+      && aws_cloudwatch_metric_alarm.database["connections near the limit"].comparison_operator == "GreaterThanThreshold"
+      && aws_cloudwatch_metric_alarm.database["connections near the limit"].threshold == 150
+      && aws_cloudwatch_metric_alarm.database["connections near the limit"].evaluation_periods == 5
+    )
+    error_message = "The connections alarm should fire after 5 minutes above 150 connections."
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_metric_alarm.database["low on memory"].alarm_description, "db_alarm_free_memory_mb")
+    error_message = "An alarm's email should name the setting that holds its level."
+  }
+}
+
+run "database_alarm_levels_are_settings" {
+  command = plan
+
+  variables {
+    alert_emails            = ["ops@example.org"]
+    db_alarm_free_memory_mb = 1024
+    db_alarm_swap_mb        = 128
+    db_alarm_connections    = 400
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.database["low on memory"].threshold == 1024 * 1048576
+      && aws_cloudwatch_metric_alarm.database["using swap"].threshold == 128 * 1048576
+      && aws_cloudwatch_metric_alarm.database["connections near the limit"].threshold == 400
+    )
+    error_message = "The database alarm levels should come from db_alarm_free_memory_mb (MB), db_alarm_swap_mb (MB) and db_alarm_connections."
+  }
+}
+
+run "a_database_alarm_level_of_zero_is_refused" {
+  command = plan
+
+  variables {
+    alert_emails         = ["ops@example.org"]
+    db_alarm_connections = 0
+  }
+
+  expect_failures = [var.db_alarm_connections]
 }
 
 run "alert_emails_are_subscribed_to_a_topic_in_the_deployment_region" {
@@ -748,6 +874,10 @@ run "with_cloudfront_the_site_is_https_on_its_cloudfront_address" {
     condition     = one(aws_cloudfront_distribution.site[0].default_cache_behavior).compress == false
     error_message = "Streamed answers should pass through uncompressed, as they are written."
   }
+  assert {
+    condition     = [for b in aws_cloudfront_distribution.site[0].ordered_cache_behavior : b.path_pattern] == ["/assets/*"] && one(aws_cloudfront_distribution.site[0].ordered_cache_behavior).compress == true && one(aws_cloudfront_distribution.site[0].ordered_cache_behavior).cache_policy_id == data.aws_cloudfront_cache_policy.optimized[0].id
+    error_message = "CloudFront should cache and compress the web app's built files, which Vite writes to /assets/."
+  }
 }
 
 run "with_cloudfront_and_a_domain_the_certificate_is_in_us_east_1" {
@@ -770,6 +900,134 @@ run "with_cloudfront_and_a_domain_the_certificate_is_in_us_east_1" {
   assert {
     condition     = one(aws_route53_record.site[0].alias).name == "d111111abcdef8.cloudfront.net" && length(aws_route53_record.site_ipv6) == 1
     error_message = "The domain should point at CloudFront, over IPv4 and IPv6."
+  }
+}
+
+run "with_a_domain_outside_route53_the_first_apply_only_requests_the_certificate" {
+  command = plan
+
+  variables {
+    cloudfront_enabled = true
+    domain_name        = "evidencelab.example.org"
+    route53_zone_id    = ""
+  }
+
+  assert {
+    condition     = length(aws_acm_certificate.cloudfront) == 1 && length(aws_acm_certificate_validation.cloudfront) == 0
+    error_message = "The certificate should be requested without waiting for its validation records."
+  }
+  assert {
+    condition     = length(aws_route53_record.certificate_validation) == 0 && length(aws_route53_record.site) == 0 && length(aws_route53_record.site_ipv6) == 0
+    error_message = "Without a Route 53 zone Terraform should make no DNS records."
+  }
+  assert {
+    condition     = local.site_url == "https://d111111abcdef8.cloudfront.net" && length(aws_cloudfront_distribution.site[0].aliases) == 0 && one(aws_cloudfront_distribution.site[0].viewer_certificate).cloudfront_default_certificate == true
+    error_message = "Until the certificate is issued the site should stay on CloudFront's own address and certificate."
+  }
+  assert {
+    condition     = output.domain_dns_record == null
+    error_message = "The domain should not be pointed at the site before CloudFront serves it."
+  }
+}
+
+run "with_a_domain_outside_route53_a_validated_certificate_puts_the_domain_on_cloudfront" {
+  command = plan
+
+  variables {
+    cloudfront_enabled           = true
+    domain_name                  = "evidencelab.example.org"
+    route53_zone_id              = ""
+    domain_certificate_validated = true
+  }
+
+  assert {
+    condition     = length(aws_acm_certificate_validation.cloudfront) == 1 && length(aws_route53_record.site) == 0
+    error_message = "The certificate should be checked as issued, and no Route 53 record made."
+  }
+  assert {
+    condition     = local.site_url == "https://evidencelab.example.org" && aws_cloudfront_distribution.site[0].aliases == toset(["evidencelab.example.org"])
+    error_message = "CloudFront should serve the domain."
+  }
+  assert {
+    condition     = output.domain_dns_record == { name = "evidencelab.example.org", type = "CNAME", value = "d111111abcdef8.cloudfront.net" }
+    error_message = "The output should give the CNAME that points the domain at CloudFront."
+  }
+}
+
+run "without_cloudfront_a_domain_outside_route53_stays_on_http_until_its_certificate_is_validated" {
+  command = plan
+
+  variables {
+    domain_name     = "evidencelab.example.org"
+    route53_zone_id = ""
+  }
+
+  override_resource {
+    target          = aws_lb.main
+    override_during = plan
+    values = {
+      arn        = "arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/app/evidencelab/0123456789abcdef"
+      arn_suffix = "app/evidencelab/0123456789abcdef"
+      dns_name   = "evidencelab-123.us-east-2.elb.amazonaws.com"
+    }
+  }
+
+  assert {
+    condition     = length(aws_acm_certificate.site) == 1 && length(aws_acm_certificate_validation.site) == 0
+    error_message = "The load balancer's certificate should be requested without waiting for its validation records."
+  }
+  assert {
+    condition     = length(aws_lb_listener.https) == 0 && length(aws_vpc_security_group_ingress_rule.alb_https) == 0 && aws_lb_listener.http.default_action[0].type == "forward"
+    error_message = "Until the certificate is issued port 80 should serve the site, with no HTTPS listener."
+  }
+  assert {
+    condition     = length(aws_route53_record.certificate_validation) == 0 && length(aws_route53_record.site) == 0
+    error_message = "Without a Route 53 zone Terraform should make no DNS records."
+  }
+  assert {
+    condition     = local.site_url == "http://evidencelab-123.us-east-2.elb.amazonaws.com" && local.app_environment["AUTH_COOKIE_SECURE"] == "false"
+    error_message = "Until the certificate is issued the site should stay on the load balancer's own address."
+  }
+  assert {
+    condition     = output.domain_dns_record == null
+    error_message = "The domain should not be pointed at the load balancer before it serves HTTPS."
+  }
+}
+
+run "without_cloudfront_a_validated_certificate_puts_the_domain_on_the_load_balancer" {
+  command = plan
+
+  variables {
+    domain_name                  = "evidencelab.example.org"
+    route53_zone_id              = ""
+    domain_certificate_validated = true
+  }
+
+  override_resource {
+    target          = aws_lb.main
+    override_during = plan
+    values = {
+      arn        = "arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/app/evidencelab/0123456789abcdef"
+      arn_suffix = "app/evidencelab/0123456789abcdef"
+      dns_name   = "evidencelab-123.us-east-2.elb.amazonaws.com"
+    }
+  }
+
+  assert {
+    condition     = length(aws_acm_certificate_validation.site) == 1 && length(aws_lb_listener.https) == 1 && aws_lb_listener.http.default_action[0].type == "redirect"
+    error_message = "The load balancer should serve HTTPS with the issued certificate and redirect HTTP to it."
+  }
+  assert {
+    condition     = length(aws_route53_record.site) == 0
+    error_message = "Without a Route 53 zone Terraform should make no DNS record."
+  }
+  assert {
+    condition     = local.site_url == "https://evidencelab.example.org" && local.app_environment["OAUTH_CALLBACK_BASE_URL"] == "https://evidencelab.example.org/api"
+    error_message = "The site address, and sign-in's return address, should be the HTTPS domain."
+  }
+  assert {
+    condition     = output.domain_dns_record == { name = "evidencelab.example.org", type = "CNAME", value = "evidencelab-123.us-east-2.elb.amazonaws.com" }
+    error_message = "The output should give the CNAME that points the domain at the load balancer."
   }
 }
 
@@ -1295,6 +1553,236 @@ run "a_db_engine_version_with_a_minor_version_is_refused" {
   expect_failures = [var.db_engine_version]
 }
 
+# --- Protection against deletion -------------------------------------------
+run "without_deletion_protection_teardown_deletes_everything" {
+  command = plan
+
+  variables {
+    pipeline_files_dir = "tests/fixtures/pipeline-files"
+  }
+
+  assert {
+    condition     = aws_db_instance.main.deletion_protection == false
+    error_message = "By default the database should not be protected, so teardown can delete it."
+  }
+  assert {
+    condition     = aws_backup_vault.main[0].force_destroy == true && length(aws_backup_vault_lock_configuration.main) == 0
+    error_message = "By default the backup vault should have no lock and be deleted with its backups."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.app.recovery_window_in_days == 0 && aws_secretsmanager_secret.providers.recovery_window_in_days == 0
+    error_message = "By default secrets should be deleted straight away, so a new deployment can reuse the names."
+  }
+  assert {
+    condition     = aws_s3_bucket.transfer.force_destroy == true && aws_s3_bucket.pipeline_files[0].force_destroy == true
+    error_message = "By default teardown should delete the S3 buckets with their files."
+  }
+  assert {
+    condition     = output.deletion_protection == false
+    error_message = "The deletion_protection output should be false by default."
+  }
+}
+
+run "deletion_protection_protects_each_kind_of_data" {
+  command = plan
+
+  variables {
+    deletion_protection   = true
+    pipeline_files_dir    = "tests/fixtures/pipeline-files"
+    backup_retention_days = 90
+  }
+
+  assert {
+    condition     = aws_db_instance.main.deletion_protection == true
+    error_message = "With deletion_protection, AWS should refuse to delete the database."
+  }
+  assert {
+    condition     = aws_db_instance.main.skip_final_snapshot == false && aws_db_instance.main.final_snapshot_identifier != null
+    error_message = "With deletion_protection, the final snapshot should still be taken."
+  }
+  assert {
+    condition     = aws_backup_vault.main[0].force_destroy == false
+    error_message = "With deletion_protection, the backup vault should not be deleted while it holds backups."
+  }
+  assert {
+    condition     = length(aws_backup_vault_lock_configuration.main) == 1 && aws_backup_vault_lock_configuration.main[0].min_retention_days == 90
+    error_message = "With deletion_protection, the vault should be locked for as long as backups are kept."
+  }
+  assert {
+    condition     = aws_backup_vault_lock_configuration.main[0].changeable_for_days == null
+    error_message = "The vault lock must stay in governance mode. changeable_for_days would make it a permanent compliance lock."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.app.recovery_window_in_days == 7 && aws_secretsmanager_secret.providers.recovery_window_in_days == 7
+    error_message = "With deletion_protection, a deleted secret should be recoverable for 7 days."
+  }
+  assert {
+    condition     = aws_s3_bucket.transfer.force_destroy == false && aws_s3_bucket.pipeline_files[0].force_destroy == false
+    error_message = "With deletion_protection, S3 buckets that hold files should not be deleted."
+  }
+  assert {
+    condition     = output.deletion_protection == true
+    error_message = "The deletion_protection output should tell teardown.sh the deployment is protected."
+  }
+}
+
+run "deletion_protection_without_backups_has_no_vault_lock" {
+  command = plan
+
+  variables {
+    deletion_protection = true
+    backups_enabled     = false
+  }
+
+  assert {
+    condition     = length(aws_backup_vault_lock_configuration.main) == 0
+    error_message = "Without backups there is no vault to lock."
+  }
+}
+
+# --- Database size and settings ---------------------------------------------
+
+run "the_database_is_db_t4g_medium_by_default" {
+  command = plan
+
+  assert {
+    condition     = aws_db_instance.main.instance_class == "db.t4g.medium"
+    error_message = "The default database should be db.t4g.medium (4 GB)."
+  }
+}
+
+run "a_db_t4g_small_database_is_accepted" {
+  command = plan
+
+  variables {
+    db_instance_class = "db.t4g.small"
+  }
+
+  assert {
+    condition     = aws_db_instance.main.instance_class == "db.t4g.small"
+    error_message = "db.t4g.small (2 GB) is the smallest size the template should accept."
+  }
+}
+
+run "a_db_t4g_micro_database_is_refused" {
+  command = plan
+
+  variables {
+    db_instance_class = "db.t4g.micro"
+  }
+
+  expect_failures = [var.db_instance_class]
+}
+
+run "a_db_t3_micro_database_is_refused" {
+  command = plan
+
+  variables {
+    db_instance_class = "db.t3.micro"
+  }
+
+  expect_failures = [var.db_instance_class]
+}
+
+run "a_db_t2_micro_database_is_refused" {
+  command = plan
+
+  variables {
+    db_instance_class = "db.t2.micro"
+  }
+
+  expect_failures = [var.db_instance_class]
+}
+
+run "a_nano_database_is_refused" {
+  command = plan
+
+  variables {
+    db_instance_class = "db.t4g.nano"
+  }
+
+  expect_failures = [var.db_instance_class]
+}
+
+run "the_database_closes_connections_whose_client_has_gone" {
+  command = plan
+
+  assert {
+    condition     = aws_db_parameter_group.main.family == "postgres17"
+    error_message = "The parameter group should be for the database's engine version (postgres17 for PostgreSQL 17)."
+  }
+  assert {
+    condition = tomap({ for p in aws_db_parameter_group.main.parameter : p.name => p.value }) == tomap({
+      tcp_keepalives_idle                 = "60"
+      tcp_keepalives_interval             = "10"
+      tcp_keepalives_count                = "6"
+      idle_in_transaction_session_timeout = "600000"
+    })
+    error_message = "The group should set TCP keepalives (a dead client found within about 2 minutes) and a 10-minute idle-in-transaction limit, and nothing else: no max_connections and no statement_timeout."
+  }
+  assert {
+    condition     = aws_db_instance.main.parameter_group_name == aws_db_parameter_group.main.name
+    error_message = "The database should use the deployment's parameter group, not the default one."
+  }
+}
+
+run "the_idle_transaction_limit_is_a_setting" {
+  command = plan
+
+  variables {
+    db_idle_in_transaction_timeout_minutes = 15
+  }
+
+  assert {
+    condition     = one([for p in aws_db_parameter_group.main.parameter : p.value if p.name == "idle_in_transaction_session_timeout"]) == "900000"
+    error_message = "db_idle_in_transaction_timeout_minutes should set idle_in_transaction_session_timeout, in milliseconds."
+  }
+}
+
+run "the_idle_transaction_limit_can_be_turned_off" {
+  command = plan
+
+  variables {
+    db_idle_in_transaction_timeout_minutes = 0
+  }
+
+  assert {
+    condition     = one([for p in aws_db_parameter_group.main.parameter : p.value if p.name == "idle_in_transaction_session_timeout"]) == "0"
+    error_message = "0 should turn the idle-in-transaction limit off (Postgres reads 0 as no limit)."
+  }
+}
+
+run "an_idle_transaction_limit_in_part_minutes_is_refused" {
+  command = plan
+
+  variables {
+    db_idle_in_transaction_timeout_minutes = 2.5
+  }
+
+  expect_failures = [var.db_idle_in_transaction_timeout_minutes]
+}
+
+run "the_parameter_group_follows_the_engine_major_version" {
+  command = plan
+
+  variables {
+    db_engine_version = "16"
+  }
+
+  override_data {
+    target = data.aws_rds_engine_version.postgres
+    values = {
+      version_actual         = "16.13"
+      parameter_group_family = "postgres16"
+    }
+  }
+
+  assert {
+    condition     = aws_db_parameter_group.main.family == "postgres16"
+    error_message = "A PostgreSQL 16 database should get a postgres16 parameter group."
+  }
+}
+
 # S3 traffic from the private subnets skips the NAT gateway, which charges per
 # GB: a gateway endpoint in the deployment's region, on the private route table.
 run "s3_traffic_goes_through_a_gateway_endpoint" {
@@ -1373,7 +1861,8 @@ run "a_newer_default_postgres_version_keeps_the_database_as_it_is" {
   override_data {
     target = data.aws_rds_engine_version.postgres
     values = {
-      version_actual = "17.10"
+      version_actual         = "17.10"
+      parameter_group_family = "postgres17"
     }
   }
 
@@ -1395,4 +1884,501 @@ run "s3_endpoint_is_on_the_private_route_table" {
     condition     = length(aws_vpc_endpoint.s3.route_table_ids) == 1 && contains(aws_vpc_endpoint.s3.route_table_ids, aws_route_table.private.id)
     error_message = "The S3 endpoint should be on the private subnets' route table, where the containers run, and only there."
   }
+}
+
+# --- Qdrant's key -----------------------------------------------------------
+
+run "qdrants_key_is_not_in_its_start_up_script" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  override_resource {
+    target          = random_password.qdrant_api_key
+    override_during = plan
+    values          = { result = "test-qdrant-key-not-real" }
+  }
+  override_resource {
+    target          = aws_secretsmanager_secret.qdrant
+    override_during = plan
+    values          = { arn = "arn:aws:secretsmanager:us-east-2:123456789012:secret:evidencelab/qdrant-AbCdEf" }
+  }
+
+  assert {
+    condition     = !strcontains(aws_instance.qdrant[0].user_data, "test-qdrant-key-not-real")
+    error_message = "Qdrant's key must not be written into the instance's start-up script."
+  }
+  assert {
+    condition     = strcontains(aws_instance.qdrant[0].user_data, "secretsmanager get-secret-value") && strcontains(aws_instance.qdrant[0].user_data, "--secret-id 'arn:aws:secretsmanager:us-east-2:123456789012:secret:evidencelab/qdrant-AbCdEf'")
+    error_message = "The start-up script should read Qdrant's key from its own secret."
+  }
+  assert {
+    condition     = strcontains(aws_instance.qdrant[0].user_data, "--env-file /var/lib/qdrant/env") && strcontains(aws_instance.qdrant[0].user_data, "chmod 600 /var/lib/qdrant/env")
+    error_message = "The key should reach Docker through a file only root can read."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret_version.qdrant[0].secret_string == "test-qdrant-key-not-real"
+    error_message = "Qdrant's own secret should hold the key the containers use."
+  }
+  assert {
+    condition     = strcontains(aws_instance.qdrant[0].user_data, "- [scripts-user, always]")
+    error_message = "The start-up script should run at every boot, so a changed script takes effect on the next start."
+  }
+}
+
+run "changing_qdrants_start_up_script_keeps_the_instance" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  assert {
+    condition     = aws_instance.qdrant[0].user_data_replace_on_change == false
+    error_message = "A new start-up script must not replace the Qdrant instance: its index is on the instance's disk."
+  }
+}
+
+run "qdrants_instance_may_read_only_its_own_key" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  override_resource {
+    target          = aws_secretsmanager_secret.qdrant
+    override_during = plan
+    values          = { arn = "arn:aws:secretsmanager:us-east-2:123456789012:secret:evidencelab/qdrant-AbCdEf" }
+  }
+  override_resource {
+    target          = aws_iam_instance_profile.qdrant
+    override_during = plan
+    values          = { name = "evidencelab-qdrant" }
+  }
+
+  assert {
+    condition     = aws_instance.qdrant[0].iam_instance_profile == "evidencelab-qdrant"
+    error_message = "The Qdrant instance should run with its own instance profile."
+  }
+  assert {
+    condition = (
+      length(data.aws_iam_policy_document.qdrant_read_key[0].statement) == 1
+      && data.aws_iam_policy_document.qdrant_read_key[0].statement[0].actions == toset(["secretsmanager:GetSecretValue"])
+      && data.aws_iam_policy_document.qdrant_read_key[0].statement[0].resources == toset(["arn:aws:secretsmanager:us-east-2:123456789012:secret:evidencelab/qdrant-AbCdEf"])
+    )
+    error_message = "The Qdrant instance should be allowed to read its own key and nothing else."
+  }
+}
+
+run "with_a_qdrant_url_there_is_no_qdrant_role_or_secret" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  variables {
+    qdrant_url = "https://cluster.us-east-2-0.aws.cloud.qdrant.io:6333"
+  }
+
+  assert {
+    condition     = length(aws_iam_role.qdrant) == 0 && length(aws_secretsmanager_secret.qdrant) == 0 && length(aws_iam_instance_profile.qdrant) == 0
+    error_message = "Without a Qdrant instance there should be no role or secret for one."
+  }
+}
+
+# --- Redis password ---------------------------------------------------------
+
+run "redis_requires_a_password_that_the_containers_get_as_a_secret" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  override_resource {
+    target          = random_password.redis_auth_token
+    override_during = plan
+    values          = { result = "test-redis-password-not-real" }
+  }
+  override_resource {
+    target          = aws_elasticache_replication_group.main
+    override_during = plan
+    values          = { primary_endpoint_address = "master.evidencelab.abc123.use2.cache.amazonaws.com" }
+  }
+
+  assert {
+    condition     = aws_elasticache_replication_group.main.auth_token == "test-redis-password-not-real"
+    error_message = "Redis should require the generated password."
+  }
+  assert {
+    condition     = random_password.redis_auth_token.special == false && random_password.redis_auth_token.length >= 16
+    error_message = "The Redis password should be 16 or more letters and digits: ElastiCache refuses most punctuation."
+  }
+  assert {
+    condition     = local.app_secrets["RATELIMIT_STORAGE_URL"] == "rediss://:test-redis-password-not-real@master.evidencelab.abc123.use2.cache.amazonaws.com:6379/0"
+    error_message = "The Redis URL should carry the password, over TLS."
+  }
+  assert {
+    condition     = !contains(keys(local.app_environment), "RATELIMIT_STORAGE_URL")
+    error_message = "The Redis URL holds the password, so it must not be a plain container setting."
+  }
+  assert {
+    condition     = contains([for s in local.app_secrets_refs : s.name], "RATELIMIT_STORAGE_URL")
+    error_message = "The containers should get the Redis URL from the app secret."
+  }
+}
+
+run "an_existing_redis_gets_its_password_in_place" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  assert {
+    condition     = aws_elasticache_replication_group.main.auth_token_update_strategy == "ROTATE"
+    error_message = "Adding the password to an existing Redis must use ROTATE, which AWS applies in place while the containers switch over."
+  }
+}
+
+# --- Security groups --------------------------------------------------------
+
+run "each_container_group_accepts_only_what_it_serves" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  override_resource {
+    target          = aws_security_group.ui
+    override_during = plan
+    values          = { id = "sg-ui" }
+  }
+  override_resource {
+    target          = aws_security_group.tasks
+    override_during = plan
+    values          = { id = "sg-tasks" }
+  }
+  override_resource {
+    target          = aws_security_group.embedding
+    override_during = plan
+    values          = { id = "sg-embedding" }
+  }
+  override_resource {
+    target          = aws_security_group.alb
+    override_during = plan
+    values          = { id = "sg-alb" }
+  }
+  override_resource {
+    target          = aws_security_group.data
+    override_during = plan
+    values          = { id = "sg-data" }
+  }
+
+  # Only the load balancer reaches ui, only on port 80.
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.ui_from_alb.security_group_id == "sg-ui" && aws_vpc_security_group_ingress_rule.ui_from_alb.referenced_security_group_id == "sg-alb" && aws_vpc_security_group_ingress_rule.ui_from_alb.from_port == 80 && aws_vpc_security_group_ingress_rule.ui_from_alb.to_port == 80
+    error_message = "ui should accept port 80 from the load balancer."
+  }
+  assert {
+    condition     = aws_vpc_security_group_egress_rule.alb_to_ui.referenced_security_group_id == "sg-ui"
+    error_message = "The load balancer should send to the ui group."
+  }
+  # The api and mcp accept only ui, on their own ports.
+  assert {
+    condition = (
+      length(aws_vpc_security_group_ingress_rule.tasks_from_ui) == 2
+      && alltrue([for r in values(aws_vpc_security_group_ingress_rule.tasks_from_ui) : r.security_group_id == "sg-tasks" && r.referenced_security_group_id == "sg-ui" && r.from_port == r.to_port])
+      && sort([for r in values(aws_vpc_security_group_ingress_rule.tasks_from_ui) : tostring(r.from_port)]) == tolist(["8000", "8001"])
+    )
+    error_message = "The tasks group should accept only ports 8000 (api) and 8001 (mcp), only from ui."
+  }
+  assert {
+    condition     = sort([for r in values(aws_vpc_security_group_egress_rule.ui_to_backend) : "${r.referenced_security_group_id}:${r.from_port}-${r.to_port}"]) == tolist(["sg-tasks:8000-8000", "sg-tasks:8001-8001"])
+    error_message = "ui should reach only the api and mcp ports in the tasks group."
+  }
+  assert {
+    condition     = aws_vpc_security_group_egress_rule.ui_https_out.ip_protocol == "tcp" && aws_vpc_security_group_egress_rule.ui_https_out.from_port == 443 && aws_vpc_security_group_egress_rule.ui_https_out.to_port == 443
+    error_message = "ui should reach the internet only over HTTPS."
+  }
+  # Embedding accepts only the tasks group, on 7997, and goes out only on 443.
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.embedding_from_tasks.security_group_id == "sg-embedding" && aws_vpc_security_group_ingress_rule.embedding_from_tasks.referenced_security_group_id == "sg-tasks" && aws_vpc_security_group_ingress_rule.embedding_from_tasks.from_port == 7997 && aws_vpc_security_group_ingress_rule.embedding_from_tasks.to_port == 7997
+    error_message = "Embedding should accept port 7997 from the tasks group only."
+  }
+  assert {
+    condition     = aws_vpc_security_group_egress_rule.embedding_https_out.ip_protocol == "tcp" && aws_vpc_security_group_egress_rule.embedding_https_out.from_port == 443 && aws_vpc_security_group_egress_rule.embedding_https_out.to_port == 443
+    error_message = "Embedding should reach the internet only over HTTPS."
+  }
+  # Each service is in its own group.
+  assert {
+    condition = (
+      aws_ecs_service.ui.network_configuration[0].security_groups == toset(["sg-ui"])
+      && aws_ecs_service.backend["api"].network_configuration[0].security_groups == toset(["sg-tasks"])
+      && aws_ecs_service.backend["mcp"].network_configuration[0].security_groups == toset(["sg-tasks"])
+      && aws_ecs_service.backend["embedding"].network_configuration[0].security_groups == toset(["sg-embedding"])
+    )
+    error_message = "ui, api/mcp and embedding should each run in their own security group."
+  }
+  # The data services still accept the tasks group, Qdrant on 6333 only.
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.data_from_tasks["qdrant"].referenced_security_group_id == "sg-tasks" && aws_vpc_security_group_ingress_rule.data_from_tasks["qdrant"].from_port == 6333 && aws_vpc_security_group_ingress_rule.data_from_tasks["qdrant"].to_port == 6333
+    error_message = "Qdrant should be reachable from the tasks group (api, mcp, pipeline, restore) on 6333 only."
+  }
+}
+
+run "the_tasks_group_keeps_its_name_so_it_is_not_replaced" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  assert {
+    condition     = aws_security_group.tasks.name == "evidencelab-tasks" && aws_security_group.tasks.description == "Evidence Lab containers"
+    error_message = "Renaming or redescribing the tasks group would replace it on upgrade."
+  }
+}
+
+# --- Web app image registry -------------------------------------------------
+
+run "the_web_app_registry_never_overwrites_a_tag_and_scans_each_push" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  assert {
+    condition     = aws_ecr_repository.ui.image_tag_mutability == "IMMUTABLE"
+    error_message = "A web app image tag should never be pushed twice."
+  }
+  assert {
+    condition     = aws_ecr_repository.ui.image_scanning_configuration[0].scan_on_push == true
+    error_message = "ECR should scan each web app image when it is pushed."
+  }
+}
+
+# The tag parameter is created with ui_image_tag and then left to
+# scripts/build-ui-image.sh. Here it was created with "first-build"; a later
+# plan with another ui_image_tag must keep the recorded tag, not go back to the
+# setting.
+run "the_image_tag_parameter_is_created" {
+  command   = apply
+  state_key = "ui_image_tag"
+
+  variables {
+    ui_image_tag = "first-build"
+  }
+
+  plan_options {
+    target = [aws_ssm_parameter.ui_image_tag]
+  }
+}
+
+run "the_ui_service_runs_the_tag_the_build_recorded" {
+  command   = plan
+  state_key = "ui_image_tag"
+
+  variables {
+    ui_image_tag = "a-later-setting"
+  }
+
+  override_resource {
+    target          = aws_ecr_repository.ui
+    override_during = plan
+    values          = { repository_url = "123456789012.dkr.ecr.us-east-2.amazonaws.com/evidencelab/ui" }
+  }
+
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.ui.container_definitions)[0].image == "123456789012.dkr.ecr.us-east-2.amazonaws.com/evidencelab/ui:first-build"
+    error_message = "The ui task should run the tag recorded in the parameter, not go back to ui_image_tag."
+  }
+}
+
+run "the_image_tag_parameter_starts_at_ui_image_tag" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  assert {
+    condition     = aws_ssm_parameter.ui_image_tag.name == "/evidencelab/ui-image-tag" && aws_ssm_parameter.ui_image_tag.insecure_value == "latest"
+    error_message = "The tag parameter should start at ui_image_tag, the tag an existing deployment already runs."
+  }
+}
+
+# --- Security logs (security_logs.tf) ------------------------------------------
+
+# These runs keep a state of their own: the apply runs above leave state
+# that a plan here must not start from.
+
+run "security_logs_are_off_by_default" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    cloudfront_enabled = true
+  }
+
+  assert {
+    condition = alltrue([
+      length(aws_s3_bucket.security_logs) == 0,
+      length(aws_s3_bucket.waf_logs) == 0,
+      length(aws_flow_log.vpc) == 0,
+      length(aws_wafv2_web_acl_logging_configuration.site) == 0,
+      length(aws_cloudwatch_log_group.postgres) == 0,
+      length(aws_s3_bucket_acl.security_logs) == 0,
+    ])
+    error_message = "Without security_logs there should be no log buckets, flow log, WAF logging or Postgres log group."
+  }
+  assert {
+    condition     = length(aws_lb.main.access_logs) == 0 || !aws_lb.main.access_logs[0].enabled
+    error_message = "Without security_logs the load balancer should not write access logs."
+  }
+  assert {
+    condition     = length(aws_cloudfront_distribution.site[0].logging_config) == 0
+    error_message = "Without security_logs CloudFront should not write access logs."
+  }
+  assert {
+    condition     = length(aws_db_instance.main.enabled_cloudwatch_logs_exports) == 0
+    error_message = "Without security_logs the database should not send its log to CloudWatch."
+  }
+}
+
+run "security_logs_without_cloudfront_log_the_load_balancer_network_and_database" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs = true
+  }
+
+  assert {
+    condition     = length(aws_s3_bucket.security_logs) == 1 && aws_s3_bucket.security_logs[0].force_destroy
+    error_message = "security_logs should create one logs bucket that teardown can delete."
+  }
+  assert {
+    condition     = aws_lb.main.access_logs[0].enabled && aws_lb.main.access_logs[0].prefix == "alb"
+    error_message = "The load balancer should write access logs under alb/ in the logs bucket."
+  }
+  assert {
+    condition     = aws_flow_log.vpc[0].log_destination_type == "s3" && aws_flow_log.vpc[0].traffic_type == "ALL"
+    error_message = "VPC flow logs should record all traffic to S3."
+  }
+  assert {
+    condition     = aws_db_instance.main.enabled_cloudwatch_logs_exports == toset(["postgresql"])
+    error_message = "The database should send its Postgres log to CloudWatch."
+  }
+  assert {
+    condition     = aws_cloudwatch_log_group.postgres[0].name == "/aws/rds/instance/evidencelab/postgresql"
+    error_message = "The Postgres log group should be the one RDS writes to, so its retention applies."
+  }
+  assert {
+    condition     = length(aws_s3_bucket.waf_logs) == 0 && length(aws_wafv2_web_acl_logging_configuration.site) == 0
+    error_message = "Without CloudFront there is no web ACL, so there should be no WAF logging."
+  }
+  assert {
+    condition     = length(aws_s3_bucket_acl.security_logs) == 0
+    error_message = "Without CloudFront the logs bucket needs no ACL."
+  }
+}
+
+run "security_logs_buckets_are_private_encrypted_and_https_only" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs      = true
+    cloudfront_enabled = true
+  }
+
+  assert {
+    condition = alltrue([for b in aws_s3_bucket_public_access_block.security_logs :
+    b.block_public_acls && b.block_public_policy && b.ignore_public_acls && b.restrict_public_buckets])
+    error_message = "Both log buckets should block public access."
+  }
+  assert {
+    condition = alltrue([for e in aws_s3_bucket_server_side_encryption_configuration.security_logs :
+    one(one(e.rule).apply_server_side_encryption_by_default).sse_algorithm == "AES256"])
+    error_message = "Both log buckets should be encrypted with S3-managed keys, the only kind load balancer logs accept."
+  }
+  assert {
+    condition     = length(aws_s3_bucket_policy.security_logs) == 1 && length(aws_s3_bucket_policy.waf_logs) == 1
+    error_message = "Both log buckets should have a bucket policy."
+  }
+  assert {
+    condition = alltrue([for d in [data.aws_iam_policy_document.security_logs_bucket[0], data.aws_iam_policy_document.waf_logs_bucket[0]] :
+    anytrue([for s in d.statement : s.sid == "HttpsOnly" && s.effect == "Deny" && one(s.condition).variable == "aws:SecureTransport" && contains(one(s.condition).values, "false")])])
+    error_message = "Both log buckets should refuse plain HTTP."
+  }
+  assert {
+    condition = anytrue([for s in data.aws_iam_policy_document.security_logs_bucket[0].statement :
+    contains(flatten([for p in s.principals : p.identifiers]), "logdelivery.elasticloadbalancing.amazonaws.com")])
+    error_message = "The logs bucket should let the load balancer's log delivery service write."
+  }
+}
+
+run "security_logs_with_cloudfront_log_cloudfront_and_waf" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs      = true
+    cloudfront_enabled = true
+  }
+
+  assert {
+    condition     = length(aws_cloudfront_distribution.site[0].logging_config) == 1 && aws_cloudfront_distribution.site[0].logging_config[0].prefix == "cloudfront/" && !aws_cloudfront_distribution.site[0].logging_config[0].include_cookies
+    error_message = "CloudFront should write access logs, without cookies, under cloudfront/ in the logs bucket."
+  }
+  assert {
+    condition     = aws_s3_bucket_ownership_controls.security_logs[0].rule[0].object_ownership == "BucketOwnerPreferred" && length(aws_s3_bucket_acl.security_logs) == 1
+    error_message = "CloudFront's legacy logs need a bucket with ACLs on and a grant to its log delivery account."
+  }
+  assert {
+    condition     = aws_s3_bucket.waf_logs[0].region == "us-east-1" && startswith(aws_s3_bucket.waf_logs[0].bucket_prefix, "aws-waf-logs-")
+    error_message = "The WAF log bucket should be in us-east-1 with the aws-waf-logs- name WAF requires."
+  }
+  assert {
+    condition     = aws_wafv2_web_acl_logging_configuration.site[0].region == "us-east-1"
+    error_message = "WAF logging for a CloudFront web ACL is set in us-east-1."
+  }
+  assert {
+    condition     = toset([for f in aws_wafv2_web_acl_logging_configuration.site[0].redacted_fields : f.single_header[0].name]) == toset(["cookie", "authorization", "x-api-key"])
+    error_message = "WAF records should leave out the cookie, authorization and x-api-key headers."
+  }
+}
+
+run "security_logs_keep_logs_for_the_retention_days" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs               = true
+    cloudfront_enabled          = true
+    security_log_retention_days = 30
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_group.postgres[0].retention_in_days == 30
+    error_message = "The Postgres log group should keep its log for security_log_retention_days."
+  }
+  assert {
+    condition = length(aws_s3_bucket_lifecycle_configuration.security_logs) == 2 && alltrue([for l in aws_s3_bucket_lifecycle_configuration.security_logs :
+    one(one(l.rule).expiration).days == 30])
+    error_message = "Both log buckets should delete files after security_log_retention_days."
+  }
+}
+
+run "security_log_retention_defaults_to_90_days" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs = true
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_group.postgres[0].retention_in_days == 90
+    error_message = "The default retention should be 90 days."
+  }
+}
+
+run "a_security_log_retention_cloudwatch_does_not_offer_is_refused" {
+  command   = plan
+  state_key = "security_logs"
+
+  variables {
+    security_logs               = true
+    security_log_retention_days = 45
+  }
+
+  expect_failures = [var.security_log_retention_days]
 }

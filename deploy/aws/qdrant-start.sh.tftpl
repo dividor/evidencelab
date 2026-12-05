@@ -1,0 +1,41 @@
+#!/bin/bash
+# Starts Qdrant on its EC2 instance, at every boot (data.tf).
+#
+# The key comes from Secrets Manager, read with the instance's own role, and
+# goes to Docker through a file only root can read. It is fetched before the
+# running container is touched: if that fails, the old container keeps
+# running and this script stops with an error in /var/log/cloud-init-output.log.
+set -euo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+mkdir -p /var/lib/qdrant/storage
+
+# Just after the role is attached, its credentials can take a minute to arrive.
+key=""
+for attempt in $(seq 1 30); do
+    if key="$(aws secretsmanager get-secret-value --region '${region}' \
+        --secret-id '${secret_id}' --query SecretString --output text)"; then
+        break
+    fi
+    echo "Could not read Qdrant's key (attempt $attempt of 30); trying again in 10 seconds." >&2
+    sleep 10
+done
+if [ -z "$key" ]; then
+    echo "Could not read Qdrant's key from Secrets Manager. Qdrant was not (re)started." >&2
+    exit 1
+fi
+
+umask 077
+printf 'QDRANT__SERVICE__API_KEY=%s\n' "$key" > /var/lib/qdrant/env
+chmod 600 /var/lib/qdrant/env
+unset key
+
+docker pull '${image}'
+if docker container inspect qdrant >/dev/null 2>&1; then
+    docker rm -f qdrant
+fi
+docker run -d --name qdrant --restart always -p 6333:6333 \
+    -v /var/lib/qdrant/storage:/qdrant/storage \
+    --env-file /var/lib/qdrant/env \
+    '${image}'

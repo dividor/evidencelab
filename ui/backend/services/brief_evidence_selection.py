@@ -19,6 +19,7 @@ from ui.backend.services.assistant_grounding import (
 )
 from ui.backend.services.assistant_settings import assistant_prompt_templates
 from ui.backend.services.brief_citation_model import cited_numbers_in_order
+from ui.backend.services.brief_rules import PICKED_SENTENCES, brief_rule_on
 from ui.backend.services.citation_fidelity import split_sentences
 
 logger = logging.getLogger(__name__)
@@ -151,14 +152,28 @@ async def select_brief_evidence(
         accepted.update(selected)
         if selected or not subject:
             subject = group_subject
+    shown = accepted if brief_rule_on(PICKED_SENTENCES) else _whole(evidence, accepted)
     return (
         {
             label: {**evidence[label], "brief_subject_evidence": quotes[0]}
             for label, quotes in accepted.items()
         },
-        _draft_excerpts(evidence, accepted),
+        _draft_excerpts(evidence, shown),
         subject,
     )
+
+
+def _whole(
+    evidence: dict[int, Passage], accepted: dict[int, list[str]]
+) -> dict[int, list[str]]:
+    """Every sentence of each passage the selection kept, under its subject line."""
+    return {
+        label: [
+            lines[0],
+            *split_sentences(passage_for_agent(evidence[label]["text"])),
+        ]
+        for label, lines in accepted.items()
+    }
 
 
 async def _select_passage_group(

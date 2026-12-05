@@ -156,7 +156,7 @@ def build_toc_prompts(
 
 
 def resolve_llm_config(
-    llm_config: Dict[str, Any]
+    llm_config: Dict[str, Any],
 ) -> Tuple[str | None, str, float, int, str | None]:
     """Resolve LLM configuration into model/provider parameters."""
     llm_model_config = llm_config.get("llm_model", {})

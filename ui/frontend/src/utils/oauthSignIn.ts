@@ -110,11 +110,14 @@ export async function startOAuthSignIn(
  * How the sign-in screen of this browser tab goes to the only provider by
  * itself (only on sites whose one way to sign in is Microsoft or Google; see
  * onlyOAuthProvider). Nothing stored: it goes. "pick-account": it goes, and
- * asks the provider for its account picker. "paused": it shows the button.
+ * asks the provider for its account picker. "pick-account-when-back": the
+ * same, but only once the person comes back to the tab (see
+ * whenPersonReturns). "paused": it shows the button.
  */
 const AUTO_SIGN_IN_KEY = 'evidencelab_auto_sign_in';
 const PAUSED = 'paused';
 const PICK_ACCOUNT = 'pick-account';
+const PICK_ACCOUNT_WHEN_BACK = 'pick-account-when-back';
 
 /**
  * Stop the sign-in screen going to the provider by itself in this browser tab
@@ -136,6 +139,16 @@ export function pickAccountNextTime(): void {
   window.sessionStorage.setItem(AUTO_SIGN_IN_KEY, PICK_ACCOUNT);
 }
 
+/**
+ * Like pickAccountNextTime, but the trip waits until the person comes back to
+ * this tab. Set when the session ends while they may be away: it timed out,
+ * or another tab signed out. A sign-in is only valid for a few minutes, so
+ * going at once would leave the provider's page to expire before they return.
+ */
+export function pickAccountWhenBack(): void {
+  window.sessionStorage.setItem(AUTO_SIGN_IN_KEY, PICK_ACCOUNT_WHEN_BACK);
+}
+
 /** Let the sign-in screen go to the provider by itself again, without asking. */
 export function resumeAutoSignIn(): void {
   window.sessionStorage.removeItem(AUTO_SIGN_IN_KEY);
@@ -146,5 +159,88 @@ export function autoSignInPaused(): boolean {
 }
 
 export function accountPickRequested(): boolean {
-  return window.sessionStorage.getItem(AUTO_SIGN_IN_KEY) === PICK_ACCOUNT;
+  const value = window.sessionStorage.getItem(AUTO_SIGN_IN_KEY);
+  return value === PICK_ACCOUNT || value === PICK_ACCOUNT_WHEN_BACK;
+}
+
+/** Whether the next trip from this tab waits for the person to come back. */
+export function waitsForPersonToReturn(): boolean {
+  return window.sessionStorage.getItem(AUTO_SIGN_IN_KEY) === PICK_ACCOUNT_WHEN_BACK;
+}
+
+/**
+ * How far the pointer must move to count as someone moving the mouse. Browsers
+ * also send mouse-move events, at the same position, when the page changes
+ * under a pointer nobody is touching.
+ */
+const RETURN_MOVE_PX = 8;
+
+/**
+ * Call BACK once the person is at this tab again: they switch to it or to the
+ * browser window, press a key, click, touch, scroll with the wheel, or move
+ * the mouse. Returns the way to stop listening.
+ */
+export function whenPersonReturns(back: () => void): () => void {
+  let start: { x: number; y: number } | null = null;
+  const onMove = (event: MouseEvent) => {
+    if (start === null) {
+      start = { x: event.clientX, y: event.clientY };
+      return;
+    }
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) >= RETURN_MOVE_PX) back();
+  };
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') back();
+  };
+  const windowEvents = ['keydown', 'mousedown', 'touchstart', 'wheel', 'focus'] as const;
+  for (const name of windowEvents) window.addEventListener(name, back, { passive: true });
+  window.addEventListener('mousemove', onMove, { passive: true });
+  document.addEventListener('visibilitychange', onVisible);
+  return () => {
+    for (const name of windowEvents) window.removeEventListener(name, back);
+    window.removeEventListener('mousemove', onMove);
+    document.removeEventListener('visibilitychange', onVisible);
+  };
+}
+
+/*
+ * When the sign-in callback can't sign someone in, it sends the browser back
+ * to the page with a mark at the end of the address's query:
+ * - sign_in=failed: it started the sign-in again by itself, once, and could
+ *   not finish that one either (it took too long, or another tab started a
+ *   newer one);
+ * - sign_in=not_allowed: the account's email domain is not one this site
+ *   allows (AUTH_ALLOWED_EMAIL_DOMAINS).
+ */
+export type SignInFailure = 'failed' | 'not_allowed';
+
+const SIGN_IN_MARKS = new Map<string, SignInFailure>([
+  ['sign_in=failed', 'failed'],
+  ['sign_in=not_allowed', 'not_allowed'],
+]);
+
+function queryParts(search: string): string[] {
+  return search.replace(/^\?/, '').split('&').filter((part) => part !== '');
+}
+
+/** Why a sign-in this page was opened from failed, or null if none did. */
+export function signInFailureHere(): SignInFailure | null {
+  const mark = queryParts(window.location.search).find((part) => SIGN_IN_MARKS.has(part));
+  return mark ? SIGN_IN_MARKS.get(mark) ?? null : null;
+}
+
+/**
+ * Take the sign-in-failed mark out of the address bar, leaving the rest of the
+ * address exactly as it was, and stop this tab going to the provider by itself,
+ * so the sign-in screen shows its button.
+ */
+export function acknowledgeSignInFailure(): void {
+  pauseAutoSignIn();
+  const rest = queryParts(window.location.search).filter((part) => !SIGN_IN_MARKS.has(part));
+  const search = rest.length ? `?${rest.join('&')}` : '';
+  window.history.replaceState(
+    window.history.state,
+    '',
+    `${window.location.pathname}${search}${window.location.hash}`,
+  );
 }

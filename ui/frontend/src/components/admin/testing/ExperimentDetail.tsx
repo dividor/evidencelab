@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { WanderingSpinner } from '../../WanderingSpinner';
+import React, { useCallback, useEffect, useState } from 'react';
+import { pollOneAtATime } from '../../../utils/pollOneAtATime';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
 import type {
@@ -97,6 +99,95 @@ const RunConfigPanel: React.FC<{ run: TestRun; previous?: TestRun }> = ({ run, p
   );
 };
 
+type RunStatsSummary = TestRun['summary_stats'];
+
+/** The run header's figures: progress while it runs, pass rate, score and duration after. */
+export const RunHeaderMetrics: React.FC<{ stats: RunStatsSummary; active: boolean; unit: string }> = ({
+  stats,
+  active,
+  unit,
+}) => {
+  if (active && stats?.progress) {
+    return (
+      <span className="testing-run-metrics">
+        <span className="testing-run-metric">
+          <strong>
+            {stats.progress.completed}
+            <span className="testing-run-progress-of">/{stats.progress.total}</span>
+          </strong>
+          <span className="testing-run-metric-label">{unit}s</span>
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span className="testing-run-metrics">
+      <span className="testing-run-metric">
+        <strong className={`testing-passrate testing-passrate--${passRateLevel(stats?.pass_rate)}`}>
+          {formatPercent(stats?.pass_rate)}
+        </strong>
+        <span className="testing-run-metric-label">pass</span>
+      </span>
+      <span className="testing-run-metric">
+        <strong>{formatScore(stats?.mean_score)}</strong>
+        <span className="testing-run-metric-label">Mean Total Score</span>
+      </span>
+      <span className="testing-run-metric">
+        <strong>{formatMs(stats?.duration_ms)}</strong>
+        <span className="testing-run-metric-label">dur</span>
+      </span>
+    </span>
+  );
+};
+
+/** The run's per-case (or per-section, for Briefs) results table. */
+export const RunResults: React.FC<{
+  run: TestRun;
+  caseInputs: Record<string, Record<string, unknown>>;
+  brief: boolean;
+  active: boolean;
+}> = ({ run, caseInputs, brief, active }) => {
+  const results = run.results || [];
+  const remaining = run.summary_stats?.progress?.remaining_sections;
+  return (
+    <ResultTable brief={brief} heading={brief ? 'Section and template' : 'Case'}>
+        {results.map((r) => (
+          <ResultRow key={r.id} brief={brief} result={r} input={r.test_case_id ? caseInputs[r.test_case_id] : undefined} />
+        ))}
+        <RemainingSections sections={remaining} />
+        {results.length === 0 && !remaining?.length && (
+          <tr>
+            <td colSpan={brief ? 8 : 6} className="text-muted">
+              {active ? 'Running — results appear here as each case finishes…' : 'No results.'}
+            </td>
+          </tr>
+        )}
+    </ResultTable>
+  );
+};
+
+/** What an open run shows: its error, progress, statistics, configuration and results. */
+export const RunBody: React.FC<{
+  run: TestRun;
+  previous?: TestRun;
+  caseInputs: Record<string, Record<string, unknown>>;
+  brief: boolean;
+  active: boolean;
+  unit: string;
+}> = ({ run, previous, caseInputs, brief, active, unit }) => {
+  const stats = run.summary_stats;
+  return (
+    <div className="testing-run-body">
+      {stats?.error && <div className="auth-error">Run error: {stats.error}</div>}
+      {active && <RunProgressBar progress={stats?.progress} unit={unit} />}
+      <RunStats stats={stats} brief={brief} total={stats?.total} passed={stats?.passed} failed={stats?.failed}
+        errored={stats?.errored} started={run.started_at} finished={run.finished_at} />
+      <RunConfigPanel run={run} previous={previous} />
+      <RunResults run={run} caseInputs={caseInputs} brief={brief} active={active} />
+    </div>
+  );
+};
+
 const RunSection: React.FC<{
   run: TestRun;
   previous?: TestRun;
@@ -105,10 +196,7 @@ const RunSection: React.FC<{
   isLatest: boolean;
 }> = ({ run, previous, caseInputs, defaultOpen, isLatest }) => {
   const [open, setOpen] = useState(defaultOpen);
-  const stats = run.summary_stats;
   const active = isActive(run.status);
-  const results = run.results || [];
-  const level = passRateLevel(stats?.pass_rate);
   const isBrief = run.config?.capability === 'brief';
   const unit = isBrief ? 'section' : 'case';
   return (
@@ -127,59 +215,13 @@ const RunSection: React.FC<{
           {run.status}
         </span>
         {isLatest && <span className="testing-run-latest">Latest</span>}
-        {active && stats?.progress ? (
-          <span className="testing-run-metrics">
-            <span className="testing-run-metric">
-              <strong>
-                {stats.progress.completed}
-                <span className="testing-run-progress-of">/{stats.progress.total}</span>
-              </strong>
-              <span className="testing-run-metric-label">{unit}s</span>
-            </span>
-          </span>
-        ) : (
-          <span className="testing-run-metrics">
-            <span className="testing-run-metric">
-              <strong className={`testing-passrate testing-passrate--${level}`}>
-                {formatPercent(stats?.pass_rate)}
-              </strong>
-              <span className="testing-run-metric-label">pass</span>
-            </span>
-            <span className="testing-run-metric">
-              <strong>{formatScore(stats?.mean_score)}</strong>
-              <span className="testing-run-metric-label">Mean Total Score</span>
-            </span>
-            <span className="testing-run-metric">
-              <strong>{formatMs(stats?.duration_ms)}</strong>
-              <span className="testing-run-metric-label">dur</span>
-            </span>
-          </span>
-        )}
+        <RunHeaderMetrics stats={run.summary_stats} active={active} unit={unit} />
         <span className="testing-run-time">
           {formatTimestamp(run.finished_at || run.started_at)}
         </span>
       </button>
       {open && (
-        <div className="testing-run-body">
-          {stats?.error && <div className="auth-error">Run error: {stats.error}</div>}
-          {active && <RunProgressBar progress={stats?.progress} unit={unit} />}
-          <RunStats stats={stats} brief={isBrief} total={stats?.total} passed={stats?.passed} failed={stats?.failed}
-            errored={stats?.errored} started={run.started_at} finished={run.finished_at} />
-          <RunConfigPanel run={run} previous={previous} />
-          <ResultTable brief={isBrief} heading={isBrief ? 'Section and template' : 'Case'}>
-              {results.map((r) => (
-                <ResultRow key={r.id} brief={isBrief} result={r} input={r.test_case_id ? caseInputs[r.test_case_id] : undefined} />
-              ))}
-              <RemainingSections sections={stats?.progress?.remaining_sections} />
-              {results.length === 0 && !stats?.progress?.remaining_sections?.length && (
-                <tr>
-                  <td colSpan={isBrief ? 8 : 6} className="text-muted">
-                    {active ? 'Running — results appear here as each case finishes…' : 'No results.'}
-                  </td>
-                </tr>
-              )}
-          </ResultTable>
-        </div>
+        <RunBody run={run} previous={previous} caseInputs={caseInputs} brief={isBrief} active={active} unit={unit} />
       )}
     </div>
   );
@@ -232,7 +274,6 @@ const ExperimentDetail: React.FC<ExperimentDetailProps> = ({
   const [groups, setGroups] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Group id -> name, so the config can show the group name instead of a UUID.
   useEffect(() => {
@@ -291,24 +332,14 @@ const ExperimentDetail: React.FC<ExperimentDetailProps> = ({
     };
   }, [detail?.dataset_id]);
 
-  // Poll while pending/running.
+  // While the experiment is pending or running, load it again: each time only
+  // after the last answer has arrived, and not in a hidden tab.
   useEffect(() => {
-    const active = isActive(detail?.status);
-    if (active && timerRef.current === null) {
-      timerRef.current = setInterval(fetchDetail, POLL_INTERVAL_MS);
-    } else if (!active && timerRef.current !== null) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    return () => {
-      if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
+    if (!isActive(detail?.status)) return undefined;
+    return pollOneAtATime(fetchDetail, POLL_INTERVAL_MS);
   }, [detail?.status, fetchDetail]);
 
-  if (loading) return <div className="admin-loading">Loading...</div>;
+  if (loading) return <WanderingSpinner label="Loading experiment" />;
   if (!detail) {
     return (
       <div className="admin-section testing-section">

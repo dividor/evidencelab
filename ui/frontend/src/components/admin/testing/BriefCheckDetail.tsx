@@ -1,8 +1,10 @@
+import { briefPath } from '../../brief/briefPath';
+import { WanderingSpinner } from '../../WanderingSpinner';
 import '../../brief/claimAssessment.css';
 import type { BriefSectionReview, RunProgress } from '../../../types/testing';
 import { RunStats, RunProgressBar } from './BriefScoreStats';
 import { RemainingSections, ResultRow, ResultTable } from './ResultTable';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../../../config';
 import type { SearchResult } from '../../../types/api';
@@ -15,6 +17,7 @@ import type {
   CitationVerdict,
 } from '../../../types/testing';
 import { formatCostUsd, formatElapsed, formatPercent, formatTimestamp, formatTokens } from './testingFormat';
+import { pollOneAtATime } from '../../../utils/pollOneAtATime';
 import {
   EMPTY_FILTERS,
   filterPassages,
@@ -69,6 +72,12 @@ const COLUMNS: Array<{ key: string; label: string }> = [
 ];
 
 const isActive = (status?: string): boolean => status === 'pending' || status === 'running';
+
+const LOAD_FAILED = 'Failed to load the check';
+
+/** How many sections a running check has finished. */
+const sectionsChecked = (check: Pick<BriefCitationCheck, 'summary_stats'>) =>
+  check.summary_stats?.progress?.completed;
 
 /* ------------------------------------------------------------------ */
 /*  Summary header                                                    */
@@ -140,15 +149,32 @@ const Summary: React.FC<{ detail: CheckDetailType }> = ({ detail }) => {
   );
 };
 
+/**
+ * The section counts a full check's statistics show: how many sections it
+ * checks (from its progress, or else its section results) and how many
+ * passed, failed or hit an error.
+ */
+export function sectionCheckCounts(detail: CheckDetailType) {
+  const stats = detail.summary_stats;
+  const counts = stats?.section_counts;
+  return {
+    total: stats?.progress?.total ?? detail.section_results?.length,
+    passed: counts?.pass,
+    failed: counts?.fail,
+    errored: counts?.error,
+  };
+}
+
 function CheckResults({ detail, children }: React.PropsWithChildren<{ detail: CheckDetailType }>) {
   if (detail.check_kind !== 'full') return <><Summary detail={detail} />{children}</>;
   const active = isActive(detail.status);
+  const { total, passed, failed, errored } = sectionCheckCounts(detail);
   return <>
     {active && <RunProgressBar progress={detail.summary_stats?.progress} unit="section" />}
     {detail.status === 'failed' && <Summary detail={detail} />}
-    <RunStats brief stats={detail.summary_stats} total={detail.summary_stats?.progress?.total ?? detail.section_results?.length}
-      passed={detail.summary_stats?.section_counts?.pass} failed={detail.summary_stats?.section_counts?.fail}
-      errored={detail.summary_stats?.section_counts?.error} started={detail.started_at} finished={detail.finished_at} />
+    <RunStats brief stats={detail.summary_stats} total={total}
+      passed={passed} failed={failed}
+      errored={errored} started={detail.started_at} finished={detail.finished_at} />
     <SectionReviews title={detail.brief_title} sections={detail.section_results || []} counts={detail.summary_stats?.section_counts}
       remaining={active ? detail.summary_stats?.progress?.remaining_sections : undefined} />
     {detail.status === 'completed' &&
@@ -425,14 +451,13 @@ const BriefCheckDetail: React.FC<BriefCheckDetailProps> = ({
   const [filters, setFilters] = useState<PassageFilters>(EMPTY_FILTERS);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchDetail = useCallback(async () => {
     try {
       const resp = await axios.get<CheckDetailType>(`${API_BASE_URL}/testing/brief-checks/${checkId}`);
       setDetail(resp.data);
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to load the check');
+      setError(err.response?.data?.detail || LOAD_FAILED);
     }
   }, [checkId]);
 
@@ -440,21 +465,25 @@ const BriefCheckDetail: React.FC<BriefCheckDetailProps> = ({
     fetchDetail();
   }, [fetchDetail]);
 
+  // While the check runs, ask only how far it has got (a small answer), and
+  // only once the last answer has arrived. The results, which are megabytes
+  // for a long brief, are fetched again only when another section is done.
   useEffect(() => {
-    const active = isActive(detail?.status);
-    if (active && timerRef.current === null) {
-      timerRef.current = setInterval(fetchDetail, POLL_INTERVAL_MS);
-    } else if (!active && timerRef.current !== null) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    return () => {
-      if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
+    if (!detail || !isActive(detail.status)) return undefined;
+    return pollOneAtATime(async () => {
+      let progress: BriefCitationCheck;
+      try {
+        const resp = await axios.get<BriefCitationCheck>(`${API_BASE_URL}/testing/brief-checks/${checkId}/progress`);
+        progress = resp.data;
+      } catch (err: any) {
+        setError(err.response?.data?.detail || LOAD_FAILED);
+        return;
       }
-    };
-  }, [detail?.status, fetchDetail]);
+      if (progress.status !== detail.status || sectionsChecked(progress) !== sectionsChecked(detail)) {
+        await fetchDetail();
+      }
+    }, POLL_INTERVAL_MS);
+  }, [detail, checkId, fetchDetail]);
 
   const passages = useMemo(() => detail?.passages || [], [detail]);
   const sections = useMemo(
@@ -503,7 +532,7 @@ const BriefCheckDetail: React.FC<BriefCheckDetailProps> = ({
 
   if (!detail) return <div className="admin-section testing-section">
     <button className="btn-sm" onClick={onBack}>&larr; Briefs</button>
-    {error ? <p role="alert">{error}</p> : <p role="status">Loading citation check…</p>}
+    {error ? <p role="alert">{error}</p> : <WanderingSpinner label="Loading citation check" />}
   </div>;
   const check = detail;
   const status = check.status;
@@ -523,7 +552,7 @@ const BriefCheckDetail: React.FC<BriefCheckDetailProps> = ({
           &larr; Briefs
         </button>
         <div>
-          <strong>{check.brief_title}</strong>
+          <strong><a href={briefPath(check.brief_id)} target="_blank" rel="noopener noreferrer">{check.brief_title}</a></strong>
           <div className="text-muted">
             {check.check_kind === 'full' ? 'Full Brief check' : 'Citation check'} · Started {formatTimestamp(check.created_at)} · judge {check.judge_model || '—'}
             {check.model_combo ? ` (${check.model_combo})` : ''}

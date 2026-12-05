@@ -1,12 +1,13 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
 import GroupSettingsManager from '../components/admin/GroupSettingsManager';
 
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
-jest.mock('../../src/config', () => ({
+vi.mock('../../src/config', () => ({
   __esModule: true,
   default: '/api',
 }));
@@ -43,10 +44,18 @@ const DOC_SUMMARIES = 'Document Summaries';
 
 const URL_API_GROUPS_G2 = '/api/groups/g2';
 
+const API_GROUPS_G1 = '/api/groups/g1';
+const ARIA_SELECTED = 'aria-selected';
+const FEATURES_TABS = 'Features & Tabs';
+const ENABLE_RERANKER = 'Enable Reranker';
+const MAX_RESULTS_FOR_SUMMARY = 'Max results for summary';
+const TEAM_SUMMARY_PROMPT = 'Team summary prompt';
+const RESET_TO_DEFAULT = 'Reset to default';
+
 describe('GroupSettingsManager', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/admin');
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     mockedAxios.get.mockResolvedValue({ data: mockGroups });
   });
 
@@ -54,9 +63,16 @@ describe('GroupSettingsManager', () => {
     const defaultPrompt = 'Write the finished section in clear prose.';
     const customized = 'Explain why each finding matters.';
     let briefSettings = { briefTargetWords: 300 };
-    mockedAxios.get.mockImplementation(async url => ({ data: url.endsWith('/brief-defaults')
-      ? { sectionPrompt: defaultPrompt, citationCheck: true }
-      : [mockGroups[0], { ...mockGroups[1], search_settings: briefSettings }] }));
+    const citationRule = {
+      key: 'citationCheck', group: 'Checks by a second model call',
+      name: 'Check each sentence against its passage', whenOn: 'Checked.', whenOff: 'Not checked.',
+      needs: null, setting: 'briefCitationCheck',
+    };
+    mockedAxios.get.mockImplementation(async url => {
+      if (url.endsWith('/brief-defaults')) return { data: { sectionPrompt: defaultPrompt, citationCheck: true } };
+      if (url.endsWith('/brief-rules')) return { data: [citationRule] };
+      return { data: [mockGroups[0], { ...mockGroups[1], search_settings: briefSettings }] };
+    });
     mockedAxios.patch.mockImplementation(async (_url, body) => {
       briefSettings = body.search_settings;
       return { data: { ...mockGroups[1], search_settings: briefSettings } };
@@ -68,10 +84,9 @@ describe('GroupSettingsManager', () => {
     await waitFor(() => expect(prompt).toHaveValue(defaultPrompt));
     const briefPanel = within(screen.getByRole('tabpanel', { name: 'Brief' }));
     expect(briefPanel.getByLabelText(/Default section length/)).toHaveClass('filter-select');
-    expect(briefPanel.getByRole('option', { name: 'On (default)' })).toHaveValue('');
-    const citationControl = briefPanel.getByLabelText('Automatic citation check');
-    expect(citationControl).toHaveClass('filter-select');
-    fireEvent.change(citationControl, { target: { value: 'false' } });
+    const citationControl = await briefPanel.findByLabelText('Check each sentence against its passage');
+    expect(citationControl).toBeChecked();
+    fireEvent.click(citationControl);
     fireEvent.change(prompt, { target: { value: customized } });
     fireEvent.click(screen.getByRole('button', { name: SAVE_SETTINGS }));
     await waitFor(() => expect(mockedAxios.patch).toHaveBeenLastCalledWith(URL_API_GROUPS_G2, {
@@ -82,10 +97,10 @@ describe('GroupSettingsManager', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: SAVE_SETTINGS })).toBeEnabled());
     fireEvent.click(reset);
     expect(prompt).toHaveValue(defaultPrompt);
-    fireEvent.change(citationControl, { target: { value: '' } });
+    fireEvent.click(citationControl);
     fireEvent.click(screen.getByRole('button', { name: SAVE_SETTINGS }));
     await waitFor(() => expect(mockedAxios.patch).toHaveBeenLastCalledWith(URL_API_GROUPS_G2, {
-      search_settings: { briefTargetWords: 300 }, summary_prompt: '',
+      search_settings: { briefTargetWords: 300, briefCitationCheck: true }, summary_prompt: '',
     }));
   });
 
@@ -130,7 +145,7 @@ describe('GroupSettingsManager', () => {
     expect(mockedAxios.patch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: SAVE_SETTINGS }));
 
-    await waitFor(() => expect(mockedAxios.patch).toHaveBeenCalledWith('/api/groups/g1', {
+    await waitFor(() => expect(mockedAxios.patch).toHaveBeenCalledWith(API_GROUPS_G1, {
       search_settings: mockGroups[0].search_settings, summary_prompt: '',
     }));
   });
@@ -139,7 +154,7 @@ describe('GroupSettingsManager', () => {
     mockedAxios.patch.mockResolvedValue({ data: { ...mockGroups[1] } });
     render(<GroupSettingsManager />);
     const searchTab = await screen.findByRole('tab', { name: SEARCH_SETTINGS });
-    expect(searchTab).toHaveAttribute('aria-selected', 'true');
+    expect(searchTab).toHaveAttribute(ARIA_SELECTED, 'true');
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
       SEARCH_SETTINGS,
       'Content Settings',
@@ -148,19 +163,19 @@ describe('GroupSettingsManager', () => {
       'Brief',
       DOC_SUMMARIES,
       'LLMs',
-      'Features & Tabs',
+      FEATURES_TABS,
       'Appearance',
     ]);
-    expect(screen.getByText('Enable Reranker')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Max results for summary')).toBeNull();
+    expect(screen.getByText(ENABLE_RERANKER)).toBeInTheDocument();
+    expect(screen.queryByLabelText(MAX_RESULTS_FOR_SUMMARY)).toBeNull();
 
     // A change on one tab survives moving to another, and Save sends both.
-    const rerank = screen.getByText('Enable Reranker').parentElement!.querySelector(SEL_INPUT_TYPE_CHECKBOX) as HTMLInputElement;
+    const rerank = screen.getByText(ENABLE_RERANKER).parentElement!.querySelector(SEL_INPUT_TYPE_CHECKBOX) as HTMLInputElement;
     fireEvent.click(rerank);
     fireEvent.click(screen.getByRole('tab', { name: SEARCH_AI_SUMMARY }));
-    expect(screen.queryByText('Enable Reranker')).toBeNull();
-    fireEvent.change(screen.getByLabelText('Max results for summary'), { target: { value: '35' } });
-    expect(screen.getByRole('tab', { name: SEARCH_AI_SUMMARY })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByText(ENABLE_RERANKER)).toBeNull();
+    fireEvent.change(screen.getByLabelText(MAX_RESULTS_FOR_SUMMARY), { target: { value: '35' } });
+    expect(screen.getByRole('tab', { name: SEARCH_AI_SUMMARY })).toHaveAttribute(ARIA_SELECTED, 'true');
     fireEvent.click(screen.getByText(SAVE_SETTINGS));
 
     await waitFor(() => {
@@ -189,7 +204,7 @@ describe('GroupSettingsManager', () => {
     });
     mockedAxios.patch.mockResolvedValue({ data: mockGroups[1] });
     render(<GroupSettingsManager />);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Features & Tabs' }));
+    fireEvent.click(await screen.findByRole('tab', { name: FEATURES_TABS }));
     const setting = screen.getByLabelText('Personal environmental impact');
     expect(setting).toHaveValue('false');
     fireEvent.change(setting, { target: { value } });
@@ -225,7 +240,7 @@ describe('GroupSettingsManager', () => {
     });
 
     // Analysts group has rerank=false, so the Enable Reranker checkbox should be unchecked
-    const rerankLabel = screen.getByText('Enable Reranker');
+    const rerankLabel = screen.getByText(ENABLE_RERANKER);
     const rerankCheckbox = rerankLabel.parentElement!.querySelector(SEL_INPUT_TYPE_CHECKBOX) as HTMLInputElement;
     expect(rerankCheckbox.checked).toBe(false);
   });
@@ -247,7 +262,7 @@ describe('GroupSettingsManager', () => {
     fireEvent.click(screen.getByText(SAVE_SETTINGS));
 
     await waitFor(() => {
-      expect(mockedAxios.patch).toHaveBeenCalledWith('/api/groups/g1', {
+      expect(mockedAxios.patch).toHaveBeenCalledWith(API_GROUPS_G1, {
         search_settings: expect.objectContaining({ denseWeight: 0.5, rerank: false }),
         summary_prompt: '',
       });
@@ -271,7 +286,7 @@ describe('GroupSettingsManager', () => {
     fireEvent.click(screen.getByText('Reset to Defaults'));
 
     await waitFor(() => {
-      expect(mockedAxios.patch).toHaveBeenCalledWith('/api/groups/g1', {
+      expect(mockedAxios.patch).toHaveBeenCalledWith(API_GROUPS_G1, {
         search_settings: {},
         summary_prompt: '',
       });
@@ -281,7 +296,7 @@ describe('GroupSettingsManager', () => {
   test('shows loading state initially', () => {
     mockedAxios.get.mockReturnValue(new Promise(() => {})); // Never resolves
     render(<GroupSettingsManager />);
-    expect(screen.getByText('Loading groups...')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading groups' })).toBeInTheDocument();
   });
 
   test('changing a setting marks it as overridden in save payload', async () => {
@@ -338,7 +353,7 @@ describe('GroupSettingsManager', () => {
     render(<GroupSettingsManager />);
     fireEvent.click(await screen.findByRole('tab', { name: SEARCH_AI_SUMMARY }));
 
-    fireEvent.change(screen.getByLabelText('Max results for summary'), { target: { value: '35' } });
+    fireEvent.change(screen.getByLabelText(MAX_RESULTS_FOR_SUMMARY), { target: { value: '35' } });
     const limitLabel = screen.getByText('Limit Results Used');
     fireEvent.click(limitLabel.parentElement!.querySelector(SEL_INPUT_TYPE_CHECKBOX) as HTMLInputElement);
 
@@ -404,8 +419,8 @@ describe('GroupSettingsManager', () => {
         Array.from(section.getByText(name).parentElement!.querySelectorAll('.doc-summary-chip')).map((c) => c.textContent);
       expect(chips('WFP Evaluation Reports')).toEqual(['Executive summary', 'Findings', 'Annexes']);
       expect(chips('World Bank')).toEqual(['Findings']);
-      expect(section.getByLabelText('Team summary prompt')).toHaveValue(DEFAULT_PROMPT);
-      expect(section.getByRole('button', { name: 'Reset to default' })).toBeDisabled();
+      expect(section.getByLabelText(TEAM_SUMMARY_PROMPT)).toHaveValue(DEFAULT_PROMPT);
+      expect(section.getByRole('button', { name: RESET_TO_DEFAULT })).toBeDisabled();
     });
 
     test('mode, sections and prompt are saved as group defaults', async () => {
@@ -417,8 +432,8 @@ describe('GroupSettingsManager', () => {
       fireEvent.click(section.getByLabelText(/^Single prompt/));
       fireEvent.click(section.getByLabelText(USE_SOURCE_SECTIONS));
       fireEvent.click(section.getByLabelText('Annexes'));
-      fireEvent.change(section.getByLabelText('Team summary prompt'), { target: { value: 'Three bullet points.' } });
-      expect(section.getByRole('button', { name: 'Reset to default' })).toBeEnabled();
+      fireEvent.change(section.getByLabelText(TEAM_SUMMARY_PROMPT), { target: { value: 'Three bullet points.' } });
+      expect(section.getByRole('button', { name: RESET_TO_DEFAULT })).toBeEnabled();
       fireEvent.click(screen.getByText(SAVE_SETTINGS));
 
       await waitFor(() => {
@@ -449,12 +464,12 @@ describe('GroupSettingsManager', () => {
       expect(section.getByLabelText(/^Map reduce/)).toBeChecked();
       expect(section.getByLabelText('Findings')).toBeChecked();
       expect(section.getByLabelText('Annexes')).not.toBeChecked();
-      expect(section.getByLabelText('Team summary prompt')).toHaveValue('Mine.');
+      expect(section.getByLabelText(TEAM_SUMMARY_PROMPT)).toHaveValue('Mine.');
 
       fireEvent.click(section.getByLabelText(/Data source's mode/));
       fireEvent.click(section.getByLabelText(USE_SOURCE_SECTIONS));
-      fireEvent.click(section.getByRole('button', { name: 'Reset to default' }));
-      expect(section.getByLabelText('Team summary prompt')).toHaveValue(DEFAULT_PROMPT);
+      fireEvent.click(section.getByRole('button', { name: RESET_TO_DEFAULT }));
+      expect(section.getByLabelText(TEAM_SUMMARY_PROMPT)).toHaveValue(DEFAULT_PROMPT);
       fireEvent.click(screen.getByText(SAVE_SETTINGS));
 
       await waitFor(() => {
@@ -470,10 +485,10 @@ describe('GroupSettingsManager', () => {
       mockedAxios.patch.mockResolvedValue({ data: { ...mockGroups[1] } });
       render(<GroupSettingsManager />);
       const section = await openSection();
-      const box = section.getByLabelText('Team summary prompt');
+      const box = section.getByLabelText(TEAM_SUMMARY_PROMPT);
       fireEvent.change(box, { target: { value: 'Changed' } });
       fireEvent.change(box, { target: { value: DEFAULT_PROMPT } });
-      expect(section.getByRole('button', { name: 'Reset to default' })).toBeDisabled();
+      expect(section.getByRole('button', { name: RESET_TO_DEFAULT })).toBeDisabled();
     });
   });
 });
@@ -482,7 +497,7 @@ test('reopens the selected group and settings tab, including after the group lis
   window.history.replaceState(null, '', '/admin?admin_page=group-settings&admin_group=g1&admin_settings=features');
   mockedAxios.get.mockResolvedValue({ data: mockGroups });
   render(<GroupSettingsManager />);
-  expect(await screen.findByRole('tab', { name: 'Features & Tabs' })).toHaveAttribute('aria-selected', 'true');
+  expect(await screen.findByRole('tab', { name: FEATURES_TABS })).toHaveAttribute(ARIA_SELECTED, 'true');
   expect(screen.getByText('Analysts', { selector: 'label', exact: true }).querySelector('input')).toBeChecked();
   fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
   expect(new URLSearchParams(window.location.search).get('admin_settings')).toBe('appearance');

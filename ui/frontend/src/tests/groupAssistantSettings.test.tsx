@@ -1,13 +1,16 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
 import GroupSettingsManager from '../components/admin/GroupSettingsManager';
 
-jest.mock('axios');
-jest.mock('../config', () => ({ __esModule: true, default: '/api' }));
+vi.mock('axios');
+vi.mock('../config', () => ({ __esModule: true, default: '/api' }));
+
+const NOVA_2_LITE = 'nova-2-lite';
 
 test('loads and saves Assistant overrides independently of the AI Summary prompt', async () => {
-  const mocked = axios as jest.Mocked<typeof axios>;
+  const mocked = axios as Mocked<typeof axios>;
   const summary_prompt = 'Existing AI Summary instructions.';
   const group = {
     id: 'oev', name: 'OEV', is_default: true, member_count: 1, datasource_keys: [],
@@ -19,7 +22,7 @@ test('loads and saves Assistant overrides independently of the AI Summary prompt
   };
   mocked.get.mockImplementation(async url => (
     url.endsWith('/config/llms')
-      ? { data: [{ name: 'nova-2-lite', supports_temperature: true }] }
+      ? { data: [{ name: NOVA_2_LITE, supports_temperature: true }] }
       : url.endsWith('/groups/assistant-defaults')
         ? { data: { searches: 4, planningInstructions: 'Find gaps in the evidence.', answerInstructions: 'Synthesize the evidence.', deepResearchByDefault: false, citationCheck: true } }
         : { data: [group] }
@@ -27,11 +30,11 @@ test('loads and saves Assistant overrides independently of the AI Summary prompt
   mocked.patch.mockResolvedValue({ data: group });
 
   render(<GroupSettingsManager assistantModelConfig={{
-    model: 'nova-2-lite', temperature: 0, max_tokens: 4000, chunk_overlap: 0, chunk_tokens_ratio: 1,
+    model: NOVA_2_LITE, temperature: 0, max_tokens: 4000, chunk_overlap: 0, chunk_tokens_ratio: 1,
   }} />);
   fireEvent.click(await screen.findByRole('tab', { name: 'Assistant', exact: true }));
   expect(screen.getByLabelText('Assistant searches per stream')).toHaveValue(2);
-  await screen.findByRole('option', { name: 'nova-2-lite' });
+  await screen.findByRole('option', { name: NOVA_2_LITE });
   const assistantPanel = within(screen.getByRole('tabpanel', { name: 'Assistant' }));
   expect(assistantPanel.getByRole('option', { name: 'On (default)' })).toHaveValue('');
   fireEvent.change(assistantPanel.getByLabelText('Automatic citation check'), { target: { value: 'false' } });
@@ -47,7 +50,7 @@ test('loads and saves Assistant overrides independently of the AI Summary prompt
   expect(screen.getByLabelText('Assistant searches for a focused question')).toHaveAttribute('placeholder', '4 (default)');
   expect(screen.getByRole('option', { name: 'nova-2-lite (default)' })).toHaveValue('');
   const controls = {
-    Model: 'nova-2-lite',
+    Model: NOVA_2_LITE,
     'Response variability': '0.2',
     'Maximum output tokens': '2500',
     'Starting research mode': 'deep',
@@ -65,7 +68,7 @@ test('loads and saves Assistant overrides independently of the AI Summary prompt
     search_settings: {
       rerank: true,
       assistant: {
-        model: 'nova-2-lite', temperature: 0.2, maxTokens: 2500, deepResearchByDefault: true,
+        model: NOVA_2_LITE, temperature: 0.2, maxTokens: 2500, deepResearchByDefault: true,
         citationCheck: false,
         planningInstructions: 'Verify the reported coverage.', answerInstructions: 'Separate findings by country.',
         searchesPerStream: 2, deepSearchesPerStream: 5,

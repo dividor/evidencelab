@@ -4,12 +4,12 @@ import { NavTabs } from './NavTabs';
 
 describe('NavTabs Monitor dropdown', () => {
   afterEach(() => {
-    jest.useRealTimers();
+    vi.useRealTimers();
   });
 
   it('still selects an item when the click lands long after the trigger lost focus', () => {
-    jest.useFakeTimers();
-    const onTabChange = jest.fn();
+    vi.useFakeTimers();
+    const onTabChange = vi.fn();
     render(<NavTabs activeTab="search" onTabChange={onTabChange} />);
     const trigger = screen.getByText('Monitor');
     fireEvent.click(trigger);
@@ -20,7 +20,7 @@ describe('NavTabs Monitor dropdown', () => {
     fireEvent.mouseDown(item);
     fireEvent.focusOut(trigger);
     act(() => {
-      jest.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(1000);
     });
     fireEvent.click(item);
     expect(onTabChange).toHaveBeenCalledWith('pipeline');
@@ -28,7 +28,7 @@ describe('NavTabs Monitor dropdown', () => {
   });
 
   it('closes when the user presses outside the dropdown', () => {
-    render(<NavTabs activeTab="search" onTabChange={jest.fn()} />);
+    render(<NavTabs activeTab="search" onTabChange={vi.fn()} />);
     fireEvent.click(screen.getByText('Monitor'));
     expect(screen.getByText('Stats')).toBeInTheDocument();
     fireEvent.mouseDown(document.body);

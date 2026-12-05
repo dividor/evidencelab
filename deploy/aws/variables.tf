@@ -27,7 +27,7 @@ variable "evidencelab_version" {
 }
 
 variable "ui_image_tag" {
-  description = "Tag of the web app image pushed to this deployment's ECR repository by scripts/build-ui-image.sh."
+  description = "Web app image tag the deployment starts with, before scripts/build-ui-image.sh pushes its first image. Each build then pushes an image with a tag of its own and records it in the <name>/ui-image-tag parameter, which the ui service follows; changing this setting later has no effect."
   type        = string
   default     = "latest"
 }
@@ -73,9 +73,15 @@ variable "domain_name" {
 }
 
 variable "route53_zone_id" {
-  description = "Route 53 hosted zone for domain_name. Used to validate the HTTPS certificate and to point the domain at CloudFront or the load balancer."
+  description = "Route 53 hosted zone for domain_name. Used to validate the HTTPS certificate and to point the domain at CloudFront or the load balancer. Empty with a domain_name: the domain's DNS is elsewhere (for example Google Cloud DNS), and the records from the certificate_validation_records and domain_dns_record outputs are added there by hand; see domain_certificate_validated."
   type        = string
   default     = ""
+}
+
+variable "domain_certificate_validated" {
+  description = "Only with a domain_name and no route53_zone_id. Leave false on the first apply, which only requests the certificate: add the certificate_validation_records output to the domain's DNS and wait until ACM shows the certificate as Issued. Then set true: the next apply puts the domain on CloudFront or the load balancer and makes it the site's address, after which point the domain_dns_record output at it. With a route53_zone_id Terraform does all of this itself and this is ignored."
+  type        = bool
+  default     = false
 }
 
 variable "cloudfront_enabled" {
@@ -260,9 +266,18 @@ variable "pipeline_files_dir" {
 }
 
 variable "db_instance_class" {
-  description = "RDS instance class."
+  description = "RDS instance class. It needs at least 2 GB of memory, so db.t4g.small is the smallest accepted. A database with 1 GB (a micro class) ran out of memory, used its disk as memory, and stopped accepting connections until it was restarted."
   type        = string
   default     = "db.t4g.medium"
+  nullable    = false
+
+  # The micro classes have 1 GB and the nano classes less. Every other RDS
+  # class has 2 GB or more (AWS's "Hardware specifications for DB instance
+  # classes" page).
+  validation {
+    condition     = !can(regex("\\.(micro|nano)$", var.db_instance_class))
+    error_message = "db_instance_class needs at least 2 GB of memory. The micro and nano classes have 1 GB or less, and with 1 GB Evidence Lab's database ran out of memory and stopped accepting connections. The smallest size accepted is db.t4g.small (2 GB)."
+  }
 }
 
 variable "db_allocated_storage_gb" {
@@ -285,6 +300,18 @@ variable "db_engine_version" {
   validation {
     condition     = can(regex("^[0-9]{2}$", var.db_engine_version))
     error_message = "db_engine_version is a major version only, such as \"17\"."
+  }
+}
+
+variable "db_idle_in_transaction_timeout_minutes" {
+  description = "Minutes a database session may stay in an open transaction without sending anything before Postgres ends it (idle_in_transaction_session_timeout), so a stuck client can't hold a connection for good. The research assistant keeps a transaction open while it writes an answer, and saves the conversation at the end, so a shorter limit loses long answers from the conversation history. Deep-research answers took up to 3.5 minutes in testing. 0 turns the limit off."
+  type        = number
+  default     = 10
+  nullable    = false
+
+  validation {
+    condition     = var.db_idle_in_transaction_timeout_minutes >= 0 && var.db_idle_in_transaction_timeout_minutes <= 1440 && floor(var.db_idle_in_transaction_timeout_minutes) == var.db_idle_in_transaction_timeout_minutes
+    error_message = "db_idle_in_transaction_timeout_minutes must be a whole number of minutes, from 0 (off) to 1440 (a day)."
   }
 }
 
@@ -328,6 +355,13 @@ variable "db_skip_final_snapshot" {
   default     = false
 }
 
+variable "deletion_protection" {
+  description = "Protect the deployment's data against deletion. true: AWS refuses to delete the database, the backup vault is locked in governance mode so backups are kept for backup_retention_days, deleted secrets can be recovered for 7 days, and S3 buckets that still hold files are not deleted. Set it to false and run deploy.sh before teardown.sh. false (the default): teardown deletes everything."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "redis_node_type" {
   description = "ElastiCache node type."
   type        = string
@@ -349,6 +383,42 @@ variable "alert_emails" {
   validation {
     condition     = alltrue([for e in var.alert_emails : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", e))])
     error_message = "Every alert_emails entry must be an email address."
+  }
+}
+
+variable "db_alarm_free_memory_mb" {
+  description = "With alert_emails, an email when the database has had less free memory than this, in MB (CloudWatch's FreeableMemory), for 15 minutes in a row. AWS suggests keeping a quarter of the memory free: 512 MB is a quarter of db.t4g.small's 2 GB, and an eighth of the default db.t4g.medium's 4 GB. A 1 GB database that later stopped accepting connections had 70 MB free the day before."
+  type        = number
+  default     = 512
+  nullable    = false
+
+  validation {
+    condition     = var.db_alarm_free_memory_mb > 0
+    error_message = "db_alarm_free_memory_mb must be more than 0."
+  }
+}
+
+variable "db_alarm_swap_mb" {
+  description = "With alert_emails, an email when the database has used more swap than this, in MB (CloudWatch's SwapUsage: disk used as memory, which is far slower), for 15 minutes in a row. A little swap is normal; a database short of memory uses much more. A 1 GB database that later stopped accepting connections used 1 GB of swap the day before."
+  type        = number
+  default     = 256
+  nullable    = false
+
+  validation {
+    condition     = var.db_alarm_swap_mb > 0
+    error_message = "db_alarm_swap_mb must be more than 0."
+  }
+}
+
+variable "db_alarm_connections" {
+  description = "With alert_emails, an email when the database has averaged more connections than this for 5 minutes in a row. Postgres refuses new connections beyond max_connections, which RDS sets from the instance's memory (the memory in bytes divided by 9,531,392): at most 225 on db.t4g.small and 450 on db.t4g.medium, and a little less in practice, because RDS keeps some memory for itself. 150 warns well before the limit on db.t4g.small. On a bigger instance, set about 90% of what SHOW max_connections returns."
+  type        = number
+  default     = 150
+  nullable    = false
+
+  validation {
+    condition     = var.db_alarm_connections > 0
+    error_message = "db_alarm_connections must be more than 0."
   }
 }
 
@@ -402,5 +472,58 @@ variable "bedrock_call_log_retention_days" {
   validation {
     condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.bedrock_call_log_retention_days)
     error_message = "bedrock_call_log_retention_days must be one CloudWatch Logs offers: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 or 3653."
+  }
+}
+
+variable "security_logs" {
+  description = "Security logs (security_logs.tf): load balancer access logs, VPC flow logs and, with cloudfront_enabled, CloudFront access logs go to an S3 bucket; AWS WAF's records go to a bucket in us-east-1; Postgres's log goes to CloudWatch. All are kept for security_log_retention_days. false: none of them, at no cost."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "security_log_retention_days" {
+  description = "Days to keep the security logs, in the S3 buckets and in CloudWatch."
+  type        = number
+  default     = 90
+  nullable    = false
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.security_log_retention_days)
+    error_message = "security_log_retention_days must be one CloudWatch Logs offers: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 or 3653."
+  }
+}
+
+variable "bedrock_daily_stop" {
+  description = "The daily hard stop on Amazon Bedrock spending (bedrock_daily_stop.tf), in US dollars per UTC day for each caller: evidence_lab_limit_usd for the app's own task role, other_caller_limit_usd for any other IAM role or user in the account. A caller past its cap is blocked from calling Bedrock models until a person removes the block. Checked every check_every_minutes (default 1). Needs bedrock_call_log, alert_emails and a price in config.json for every Bedrock model. null: off. See \"A daily hard stop\" in docs/admin/cloud-deployment.md."
+  type = object({
+    evidence_lab_limit_usd = number
+    other_caller_limit_usd = number
+    check_every_minutes    = optional(number, 1)
+  })
+  default = null
+
+  validation {
+    condition     = var.bedrock_daily_stop == null ? true : var.bedrock_daily_stop.evidence_lab_limit_usd > 0 && var.bedrock_daily_stop.other_caller_limit_usd > 0
+    error_message = "bedrock_daily_stop's caps, evidence_lab_limit_usd and other_caller_limit_usd, must be more than 0 US dollars."
+  }
+
+  validation {
+    condition = var.bedrock_daily_stop == null ? true : (
+      var.bedrock_daily_stop.check_every_minutes >= 1
+      && var.bedrock_daily_stop.check_every_minutes <= 60
+      && floor(var.bedrock_daily_stop.check_every_minutes) == var.bedrock_daily_stop.check_every_minutes
+    )
+    error_message = "bedrock_daily_stop.check_every_minutes must be a whole number of minutes from 1 to 60."
+  }
+
+  validation {
+    condition     = var.bedrock_daily_stop == null || length(var.alert_emails) > 0
+    error_message = "bedrock_daily_stop needs at least one address in alert_emails, or no one would hear of a block."
+  }
+
+  validation {
+    condition     = var.bedrock_daily_stop == null || var.bedrock_call_log
+    error_message = "bedrock_daily_stop needs bedrock_call_log, which is how it finds what each caller used."
   }
 }

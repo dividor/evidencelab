@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import axios from 'axios';
@@ -6,8 +7,8 @@ import { DocumentModerationCell } from '../components/documents/DocumentActionsC
 import { DocumentStatusCell } from '../components/documents/DocumentStatusCell';
 import { setDocumentHidden } from '../components/documents/documentsActions';
 
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
 const renderInRow = (cell: React.ReactElement) =>
   render(
@@ -21,7 +22,7 @@ const renderInRow = (cell: React.ReactElement) =>
 describe('DocumentModerationCell', () => {
   test('offers Hide for a visible document and calls back with the document', () => {
     const doc = { id: 'd1', title: 'Doc', hidden: false };
-    const onToggleHidden = jest.fn();
+    const onToggleHidden = vi.fn();
     renderInRow(
       <DocumentModerationCell doc={doc} moderatingDocId={null} onToggleHidden={onToggleHidden} />
     );
@@ -37,7 +38,7 @@ describe('DocumentModerationCell', () => {
       <DocumentModerationCell
         doc={{ id: 'd1', hidden: true }}
         moderatingDocId={null}
-        onToggleHidden={jest.fn()}
+        onToggleHidden={vi.fn()}
       />
     );
     expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument();
@@ -48,7 +49,7 @@ describe('DocumentModerationCell', () => {
       <DocumentModerationCell
         doc={{ id: 'd1', hidden: false }}
         moderatingDocId="d1"
-        onToggleHidden={jest.fn()}
+        onToggleHidden={vi.fn()}
       />
     );
     const button = screen.getByRole('button', { name: 'Saving...' });
@@ -57,7 +58,7 @@ describe('DocumentModerationCell', () => {
 
   test('renders nothing actionable for a row without an id', () => {
     renderInRow(
-      <DocumentModerationCell doc={{}} moderatingDocId={null} onToggleHidden={jest.fn()} />
+      <DocumentModerationCell doc={{}} moderatingDocId={null} onToggleHidden={vi.fn()} />
     );
     expect(screen.queryByRole('button')).toBeNull();
   });
@@ -68,8 +69,8 @@ describe('DocumentStatusCell hidden badge', () => {
     renderInRow(
       <DocumentStatusCell
         doc={{ id: 'd1', status: 'indexed', hidden: true, hidden_reason: 'copyright' }}
-        onOpenTimeline={jest.fn()}
-        onOpenLogs={jest.fn()}
+        onOpenTimeline={vi.fn()}
+        onOpenLogs={vi.fn()}
       />
     );
     const badge = screen.getByText('hidden');
@@ -80,8 +81,8 @@ describe('DocumentStatusCell hidden badge', () => {
     renderInRow(
       <DocumentStatusCell
         doc={{ id: 'd1', status: 'indexed' }}
-        onOpenTimeline={jest.fn()}
-        onOpenLogs={jest.fn()}
+        onOpenTimeline={vi.fn()}
+        onOpenLogs={vi.fn()}
       />
     );
     expect(screen.queryByText('hidden')).toBeNull();
@@ -95,8 +96,8 @@ describe('setDocumentHidden', () => {
 
   test('posts to the moderation endpoint and refreshes on success', async () => {
     mockedAxios.post.mockResolvedValue({ data: { doc_id: 'd1', hidden: true } });
-    const setModeratingDocId = jest.fn();
-    const onRefresh = jest.fn();
+    const setModeratingDocId = vi.fn();
+    const onRefresh = vi.fn();
 
     await setDocumentHidden({
       doc: { id: 'd1' },
@@ -126,8 +127,8 @@ describe('setDocumentHidden', () => {
       dataSource: 'uneg',
       hidden: false,
       moderatingDocId: null,
-      setModeratingDocId: jest.fn(),
-      onRefresh: jest.fn(),
+      setModeratingDocId: vi.fn(),
+      onRefresh: vi.fn(),
     });
 
     expect(mockedAxios.post.mock.calls[0][1]).toEqual({ hidden: false, reason: null });
@@ -139,15 +140,15 @@ describe('setDocumentHidden', () => {
       dataSource: 'uneg',
       hidden: true,
       moderatingDocId: 'd1',
-      setModeratingDocId: jest.fn(),
-      onRefresh: jest.fn(),
+      setModeratingDocId: vi.fn(),
+      onRefresh: vi.fn(),
     });
     expect(mockedAxios.post).not.toHaveBeenCalled();
   });
 
   test('clears the in-flight id and rethrows when the request fails', async () => {
     mockedAxios.post.mockRejectedValue(new Error('403'));
-    const setModeratingDocId = jest.fn();
+    const setModeratingDocId = vi.fn();
 
     await expect(
       setDocumentHidden({
@@ -156,7 +157,7 @@ describe('setDocumentHidden', () => {
         hidden: true,
         moderatingDocId: null,
         setModeratingDocId,
-        onRefresh: jest.fn(),
+        onRefresh: vi.fn(),
       })
     ).rejects.toThrow('403');
     expect(setModeratingDocId).toHaveBeenLastCalledWith(null);
@@ -167,9 +168,9 @@ describe('DocumentStatusCell processing logs link', () => {
   const doc = { id: 'd1', status: 'indexed' };
 
   test('shows the Logs link to an administrator and opens the logs', () => {
-    const onOpenLogs = jest.fn();
+    const onOpenLogs = vi.fn();
     renderInRow(
-      <DocumentStatusCell doc={doc} onOpenTimeline={jest.fn()} onOpenLogs={onOpenLogs} canViewLogs />
+      <DocumentStatusCell doc={doc} onOpenTimeline={vi.fn()} onOpenLogs={onOpenLogs} canViewLogs />
     );
     fireEvent.click(screen.getByText('Logs'));
     expect(onOpenLogs).toHaveBeenCalledWith(doc);
@@ -177,7 +178,7 @@ describe('DocumentStatusCell processing logs link', () => {
 
   test('hides the Logs link from everyone else, as the API refuses them', () => {
     renderInRow(
-      <DocumentStatusCell doc={doc} onOpenTimeline={jest.fn()} onOpenLogs={jest.fn()} />
+      <DocumentStatusCell doc={doc} onOpenTimeline={vi.fn()} onOpenLogs={vi.fn()} />
     );
     expect(screen.queryByText('Logs')).toBeNull();
   });

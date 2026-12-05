@@ -15,8 +15,7 @@ depends_on = None
 
 def upgrade() -> None:
     # Core user table (fastapi-users compatible)
-    op.execute(
-        """
+    op.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             email VARCHAR(320) UNIQUE NOT NULL,
@@ -28,12 +27,10 @@ def upgrade() -> None:
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )
-        """
-    )
+        """)
 
     # OAuth accounts (fastapi-users compatible)
-    op.execute(
-        """
+    op.execute("""
         CREATE TABLE IF NOT EXISTS oauth_accounts (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -44,16 +41,14 @@ def upgrade() -> None:
             account_id VARCHAR(320) NOT NULL,
             account_email VARCHAR(320)
         )
-        """
-    )
+        """)
     op.execute(
         "CREATE INDEX IF NOT EXISTS ix_oauth_accounts_user_id "
         "ON oauth_accounts(user_id)"
     )
 
     # User groups for permissions
-    op.execute(
-        """
+    op.execute("""
         CREATE TABLE IF NOT EXISTS user_groups (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             name VARCHAR(255) UNIQUE NOT NULL,
@@ -61,39 +56,32 @@ def upgrade() -> None:
             is_default BOOLEAN NOT NULL DEFAULT false,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )
-        """
-    )
+        """)
 
     # Group membership (many-to-many)
-    op.execute(
-        """
+    op.execute("""
         CREATE TABLE IF NOT EXISTS user_group_members (
             user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             group_id UUID NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
             PRIMARY KEY (user_id, group_id)
         )
-        """
-    )
+        """)
 
     # Group-to-datasource access permissions
-    op.execute(
-        """
+    op.execute("""
         CREATE TABLE IF NOT EXISTS group_datasource_access (
             group_id UUID NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
             datasource_key VARCHAR(255) NOT NULL,
             PRIMARY KEY (group_id, datasource_key)
         )
-        """
-    )
+        """)
 
     # Seed default group
-    op.execute(
-        """
+    op.execute("""
         INSERT INTO user_groups (name, description, is_default)
         VALUES ('Default', 'Default Group', true)
         ON CONFLICT (name) DO NOTHING
-        """
-    )
+        """)
 
 
 def downgrade() -> None:

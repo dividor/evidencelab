@@ -2,6 +2,114 @@
 
 All notable changes to Evidence Lab will be documented in this file.
 
+## [Unreleased]
+
+Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
+
+### Brief
+
+- A brief keeps its own search filters and search settings. Its outline and every section's research use them, so the same brief no longer researches with whatever the Search page held at the time (#758). Regenerate All lets you change them for the whole brief in one step (#768), and Year Published takes several years, as on the Search page (#772).
+- The Brief writer, its revision tools and the evaluator follow the author's document and section instructions, chosen voice and word target (#742). A section with its own research guidance answers its own question even when it has sub-headings (#739).
+- Group Settings → Brief lists the 22 rules the Brief writer follows, each with an on/off switch (#755).
+- A brief's voice & tone profiles go with it when it is shared or copied. A section is never written without the profile it names (#762).
+- Administrators can see and copy every user's templates and voice & tone profiles in Brief Central (#767). Saved Briefs can be searched by title (#740).
+- Clicking a red citation number opens its quoted claims and the section's source results, which can be searched (#744).
+- When a section finishes with no text, the page and the API log say which step produced nothing (#766). After a section fails, its Ask AI menu offers AI Generate to try again (#747).
+- The Brief toolbar stays on one row as the window narrows, with Ask AI, Fact Checker and More Actions always visible (#738, #746).
+- Factual claims that cite only unmatched numbers are marked Unsupported. Brief judges retry a technical failure once (#745). Judges can finish long answers, and a section is reported as failed, not as an error, when a check clearly failed (#759).
+
+### Search and Assistant
+
+- The AI summary's reference list is readable on every screen. Citation numbers are at least 12 px (they came to 11.7 px), and a reference such as "9 p.28" no longer splits across two lines, where it lay under the next reference and couldn't be clicked (#802).
+- Administrators can choose the search embedding model per group in Group Settings → LLMs (#743). Cohere's Embed v4 and v3 models were added for Amazon Bedrock, with a way to add a model's vectors to an existing index in place (#741).
+- The Search AI Summary prompt can be edited and reset inline in Group Settings (#736).
+- The Assistant's citation check must return a verdict for every sentence it reviews, or the batch is asked again (#735, #737).
+- A model chosen in a named group takes precedence over the Default group's choice. A group with no citation checker set uses its evaluation judge (#735).
+- Summary citations open the right passage when the reranker gives a passage a negative score (#723).
+- Models that refuse a forced tool call, such as Sonnet 5.5 and Opus 5.5, work for the Assistant and the Brief writer (#765). The Assistant and Brief work again with the Hugging Face combo's model, whose provider had refused the reply format (#770).
+- Gemini 3.1 Flash-Lite, Gemini 4 Argon, and Haiku 4.5, Haiku 5.5 and Opus 5.5 fast on Microsoft Foundry were added to the stock `config.json` (#756).
+
+### Document processing
+
+- Numbered list items show their number once in passages, not twice as in "1.1. 1.1. Training modules" (#786). Reprocess a document to apply this.
+- Every footnote stays in a passage, so search can find it. Before, a footnote whose reference number wasn't recognised, for example one joined to the word before it, ended up in no passage: 17 of 140 in one report. Word passages also keep their own paragraphs instead of being replaced by their tables (#785).
+- The minimum passage size set in `config.json` (`min_substantive_size`) now applies. Before, it was read but never used, so passages under 100 characters were always dropped. The stock setting is 50, so short passages such as contact details, addresses and one-line notes reach search when a document is next processed (#799).
+- A page's last footnotes reach search even when they end up in a short passage of their own. Before, a passage under 100 characters was dropped before its footnotes were copied into the passage that cites them, so they reached no passage: footnotes 105 and 106 of one synthesis report. A longer passage made only of footnotes had the opposite problem: once its footnotes were copied, it stayed in search as a second copy (#798).
+- A table is added to a passage only when the passage holds enough of the table's own wording. Before, sharing a year such as "2021" was enough: one table was copied into 69 of a report's 219 passages, crowding search results, and in Word files the table replaced the passage's own text (#783).
+- The document parser, Docling, is upgraded from 2.58 to 2.156. It keeps as much of each document's text as before, or more, and writes words whole that the old version split. Word footnotes and endnotes now reach search: each goes straight after the paragraph that cites it, numbered as Word numbers it. A Word file's contents list comes from its heading styles, so annex items no longer appear as headings (#784).
+
+### Sign-in and access
+
+- Each group's Dataset Access is applied to every API route and every MCP and A2A tool. Before, it only limited the dataset menu, the Research Assistant and the Brief outline (#761).
+- The allowed email domains also apply to Google and Microsoft sign-in, not only to password registration (#775).
+- A sign-in lasts at most 12 hours, however often it is refreshed. Switching an account off ends its sessions at once. A profile change can no longer change the email address or password (#779).
+- Coming back after the inactivity timeout leads to a normal sign-in, not an error page, and one sign-out signs out every tab (#749).
+- An API key made in Admin → API Keys is shown once, right after Generate. The database keeps only a fingerprint of the key (a SHA-256 hash), so nobody can read it back later. A signed-in browser's changes (POST, PUT, PATCH, DELETE) always need the CSRF token, which stops other websites from making changes in the user's name. An AI summary or Assistant answer that fails part-way shows a fixed message, and the cause goes to the server log (#782).
+
+### Reliability and admin
+
+- Brief check pages no longer overload the API and database. One open page had taken a deployment down twice (#751). No page asks the API for updates on a fixed timer any more (#752).
+- Highlighting no longer adds a row to the Activity tab for every passage. Its cost is still counted in LLM Usage and the daily AI limit (#754).
+- The audit log records what administrators do: switching accounts on or off, making someone an administrator, deleting accounts, creating, editing and deleting groups, changing a group's members or Dataset Access, editing or reprocessing documents, and downloading the Activity, Ratings, LLM Usage and Brief check Excel files. Each entry names the administrator, the address the request came from and what changed (#781). The User Administration guide lists every entry under "What the audit log records about administrators".
+- Making or deleting an API key in Admin → API Keys is audited with the address the request came from, like the other administrator actions. Before, these two entries named the administrator but not the address (#800).
+- A data source can be named in API requests by the name people see (its key in `config.json`) as well as by its `data_subdir`. Both now reach the same documents; before, the display name failed with "Internal server error". A data source that doesn't exist now gets a 400 error that names it, not a 500 "Internal server error" (#796).
+- Reprocessing a document keeps its passages searchable until the new ones are written. Before, they were deleted the moment Reprocess was clicked, so a document whose job never ran, for example on a deployment without a pipeline worker, was left with nothing to search. If the processing queue can't be reached, the document keeps its status and the page says so (#797).
+
+### AWS deployment
+
+- Redis requires a password, Qdrant's key is kept in Secrets Manager, each kind of container has its own firewall group, and the web image registry never overwrites a tag (#780).
+- The template refuses database sizes under 2 GB, closes dead database connections, and can email when the database runs low on memory (#750).
+- New optional settings, all off by default: a daily hard stop on Bedrock spending per caller (#777), protection against deletion (#776), security logs for the load balancer, CloudFront, WAF, the network and Postgres (#778), Terraform state in S3 (#774), and a domain whose DNS is outside Route 53 (#787).
+
+### Development and CI
+
+- CI also runs the security scans on `main` every Monday, so new advisories show up even when nothing merges (#661).
+- The web image installs Alpine's fixed openssl and BusyBox packages before its base image has them (#769, #773). Demo E2E's Azure job is reliable again (#771).
+- The README has a walkthrough and a feature gallery (#732, #748, #753).
+- Dependencies: mcp 1.30 (#698), setproctitle 1.3.8 (#699), docling-ibm-models 3.15.0 (#700), langchain-openai 1.8.5 (#701), qdrant-client 1.18 (#741), @typescript-eslint/parser 8.74.0 (#763), @types/node 25.9.12 (#764).
+- CI fails a pull request when the Python dependency scan (pip-audit), the Dockerfile check (Hadolint) or the API image scan (Trivy) finds a problem. Every current finding is fixed, and the base images are pinned to exact versions (#784).
+- The web app builds with Vite and runs its tests with Vitest, replacing Create React App, which is no longer maintained. Every web app package is up to date, its npm audit finds nothing at any severity, and CI now fails a pull request on a high or critical web app advisory. The web image builds on Node 22. CI also lints the web app and checks that the production build has no inline script, source map, inline font or `eval`, which the pages' Content-Security-Policy would block. The charts load only the chart types the app draws, which halves the page's JavaScript. On AWS, CloudFront caches and compresses the web app's built files under their new `/assets/` folder (it looked for `/static/`, where Create React App put them) (#802).
+- The load test `scripts/performance/test_user_concurrent.py` has no built-in accounts or password. Name the test accounts with `--users` and the data source with `--data-source`, and set their shared password in the environment variable `EVIDENCELAB_TEST_PASSWORD` (#788). Use accounts made for testing, never real people's.
+
+### Upgrade Notes
+
+**Breaking changes: check these before you upgrade.**
+
+- **Everyone signs in once more.** Sessions issued before this release don't record when the person signed in, so they are refused. Sign-ins now last at most 12 hours. Set `AUTH_SESSION_MAX_AGE` (in seconds, `0` for no limit) to change it (#779).
+- **Signed-in users only reach the datasets their groups have.** A signed-in user asking for any other dataset gets a 403, in the API, MCP and A2A. Before upgrading, check in Admin → Groups → Dataset Access that each group lists every dataset its members use. Visitors who aren't signed in, requests made with an API key alone, and superusers are not affected (#761).
+- **`AUTH_ALLOWED_EMAIL_DOMAINS` now applies to Google and Microsoft sign-in.** People whose email address is outside the listed domains can no longer sign in that way, including people who already have an account (#775).
+- **`FIRST_SUPERUSER_EMAIL` only promotes an account whose email address is verified,** and no longer marks it verified itself (#779).
+- **API clients:** `PATCH /users/me` refuses a request that includes an email address or a password, with a 422. The web app only sends names, so it isn't affected (#779).
+- **AWS:** a `db_instance_class` with less than 2 GB of memory (the micro and nano classes) is refused at plan. Choose `db.t4g.small` or larger before upgrading. Resizing takes the database offline for a while (#750).
+- **AWS:** the first deploy stops and starts the Qdrant instance once, so search is down for a few minutes. It also replaces the ui and embedding tasks, so the site can fail for a minute or two. Afterwards, run the one command that makes the Redis password required. Use `deploy.sh` for this upgrade, not `terraform apply` alone. The steps are under Upgrading in the cloud deployment guide, `docs/admin/cloud-deployment.md` (#780).
+- **AWS:** after the first deploy, restart the database once, so it uses its new parameter group. The command is under Database size, settings and alerts in `docs/admin/cloud-deployment.md` (#750).
+- **AWS:** the template now declares the variables `bedrock_daily_stop`, `deletion_protection`, `security_logs`, `security_log_retention_days`, `domain_certificate_validated`, `db_idle_in_transaction_timeout_minutes`, `db_alarm_free_memory_mb`, `db_alarm_swap_mb` and `db_alarm_connections`. If your deployment adds its own `.tf` files to `deploy/aws` that declare a variable or resource with one of these names, the plan stops with a duplicate declaration. Remove your copy and set the template's variable in your `.tfvars` instead (#750, #776, #777, #778, #787).
+- **If you build the web image yourself:** it now takes the API key as a build secret, not a build argument, so the key no longer stays in the image's history. A build that still passes `--build-arg REACT_APP_API_KEY` gets a page with no key, and its requests are refused with a 401. Pass `--secret id=react_app_api_key,env=REACT_APP_API_KEY` with `REACT_APP_API_KEY` set in the environment. `docker-compose.prod.yml`, `docker-compose.hub.yml` and the three cloud `build-ui-image.sh` scripts already do this. Deployments where sign-in is required build without a key and aren't affected (#784).
+- **Admin-made API keys can't be read back.** Migration `0051_drop_stored_api_key_values` deletes the stored copies of these keys and keeps only their fingerprints. The keys keep working. Before you upgrade, make sure everyone who uses a key has its value, because Admin → API Keys can't show it afterwards. This can't be undone (#782).
+- **API clients:** `GET /api-keys/legacy`, which showed administrators the server's `API_SECRET_KEY`, is removed. A program that signs in with the session cookie, not an API key, must send the `evidencelab_csrf` cookie and a matching `X-CSRF-Token` header with every POST, PUT, PATCH and DELETE; before, it could leave both out. `/docsearch` refuses a `limit` below 1 or above `DOCSEARCH_MAX_RESULTS` (50,000 by default) with a 422 (#782).
+
+**Other changes you may notice**
+
+- A member of several groups now gets a named group's model choice before the Default group's (#735).
+- The Activity tab no longer lists highlight calls, and its Type filter no longer offers "highlight". LLM Usage still counts their cost (#754).
+- `deploy/*/backend.tf` is ignored by git, because it names a private state bucket (#774).
+- The AWS `build-ui-image.sh` pushes each web image under its own tag and records it in the SSM parameter `/<name>/ui-image-tag`, which the ui service follows (#780).
+- Footnotes and Word paragraphs lost by earlier processing come back only when a document is reprocessed (#785).
+- Documents processed before this release keep their current passages. Reprocess a document to apply the chunking fixes, which matters most for Word files and reports with tables (#783).
+- Documents parsed by the new Docling differ slightly from before. Words the old parser split are whole, Word list numbers continue as Word shows them, table headers name each column in full, contents lists nest more accurately, and in one test report the labels inside two figures (52 words) were no longer in the text. Documents already processed don't change until they are reprocessed (#784).
+- The web page is rebuilt from scratch on every image build, so that a changed key always reaches it. The dependency install is still cached (#784). `Dockerfile.base` and `ui/backend/Dockerfile`, which nothing built, are removed.
+- The production web build has no source maps, so the browser's developer tools show the built JavaScript, not the original source files (#782).
+- **Developing the web app:** it needs Node 22, as CI and the images use. Run the tests with `npm test`, not `npm test -- --watchAll=false`; `npx vitest` watches for changes. `npm start` runs Vite's development server on port 3000, as before, and `index.html` has moved from `public/` to `ui/frontend/`. Run `npm ci` again after pulling this change (#802).
+
+**Migrations, settings and dependencies**
+
+- Migrations `0049_saved_brief_grades` (#745) and `0050_stored_quote_checks` (#751). They apply automatically on deploy.
+- New environment variables: `AUTH_SESSION_MAX_AGE` (default 12 hours) (#779), `AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS` (default 30) (#771), and `ANTHROPIC_API_KEY` with `ANTHROPIC_BASE_URL` for Claude models on Microsoft Foundry or Anthropic's API (#756).
+- New optional `config.json` key on a `supported_llms` entry: `"supports_forced_tool_choice": false`, for models that refuse a forced tool call (#765).
+- New AWS Terraform variables, listed above. Every new feature setting is off by default.
+- Python packages: docling 2.156, transformers 5, sentence-transformers 6, and newer fastembed, rapidocr, black and pytest. pillow, lxml, soupsieve, setuptools and python-docx are pinned. deep-translator is removed; the Google translation provider makes its one web call itself (#784).
+- Migration `0051_drop_stored_api_key_values` (#782). New setting `DOCSEARCH_MAX_RESULTS` (default 50000). The API no longer uses `KEY_ENCRYPTION_KEY`. Leave it set for now: the demo script, CI and the cloud templates still pass it, and a later change removes it (#782).
+
 ## [1.6.12] - 2026-11-27
 
 Evidence Lab can check a saved brief against its sources and show the assessment for each claim. Brief experiments use the same checks. The Heatmapper is also available to clients that connect through the Model Context Protocol (MCP).

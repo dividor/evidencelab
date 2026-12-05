@@ -22,7 +22,7 @@ from fastapi import (
 )
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from ui.backend.auth.db import get_async_session
@@ -50,7 +50,6 @@ from ui.backend.schemas.testing import (
     BriefCheckCandidate,
     BriefCitationCheckCreate,
     BriefCitationCheckDetail,
-    BriefCitationCheckPassageRead,
     BriefCitationCheckRead,
     TestCaseCreate,
     TestCaseRead,
@@ -63,8 +62,9 @@ from ui.backend.schemas.testing import (
     TestExperimentRead,
     TestExperimentUpdate,
 )
-from ui.backend.services import brief_check_runs
+from ui.backend.services import brief_check_reads, brief_check_runs
 from ui.backend.services import brief_version_store as versions
+from ui.backend.services.admin_audit import record_admin_change
 from ui.backend.services.ai_daily_limit import require_ai_allowance
 from ui.backend.services.brief_citation_model import BriefCitationError
 from ui.backend.services.brief_claim_records import check_rows, uses_claim_records
@@ -77,11 +77,7 @@ from ui.backend.services.brief_template_evaluation import (
     brief_expectation_matrix,
     read_selected_templates,
 )
-from ui.backend.services.citation_check_runner import (
-    build_review_workbook,
-    count_cited_passages,
-)
-from ui.backend.services.citation_fidelity import researched_sections
+from ui.backend.services.citation_check_runner import build_review_workbook
 from ui.backend.services.test_runner import run_experiment
 from ui.backend.utils.app_limits import get_rate_limits, limiter
 
@@ -574,9 +570,16 @@ async def _accessible_briefs(
 ) -> List[Tuple[Brief, BriefAccess]]:
     """The user's own briefs, those shared with them (directly or via a
     group) and, for an admin, every other user's brief too; newest first, as
-    ``(brief, access)`` pairs where access is one of ``BRIEF_ACCESS_*``."""
+    ``(brief, access)`` pairs where access is one of ``BRIEF_ACCESS_*``.
+
+    The briefs come without their content, which can be megabytes each:
+    deciding who may see a brief must never read every brief in full.
+    """
+    without_content = defer(Brief.content)
     own = (
-        await session.execute(select(Brief).where(Brief.user_id == user.id))
+        await session.execute(
+            select(Brief).options(without_content).where(Brief.user_id == user.id)
+        )
     ).scalars()
     briefs = [(b, BRIEF_ACCESS_OWN) for b in own]
     group_ids = await user_group_ids(session, user.id)
@@ -586,6 +589,7 @@ async def _accessible_briefs(
     shared = (
         await session.execute(
             select(Brief)
+            .options(without_content)
             .join(BriefShare, BriefShare.brief_id == Brief.id)
             .where(condition, Brief.user_id != user.id)
             .distinct()
@@ -595,7 +599,9 @@ async def _accessible_briefs(
     if user.is_superuser:
         seen = {b.id for b, _ in briefs}
         others = (
-            await session.execute(select(Brief).where(Brief.user_id != user.id))
+            await session.execute(
+                select(Brief).options(without_content).where(Brief.user_id != user.id)
+            )
         ).scalars()
         briefs.extend((b, BRIEF_ACCESS_OTHER) for b in others if b.id not in seen)
     briefs.sort(key=lambda pair: pair[0].updated_at or pair[0].created_at, reverse=True)
@@ -656,9 +662,10 @@ async def list_checkable_briefs(
     latest = await _latest_checks(session, ids)
     current = await versions.latest_numbers(session, ids)
     owners = await _owner_names(session, list({b.user_id for b, _ in pairs}))
+    counts = await brief_check_reads.brief_counts(session, [b for b, _ in pairs])
     out = []
     for brief, access in pairs:
-        content = brief.content or {}
+        researched, cited = counts[brief.id]
         out.append(
             BriefCheckCandidate(
                 id=brief.id,
@@ -667,8 +674,8 @@ async def list_checkable_briefs(
                 updated_at=brief.updated_at or brief.created_at,
                 owner_name=owners.get(brief.user_id, ""),
                 access=access,
-                researched_sections=len(researched_sections(content)),
-                cited_passages=count_cited_passages(content),
+                researched_sections=researched,
+                cited_passages=cited,
                 last_check=(
                     _check_read(latest[brief.id], current.get(brief.id))
                     if brief.id in latest
@@ -751,6 +758,33 @@ async def list_brief_checks(
     return [_check_read(check, current) for check in result.scalars().all()]
 
 
+def _sections_checked(check: BriefCitationCheck) -> Optional[int]:
+    progress = (check.summary_stats or {}).get("progress") or {}
+    return progress.get("completed")
+
+
+@router.get(
+    "/brief-checks/{check_id}/progress",
+    response_model=BriefCitationCheckRead,
+    tags=["testing"],
+)
+@limiter.limit(_RL_DEFAULT)
+async def get_brief_check_progress(
+    request: Request,
+    check_id: uuid.UUID,
+    admin: User = Depends(current_superuser),
+    session: AsyncSession = Depends(get_async_session),
+) -> BriefCitationCheckRead:
+    """A check's status and how far it has got, without its results.
+
+    The page asks for this while a check runs, and for the results
+    (``get_brief_check``) only when another section has finished.
+    """
+    check = await _get_check(session, check_id, admin)
+    current = await _current_version(session, check.brief_id)
+    return _check_read(check, current)
+
+
 @router.get(
     "/brief-checks/{check_id}",
     response_model=BriefCitationCheckDetail,
@@ -762,41 +796,24 @@ async def get_brief_check(
     check_id: uuid.UUID,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
-) -> BriefCitationCheckRead:
+) -> Response:
+    """A check with its results (megabytes for a long brief).
+
+    The results are built once at a time for each state of the check, and
+    without a database connection (see ``brief_check_reads``), so any number
+    of open pages cannot slow the API down for everyone else.
+    """
     check = await _get_check(session, check_id, admin)
-    # Read progress and completed sections from the same committed snapshot.
-    await session.refresh(
-        check,
-        attribute_names=[
-            "passages",
-            "section_results",
-            "summary_stats",
-            "status",
-            "started_at",
-            "finished_at",
-        ],
-    )
     current = await _current_version(session, check.brief_id)
-    return await run_in_threadpool(_detail_read, check, current)
-
-
-def _detail_read(check, current):
-    detail = BriefCitationCheckDetail.model_validate(check)
-    from ui.backend.services.brief_score_metrics import factual_claim_metrics
-    from ui.backend.services.saved_brief_evaluation import section_metrics
-
-    detail.brief_changed = brief_changed(check, current)
-    if detail.section_results:
-        detail.section_results = [
-            {**s, **section_metrics(s), **factual_claim_metrics([s])}
-            for s in detail.section_results
-        ]
-    if uses_claim_records(check):
-        detail.passages = [
-            BriefCitationCheckPassageRead.model_validate(row)
-            for row in check_rows(check)
-        ]
-    return detail
+    state = (check.id, check.status, _sections_checked(check), current)
+    # Give the connection back before waiting for the results.
+    await session.close()
+    body = await brief_check_reads.shared(
+        state, lambda: brief_check_reads.check_detail(check_id, current)
+    )
+    if body is None:
+        raise HTTPException(status_code=404, detail=_CHECK_NOT_FOUND)
+    return Response(content=body, media_type="application/json")
 
 
 @router.post(
@@ -841,7 +858,16 @@ async def export_brief_check(
     """The review workbook (Flagged / All judgements / Summary), as the
     notebook writes it."""
     check = await _get_check(session, check_id, admin)
+    await record_admin_change(
+        "brief_check_exported",
+        admin,
+        request,
+        check_id=check_id,
+        brief_id=check.brief_id,
+    )
     await session.refresh(check, attribute_names=["passages", "section_results"])
+    if uses_claim_records(check):
+        await brief_check_reads.stored_quote_checks(session, check)
     passages = await run_in_threadpool(check_rows, check)
     stats = check.summary_stats or {}
     payload = await run_in_threadpool(

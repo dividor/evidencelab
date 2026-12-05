@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage
 
 from ui.backend.auth.schemas import BriefSectionPrompt
 from ui.backend.services.assistant_service import stream_research_response
+from ui.backend.services.brief_rules import ALL_ON, BriefRules
 
 pytestmark = pytest.mark.unit
 QUESTION = "What explains differences in malnutrition coverage and costs?"
@@ -79,6 +80,7 @@ async def run_research(
     system_prompt_override=None,
     target_words=None,
     continuation="",
+    brief_rules=ALL_ON,
 ):
     llm = MagicMock()
     replies = None if callable(responses) else iter(responses)
@@ -169,7 +171,9 @@ async def run_research(
         if messages[0].content.startswith("Check whether the proposed answer"):
             prompt = messages[-1].content
             if check is not None:
-                return AIMessage(content=json.dumps(check(prompt)))
+                return AIMessage(
+                    content=json.dumps(_citation_tool_result(check(prompt)))
+                )
             rows = _review_rows(prompt)
             excerpts = dict(re.findall(r"(?m)^\[(\d+)\] [^\n]+\n([^\n]+)", prompt))
             checks = [
@@ -188,7 +192,9 @@ async def run_research(
                 for row in rows
             ]
             return AIMessage(
-                content=json.dumps({"scope_issues": [], "sentences": checks})
+                content=json.dumps(
+                    _citation_tool_result({"scope_issues": [], "sentences": checks})
+                )
             )
         if messages[0].content.startswith("Develop the remaining part"):
             return AIMessage(
@@ -232,6 +238,7 @@ async def run_research(
                 check_citations=check_citations,
                 system_prompt_override=system_prompt_override,
                 target_words=target_words,
+                brief_rules=brief_rules,
             )
         ]
     return events, search, llm
@@ -268,6 +275,15 @@ async def test_outline_survey_when_research_finishes_then_only_sources_are_retur
 
 def _review_rows(prompt):
     return json.loads(prompt.split("Sentences to check: ", 1)[1].splitlines()[0])
+
+
+def _citation_tool_result(review):
+    fields = {key: value for key, value in review.items() if key != "sentences"}
+    for check in review["sentences"]:
+        verdict = check.copy()
+        sentence_id = verdict.pop("id")
+        fields[f"sentence_{sentence_id}"] = verdict
+    return fields
 
 
 def _fixture_source_lines(prompt, label):
@@ -599,6 +615,33 @@ async def test_generated_section_rewrites_a_dangling_opening_with_its_original_s
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("rules", "written", "reported"),
+    [
+        (ALL_ON, False, []),
+        (BriefRules(frozenset({"withholdFailed"})), True, ["withholdFailed"]),
+    ],
+)
+async def test_section_failing_final_review_when_withhold_rule_off_then_it_is_written(
+    rules, written, reported
+):
+    finding = "Technicians inspected the sensors by hand"
+    draft = _brief_draft((finding, 1, finding))
+    events, _, _ = await run_research(
+        ['{"queries":[]}', draft, draft],
+        [[point(1, finding + ".")]],
+        initial_query="Sensor inspection",
+        brief_section=BriefSectionPrompt(outline=[{"title": "Inspection"}], current=0),
+        prose=lambda prompt: ["The section does not answer its heading."],
+        brief_rules=rules,
+    )
+    tokens = [event["token"] for event in events if event["type"] == "token"]
+    assert bool(tokens and tokens[-1].strip()) is written
+    assert events[-1]["section_written"] is written
+    assert events[-1]["briefRulesOff"] == reported
+
+
+@pytest.mark.asyncio
 async def test_complete_section_can_pass_final_review_after_an_optional_edit():
     finding = "Technicians inspected the sensors by hand"
     draft = _brief_draft((finding, 1, finding))
@@ -883,8 +926,8 @@ async def test_assistant_streams_only_what_the_checker_retained_even_without_iss
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("invalid_ids", [[], [1, 1], [1, 9]])
-async def test_citation_check_retries_when_sentence_ids_do_not_match(invalid_ids):
+@pytest.mark.parametrize("invalid_ids", [[], [9], [1, 9]])
+async def test_citation_check_retries_when_verdict_fields_do_not_match(invalid_ids):
     excerpt = "The pilot reached 60 percent of schools."
     answer = "The pilot reached 60 percent of schools [1]."
     requests = []
@@ -909,7 +952,7 @@ async def test_citation_check_retries_when_sentence_ids_do_not_match(invalid_ids
     )
 
     assert len(requests) == 2
-    assert "each sentence ID in [1]" in requests[0]
+    assert 'Fill each required verdict field ["sentence_1"]' in requests[0]
     assert "Correct these validation errors" in requests[1]
     assert (
         next(event["token"] for event in events if event["type"] == "token") == answer
@@ -1776,6 +1819,63 @@ async def test_brief_with_unverified_prose_completes_without_a_draft_or_sources(
     )
     assert events[-1]["type"] == "done"
     assert events[-1]["section_written"] is False
+    assert events[-1]["section_unwritten_reason"] == (
+        "Nothing was written: the search found 1 passage and the writer used 1, "
+        "but no sentence of its draft passed the Brief's checks."
+    )
+
+
+@pytest.mark.asyncio
+async def test_brief_section_when_no_passage_fits_then_the_page_and_the_log_say_why(
+    caplog,
+):
+    with caplog.at_level("WARNING", logger="ui.backend.services.assistant_research"):
+        events, _, _ = await run_research(
+            ['{"queries":[]}'],
+            [
+                [
+                    point(1, "The Kenya programme reached 4,000 pupils."),
+                    point(2, "Funding for the Kenya programme fell in 2022."),
+                ]
+            ],
+            initial_query="School meals",
+            brief_section_prompt="Describe the evidence for this section.",
+            brief_section=BriefSectionPrompt(
+                outline=[{"title": "School meals"}], current=0
+            ),
+            select_evidence=lambda prompt, labels: [],
+        )
+
+    done = events[-1]
+    assert done["type"] == "done" and done["section_written"] is False
+    assert done["section_unwritten_reason"] == (
+        "Nothing was written: the search found 2 passages, and none fit this "
+        "section's instructions. Check that the section's guidance matches the "
+        "brief's topic and sources."
+    )
+    assert (
+        "Brief section not written (School meals): passages found=2, kept=0, "
+        "drafts=0." in caplog.text
+    )
+    # The log names the step and the counts, never the brief's text.
+    assert "4,000 pupils" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_brief_section_when_written_then_the_done_event_gives_no_reason():
+    events, _, _ = await run_research(
+        [
+            '{"queries":[]}',
+            _brief_draft(("Meals were reviewed", 1, "reviewed school meals")),
+        ],
+        [[point(1, "The evaluation reviewed school meals.")]],
+        initial_query="School meals",
+        brief_section_prompt="Describe the evidence for this section.",
+        brief_section=BriefSectionPrompt(outline=[{"title": "Enrolment"}], current=0),
+    )
+
+    assert events[-1]["section_written"] is True
+    assert "section_unwritten_reason" not in events[-1]
 
 
 @pytest.mark.asyncio
@@ -2817,3 +2917,72 @@ async def test_structured_response_retries_invalid_tool_calls(invalid_calls):
         "Select excerpts", "Select cited excerpts.", [], {}, TypeAdapter(list[int])
     ) == [3]
     assert "Correct these validation errors" in invoke.await_args.args[0][-1].content
+
+
+def _result_tool_model(result):
+    model = MagicMock()
+    reply = AIMessage(
+        content="",
+        tool_calls=[{"name": "submit_result", "args": {"result": result}, "id": "r"}],
+    )
+    model.bind_tools.return_value = SimpleNamespace(
+        ainvoke=AsyncMock(return_value=reply)
+    )
+    return model
+
+
+@pytest.mark.asyncio
+async def test_structured_request_forces_the_tool_only_on_a_model_that_accepts_it():
+    from pydantic import TypeAdapter
+
+    from ui.backend.services.assistant_research import ResearchLimits, ResearchWorkflow
+
+    writer, checker = _result_tool_model([1]), _result_tool_model([2])
+    workflow = ResearchWorkflow(
+        writer,
+        None,
+        "",
+        "",
+        ResearchLimits(1),
+        "",
+        "",
+        None,
+        True,
+        checker,
+        force_tool_choice=False,
+        citation_force_tool_choice=True,
+    )
+    numbers = TypeAdapter(list[int])
+
+    assert await workflow._request_json("Select", "", [], {}, numbers) == [1]
+    assert await workflow.citation_request("Check", "", [], {}, numbers) == [2]
+    assert writer.bind_tools.call_args.kwargs == {}
+    assert checker.bind_tools.call_args.kwargs == {"tool_choice": "submit_result"}
+
+
+@pytest.mark.asyncio
+async def test_citation_request_without_a_checking_model_asks_the_writing_model():
+    from pydantic import TypeAdapter
+
+    from ui.backend.services.assistant_research import ResearchLimits, ResearchWorkflow
+
+    writer = _result_tool_model([1])
+    workflow = ResearchWorkflow(
+        writer,
+        None,
+        "",
+        "",
+        ResearchLimits(1),
+        "",
+        "",
+        None,
+        True,
+        None,
+        force_tool_choice=False,
+    )
+
+    assert await workflow.citation_request(
+        "Check", "", [], {}, TypeAdapter(list[int])
+    ) == [1]
+    # The writing model's own setting applies, not the checking model's.
+    assert writer.bind_tools.call_args.kwargs == {}

@@ -9,7 +9,8 @@
 # This deletes the database, the file share and Qdrant with all their data,
 # and the backup vault with its backups. Unless db_skip_final_snapshot is
 # true, RDS keeps a final snapshot named <name>-final, which you delete
-# yourself when it is no longer needed.
+# yourself when it is no longer needed. It stops without deleting anything
+# while deletion_protection is true.
 # Needs terraform and the aws CLI. Set AWS_PROFILE to pick the AWS account,
 # and TERRAFORM to run terraform some other way.
 set -euo pipefail
@@ -24,6 +25,17 @@ esac
 here="$(cd "$(dirname "$0")/.." && pwd)"
 tf="${TERRAFORM:-terraform}"
 output() { $tf -chdir="$here" output -raw "$1"; }
+
+# A protected deployment cannot be removed: AWS would refuse to delete the
+# database and the locked backups part way through. A deployment made before
+# the setting existed has no such output, and is not protected.
+if $tf -chdir="$here" output -json | grep -q '"deletion_protection"' \
+    && [ "$(output deletion_protection)" = "true" ]; then
+    echo "This deployment has deletion protection on, so it cannot be removed." >&2
+    echo "To remove it, set deletion_protection = false in terraform.tfvars," >&2
+    echo "run deploy/aws/scripts/deploy.sh, then run teardown.sh again." >&2
+    exit 1
+fi
 
 name="$(output name)"
 region="$(output region)"

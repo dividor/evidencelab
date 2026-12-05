@@ -1,5 +1,6 @@
 """Unit tests for Brief section AI Edit — the surgical single-LLM revise
-(``ui.backend.services.llm_service.revise_brief_section`` + ``_strip_section_wrapper``)."""
+(``ui.backend.services.llm_service.revise_brief_section`` + ``_strip_section_wrapper``).
+"""
 
 from unittest.mock import AsyncMock, MagicMock, patch
 

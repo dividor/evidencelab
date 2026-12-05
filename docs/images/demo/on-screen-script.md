@@ -12,8 +12,6 @@ Getting the basics right with AI-powered search
 
 Evidence Lab is a free, open-source document intelligence platform. It comes with a document processing pipeline and a range of AI tools for retrieving evidence and writing.
 
-It was designed with people to help with their workflows and keep them in the driving seat.
-
 ### Find the evidence
 
 The basics are important, so the system includes a powerful search engine you can configure for a range of retrieval algorithms.

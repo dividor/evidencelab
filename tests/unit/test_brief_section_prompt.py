@@ -1,5 +1,6 @@
 """Unit tests for the Brief section research prompt the API writes."""
 
+import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -16,6 +17,7 @@ from ui.backend.auth.schemas import (
     BriefSurveyPrompt,
 )
 from ui.backend.services.assistant_settings import AssistantSettings
+from ui.backend.services.brief_rules import ALL_ON, BriefRules
 from ui.backend.services.brief_section_prompt import (
     BriefSectionScope,
     apply_brief_section_scope,
@@ -108,6 +110,7 @@ async def test_brief_overrides_are_resolved_only_for_brief_research():
         search_settings={
             "briefSectionPrompt": "Explain the method.",
             "briefCitationCheck": False,
+            "briefRules": {"cutToTarget": False},
         }
     )
     user = SimpleNamespace(id="test-user")
@@ -127,13 +130,14 @@ async def test_brief_overrides_are_resolved_only_for_brief_research():
         ) == (
             "Explain the method.",
             False,
+            BriefRules(frozenset({"cutToTarget"})),
         )
         assert await assistant._research_preferences(
             AssistantChatRequest(query="What works?"),
             user,
             session,
             AssistantSettings(citationCheck=False),
-        ) == (None, False)
+        ) == (None, False, ALL_ON)
     get_groups.assert_awaited_once_with(session, user.id)
 
 
@@ -405,7 +409,7 @@ class TestBuildSurveyPrompt:
 class TestReviseInstructionLimit:
     """The Edit box's instruction has the same limit as the other prompts."""
 
-    async def _revise(self, instruction: str):
+    async def _revise(self, instruction: str, **extra):
         from starlette.requests import Request
 
         from ui.backend.routes import brief as brief_routes
@@ -424,7 +428,7 @@ class TestReviseInstructionLimit:
             }
         )
         body = BriefReviseRequest(
-            content="Text [1].", instruction=instruction, data_source="wfp"
+            content="Text [1].", instruction=instruction, data_source="wfp", **extra
         )
         # No model configured: a request that clears the limit stops with 503.
         with patch.object(
@@ -446,3 +450,15 @@ class TestReviseInstructionLimit:
         err = await self._revise("x" * (BRIEF_PROMPT_MAX_CHARS + 1))
         assert err.status_code == 400
         assert err.detail == "instruction is too long"
+
+    @pytest.mark.asyncio
+    async def test_revise_when_page_sends_voice_text_then_refused(self):
+        err = await self._revise("Shorter", voice_instructions="Plain English.")
+        assert err.status_code == 400
+        assert "Reload" in err.detail
+
+    @pytest.mark.asyncio
+    async def test_revise_when_voice_profile_signed_out_then_refused(self):
+        err = await self._revise("Shorter", voice_profile_id=uuid.uuid4())
+        assert err.status_code == 400
+        assert "Sign in" in err.detail

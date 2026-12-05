@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ui.backend.auth.db import get_async_session
 from ui.backend.auth.models import User
 from ui.backend.auth.users import current_active_user, current_superuser
+from ui.backend.services.admin_audit import record_admin_change
 from ui.backend.services.group_settings import (
     personal_impact_enabled,
     user_effective_settings,
@@ -518,15 +519,13 @@ async def personal_impact_summary(
     )
     from_dt, to_dt = _resolve_date_range(start, today)
     result = await session.execute(
-        text(
-            f"""
+        text(f"""
             SELECT COALESCE(SUM(ua.completion_tokens), 0) AS completion_tokens,
                    {_footprint_sums("ua", include_basis=False)}
             FROM user_activity ua
             WHERE ua.user_id = :user_id
               AND ua.created_at >= :from_dt AND ua.created_at < :to_dt
-            """
-        ),
+            """),
         {"user_id": user.id, "from_dt": from_dt, "to_dt": to_dt},
     )
     response.headers["Cache-Control"] = "private, no-store"
@@ -618,6 +617,7 @@ def _footprint_cells(r: Dict[str, Any]) -> List[Any]:
 
 @router.get("/export", tags=["llm-usage"])
 async def llm_usage_export(
+    request: Request,
     bucket: str = Query("week"),
     group_by: str = Query("user"),
     from_date: Optional[date] = Query(None),
@@ -625,7 +625,7 @@ async def llm_usage_export(
     activity_type: Optional[str] = Query(None),
     sort_by: str = Query("bucket_start"),
     order: str = Query("desc"),
-    _admin: User = Depends(current_superuser),
+    admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ):
     """Same query as ``/summary`` but returns an XLSX file."""
@@ -635,6 +635,16 @@ async def llm_usage_export(
     group_by = _validate_group_by(group_by)
     activity_type = _validate_activity_type(activity_type)
     from_dt, to_dt = _resolve_date_range(from_date, to_date)
+    await record_admin_change(
+        "llm_usage_exported",
+        admin,
+        request,
+        bucket=bucket,
+        group_by=group_by,
+        from_date=from_dt,
+        to_date=to_dt,
+        activity_type=activity_type,
+    )
 
     rows = await _fetch_usage_rows(
         session, bucket, group_by, from_dt, to_dt, activity_type

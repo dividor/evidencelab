@@ -430,14 +430,12 @@ def test_search_examples_fit_and_are_readable_on_small_screens(
         examples.first.wait_for()
         settle(page)
         for example in examples.all():
-            size = example.evaluate(
-                """button => ({
+            size = example.evaluate("""button => ({
                     font: parseFloat(getComputedStyle(button).fontSize),
                     height: button.offsetHeight,
                     fits: button.scrollWidth <= button.clientWidth + 1 &&
                         button.offsetWidth <= button.parentElement.clientWidth
-                })"""
-            )
+                })""")
             assert size["font"] >= 16 and size["height"] >= 44 and size["fits"], size
     finally:
         page.context.close()

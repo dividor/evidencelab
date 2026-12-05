@@ -16,6 +16,8 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+const DATA_THREAD_ID = 'data-thread-id';
+
 describe('paintCommentMarks', () => {
   it('wraps the quoted passage and follows it with a bubble', () => {
     const el = render('<p>School meals raised attendance in Turkana county.</p>');
@@ -26,8 +28,8 @@ describe('paintCommentMarks', () => {
     const mark = el.querySelector(`.${MARK_CLASS}`);
     expect(orphans).toEqual([]);
     expect(mark?.textContent).toBe('raised attendance');
-    expect(mark?.getAttribute('data-thread-id')).toBe('t1');
-    expect(el.querySelector(`.${BUBBLE_CLASS}`)?.getAttribute('data-thread-id')).toBe('t1');
+    expect(mark?.getAttribute(DATA_THREAD_ID)).toBe('t1');
+    expect(el.querySelector(`.${BUBBLE_CLASS}`)?.getAttribute(DATA_THREAD_ID)).toBe('t1');
     // The surrounding prose is untouched.
     expect(el.textContent).toContain('School meals raised attendance in Turkana county.');
   });
@@ -83,7 +85,7 @@ describe('paintCommentMarks', () => {
       { threadId: 'b', quote: 'delta epsilon', resolved: false, count: 2 },
     ]);
     const ids = Array.from(el.querySelectorAll(`.${MARK_CLASS}`)).map((m) =>
-      m.getAttribute('data-thread-id'),
+      m.getAttribute(DATA_THREAD_ID),
     );
     expect(ids).toEqual(['a', 'b']);
   });

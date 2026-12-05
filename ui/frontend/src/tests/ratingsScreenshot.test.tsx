@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import { DataUrlImage, isImageDataUrl } from '../components/admin/RatingsManager';
 
-jest.mock('axios');
+vi.mock('axios');
 
 const JPEG = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
 
@@ -18,7 +18,7 @@ describe('feedback screenshots in the admin Ratings screen', () => {
   });
 
   test('opens the full-size view inside the page, not in a new tab', () => {
-    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     render(<DataUrlImage src={JPEG} alt="screenshot" />);
 
     expect(screen.queryByRole('dialog')).toBeNull();

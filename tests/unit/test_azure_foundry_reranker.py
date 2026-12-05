@@ -1,6 +1,9 @@
 """Unit tests for Azure Foundry reranker (extracted module)."""
 
+import io
 import json
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 
 import pytest
 
@@ -10,7 +13,9 @@ from ui.backend.services.azure_foundry_reranker import (
     _scores_from_data,
     _scores_from_list,
     _scores_from_results,
+    max_wait_seconds,
     parse_azure_rerank_response,
+    rerank_with_azure_foundry,
 )
 
 # --- _scores_from_results ---
@@ -141,3 +146,134 @@ def test_endpoint_raises_when_missing(monkeypatch):
     monkeypatch.delenv("AZURE_FOUNDRY_ENDPOINT", raising=False)
     with pytest.raises(ValueError, match="not configured"):
         _get_azure_foundry_rerank_endpoint({}, "model")
+
+
+# --- waiting out a rate limit (HTTP 429) ---
+#
+# Azure Foundry's Cohere reranker allows about 20 requests a minute. Once they
+# are used, it answers 429 with retry-after-ms. The call waits as asked and is
+# sent again, within AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS in total.
+
+_AZURE = "ui.backend.services.azure_foundry_reranker"
+_SCORES = {
+    "results": [
+        {"index": 0, "relevance_score": 0.9},
+        {"index": 1, "relevance_score": 0.2},
+    ]
+}
+
+
+def _ok(payload=_SCORES):
+    response = MagicMock()
+    response.read.return_value = json.dumps(payload).encode("utf-8")
+    response.__enter__.return_value = response
+    return response
+
+
+def _rate_limited(headers=None):
+    return HTTPError(
+        "https://x", 429, "Too Many Requests", headers or {}, io.BytesIO(b"{}")
+    )
+
+
+def _rerank():
+    return rerank_with_azure_foundry(
+        "bid rigging",
+        ["first passage", "second passage"],
+        "Cohere-rerank-v4.0-fast",
+        {"endpoint": "https://example.services.ai.azure.com"},
+    )
+
+
+@pytest.fixture
+def azure_key(monkeypatch):
+    monkeypatch.setenv("AZURE_FOUNDRY_KEY", "unit-test-key")
+    monkeypatch.delenv("AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS", raising=False)
+
+
+def test_rerank_when_rate_limited_then_waits_as_asked_and_sends_again(azure_key):
+    replies = [_rate_limited({"retry-after-ms": "1300"}), _ok()]
+    with (
+        patch(f"{_AZURE}.urlopen", side_effect=replies) as urlopen,
+        patch(f"{_AZURE}.time.sleep") as sleep,
+    ):
+        scores = _rerank()
+
+    assert scores == [0.9, 0.2]
+    sleep.assert_called_once_with(pytest.approx(1.3))
+    first, second = (call.args[0] for call in urlopen.call_args_list)
+    assert first is second
+
+
+def test_rerank_when_429_names_no_wait_then_backs_off_from_one_second(azure_key):
+    replies = [_rate_limited(), _rate_limited(), _ok()]
+    with (
+        patch(f"{_AZURE}.urlopen", side_effect=replies),
+        patch(f"{_AZURE}.time.sleep") as sleep,
+    ):
+        _rerank()
+
+    first, second = (call.args[0] for call in sleep.call_args_list)
+    assert 0.5 <= first <= 1.0
+    assert 1.0 <= second <= 2.0
+
+
+def test_rerank_when_still_limited_at_the_wait_limit_then_raises_the_429(
+    azure_key, monkeypatch
+):
+    monkeypatch.setenv("AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS", "5")
+    replies = [_rate_limited({"retry-after-ms": "2000"}) for _ in range(6)]
+    with (
+        patch(f"{_AZURE}.urlopen", side_effect=replies) as urlopen,
+        patch(f"{_AZURE}.time.sleep") as sleep,
+        pytest.raises(HTTPError) as raised,
+    ):
+        _rerank()
+
+    assert raised.value.code == 429
+    # Two waits of 2 s fit in 5 s; a third would pass it, so the third 429 is raised.
+    assert [call.args[0] for call in sleep.call_args_list] == [2.0, 2.0]
+    assert urlopen.call_count == 3
+
+
+def test_rerank_when_waiting_is_turned_off_then_the_first_429_is_raised(
+    azure_key, monkeypatch
+):
+    monkeypatch.setenv("AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS", "0")
+    with (
+        patch(
+            f"{_AZURE}.urlopen", side_effect=[_rate_limited({"retry-after-ms": "500"})]
+        ),
+        patch(f"{_AZURE}.time.sleep") as sleep,
+        pytest.raises(HTTPError),
+    ):
+        _rerank()
+
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("code", [400, 401, 500, 503])
+def test_rerank_when_other_http_error_then_raised_without_waiting(azure_key, code):
+    error = HTTPError("https://x", code, "err", {}, io.BytesIO(b"{}"))
+    with (
+        patch(f"{_AZURE}.urlopen", side_effect=[error]) as urlopen,
+        patch(f"{_AZURE}.time.sleep") as sleep,
+        pytest.raises(HTTPError) as raised,
+    ):
+        _rerank()
+
+    assert raised.value.code == code
+    assert urlopen.call_count == 1
+    sleep.assert_not_called()
+
+
+def test_max_wait_when_unset_then_thirty_seconds(monkeypatch):
+    monkeypatch.delenv("AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS", raising=False)
+    assert max_wait_seconds() == 30.0
+
+
+@pytest.mark.parametrize("raw", ["soon", "-1"])
+def test_max_wait_when_not_a_usable_number_then_refused(monkeypatch, raw):
+    monkeypatch.setenv("AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS", raw)
+    with pytest.raises(ValueError, match="AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS"):
+        max_wait_seconds()

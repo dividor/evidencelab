@@ -40,6 +40,11 @@ if [ "$anonymous_access" = true ]; then
     api_key="$(output api_secret_key)"
 fi
 
+# The key goes to the build as a secret, not a build argument, and the page is
+# always built afresh, so a cached page can't keep an old key (see
+# ui/frontend/Dockerfile.prod).
+export REACT_APP_API_KEY="$api_key"
+
 # The Dockerfile reads config.json from a build context of its own.
 config_dir="$(mktemp -d)"
 trap 'rm -rf "$config_dir"' EXIT
@@ -54,7 +59,8 @@ docker buildx build \
     --build-context customize="${CUSTOMIZE_ASSETS:-$repo_root/customize}" \
     --build-arg REACT_APP_API_BASE_URL=/api \
     --build-arg REACT_APP_USER_MODULE="$user_module" \
-    --build-arg REACT_APP_API_KEY="$api_key" \
+    --secret id=react_app_api_key,env=REACT_APP_API_KEY \
+    --no-cache-filter builder \
     --build-arg REACT_APP_SITE_URL="$site_url" \
     --tag "$image" \
     --load \

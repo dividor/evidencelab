@@ -1,7 +1,7 @@
+import { WanderingSpinner } from './WanderingSpinner';
 import React, { useState, useEffect } from 'react';
 import { usePipelineData } from '../hooks/usePipelineData';
-// @ts-ignore
-import Plot from 'react-plotly.js';
+import Plot from './charts/Plot';
 
 interface StatsData {
   total_documents: number;
@@ -184,31 +184,6 @@ const filterTimelineData = (
     ),
   };
 };
-
-const PipelineLoading = () => (
-  <div className="statistics-container">
-    <div className="statistics-loading">
-      <div className="stats-loading-animation">
-        <div className="dot-wave">
-          {[1, 2, 3, 4].map((dot) => (
-            <div key={dot} className={`dot dot-${dot}`}></div>
-          ))}
-        </div>
-      </div>
-      <span className="generating-text">
-        {'Loading pipeline data ...'.split('').map((char, index) => (
-          <span
-            key={index}
-            className="wave-char"
-            style={{ animationDelay: `${index * 0.05}s` }}
-          >
-            {char === ' ' ? '\u00A0' : char}
-          </span>
-        ))}
-      </span>
-    </div>
-  </div>
-);
 
 const PipelineError = ({ error }: { error: string }) => (
   <div className="statistics-container">
@@ -438,13 +413,13 @@ const PipelineThroughputChart = ({
       layout={{
         grid: { rows: 2, columns: 1, pattern: 'independent', roworder: 'top to bottom' },
         xaxis: {
-          title: '',
+          title: { text: '' },
           type: 'date',
           range: timeRangeWindow,
           anchor: 'y1',
         },
-        yaxis2: { title: 'Docs', domain: [0.55, 1], anchor: 'x' },
-        yaxis1: { title: 'Pages', domain: [0, 0.45], anchor: 'x' },
+        yaxis2: { title: { text: 'Docs' }, domain: [0.55, 1], anchor: 'x' },
+        yaxis1: { title: { text: 'Pages' }, domain: [0, 0.45], anchor: 'x' },
         height: 500,
         margin: { t: 30, b: 40, l: 80, r: 20 },
         paper_bgcolor: 'white',
@@ -504,11 +479,11 @@ const PipelinePhaseDistributionChart = ({
       ]}
       layout={{
         xaxis: {
-          title: '',
+          title: { text: '' },
           type: 'date',
           range: timeRangeWindow,
         },
-        yaxis: { title: 'Phase %', tickformat: ',.0%', automargin: true },
+        yaxis: { title: { text: 'Phase %' }, tickformat: ',.0%', automargin: true },
         height: 350,
         margin: { t: 20, b: 30, l: 80, r: 20 },
         paper_bgcolor: 'white',
@@ -559,11 +534,11 @@ const PipelineErrorChart = ({
       ]}
       layout={{
         xaxis: {
-          title: 'Time',
+          title: { text: 'Time' },
           type: 'date',
           range: timeRangeWindow,
         },
-        yaxis: { title: 'Errors', automargin: true },
+        yaxis: { title: { text: 'Errors' }, automargin: true },
         height: 350,
         margin: { t: 20, b: 50, l: 80, r: 20 },
         paper_bgcolor: 'white',
@@ -691,7 +666,8 @@ export const Pipeline: React.FC<PipelineProps> = ({ dataSource = '' }) => {
 
     let currentStep = 0;
 
-    const timer = setInterval(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const step = () => {
       currentStep++;
       const progress = currentStep / steps;
       const easeOutQuad = 1 - Math.pow(1 - progress, 3); // Ease out cubic
@@ -702,19 +678,21 @@ export const Pipeline: React.FC<PipelineProps> = ({ dataSource = '' }) => {
       setAnimatedSuccessRate(successRateTarget * easeOutQuad);
 
       if (currentStep >= steps) {
-        clearInterval(timer);
         setAnimatedTotalDocs(totalDocsTarget);
         setAnimatedIndexedDocs(indexedDocsTarget);
         setAnimatedAgencies(agenciesTarget);
         setAnimatedSuccessRate(successRateTarget);
+        return;
       }
-    }, interval);
+      timer = setTimeout(step, interval);
+    };
+    timer = setTimeout(step, interval);
 
-    return () => clearInterval(timer);
+    return () => clearTimeout(timer);
   }, [stats]);
 
   if (loading) {
-    return <PipelineLoading />;
+    return <WanderingSpinner label="Loading pipeline data" />;
   }
 
   if (error) {
@@ -879,7 +857,7 @@ export const Processing: React.FC<PipelineProps> = ({ dataSource = '' }) => {
   );
 
   if (loading) {
-    return <PipelineLoading />;
+    return <WanderingSpinner label="Loading pipeline data" />;
   }
 
   if (error) {

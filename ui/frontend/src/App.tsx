@@ -47,6 +47,7 @@ import { DocsSection, notifyDocsLocation } from './utils/docsLocation';
 import { CookieConsent } from './components/CookieConsent';
 import { getAnalyticsConsent } from './utils/analytics';
 import { resolveDefaultModelCombo } from './utils/defaultModelCombo';
+import { buildFacetParams, contentOnceLoaded, isBackendUnreachable, resolveModelCombo } from './appHelpers';
 import { applyDeploymentFacts, contactEmail } from './utils/deploymentText';
 import FeedbackButton from './components/feedback/FeedbackButton';
 import SavedResearchModal from './components/SavedResearchModal';
@@ -62,13 +63,14 @@ import AdminPanel from './components/admin/AdminPanel';
 import { AssistantTab } from './components/assistant/AssistantTab';
 import { WanderingSpinner } from './components/WanderingSpinner';
 import { BriefTab } from './components/brief/BriefTab';
+import { selectionFromSearch } from './components/brief/briefSources';
+import type { BriefSearchSettingsValues } from './components/brief/briefTypes';
 import { AuthGate } from './components/auth/AuthGate';
 import { DEFAULT_SECTION_TYPES, DEFAULT_FIELD_BOOST_FIELDS, buildSearchURL, getSearchStateFromURL } from './utils/searchUrl';
 import { streamAiSummary } from './utils/aiSummaryStream';
 import {
   highlightTextWithAPI,
   findSemanticMatches,
-  setHighlightSearchContext,
   TextMatch
 } from './utils/textHighlighting';
 // datasource config is now fetched dynamically
@@ -530,11 +532,7 @@ function App() {
 
   const availableModelCombos = Object.keys(modelCombos);
   const defaultModelCombo = resolveDefaultModelCombo(availableModelCombos, modelCombos);
-  const resolvedModelCombo = (
-    selectedModelCombo && availableModelCombos.includes(selectedModelCombo)
-  )
-    ? selectedModelCombo
-    : (defaultModelCombo || 'Models');
+  const resolvedModelCombo = resolveModelCombo(selectedModelCombo, availableModelCombos, defaultModelCombo);
 
   const [selectedDomain, setSelectedDomain] = useState<string>(() => {
     // Initial state setup needs to handle empty config initially,
@@ -1058,6 +1056,35 @@ function App() {
 
   // Range filters for numerical fields (min/max inputs)
   const [rangeFilters, setRangeFilters] = useState<Record<string, { min: string; max: string }>>(initialSearchState.rangeFilters);
+  // The Search page's filters, offered as a new brief's sources.
+  const briefSearchSelection = useMemo(
+    () => selectionFromSearch(selectedFilters, rangeFilters),
+    [selectedFilters, rangeFilters],
+  );
+  // The Search page's settings that change what research finds; a new brief
+  // starts from them and keeps its own copy.
+  const briefSearchPageSettings = useMemo<BriefSearchSettingsValues>(
+    () => ({
+      denseWeight: searchDenseWeight,
+      keywordBoostShortQueries,
+      rerank: rerankEnabled,
+      recencyBoost: recencyBoostEnabled,
+      recencyWeight,
+      recencyScaleDays,
+      fieldBoost: fieldBoostEnabled,
+      fieldBoostFields,
+      wideSearch,
+      wideGroupSize,
+      wideLimit,
+      minChunkSize,
+      sectionTypes,
+    }),
+    [
+      searchDenseWeight, keywordBoostShortQueries, rerankEnabled, recencyBoostEnabled,
+      recencyWeight, recencyScaleDays, fieldBoostEnabled, fieldBoostFields, wideSearch,
+      wideGroupSize, wideLimit, minChunkSize, sectionTypes,
+    ],
+  );
 
   // Sync selectedFilters when facets load with new config-driven fields
   useEffect(() => {
@@ -1405,17 +1432,8 @@ function App() {
       const includeQuery = options?.includeQuery ?? false;
       const filtersToUse = options?.filtersOverride ?? filters;
       const queryToUse = options?.queryValue;
-      const params = new URLSearchParams();
-      // Add all filter values using core field names
-      for (const [field, value] of Object.entries(filtersToUse)) {
-        if (value) {
-          params.append(field, value);
-        }
-      }
-      params.append('data_source', dataSource);
-      if (includeQuery && queryToUse && queryToUse.trim()) {
-        params.append('q', queryToUse.trim());
-      }
+      // All filter values (core field names), the data source and the query.
+      const params = buildFacetParams(filtersToUse, dataSource, includeQuery ? queryToUse : undefined);
 
       const url = `${API_BASE_URL}/facets?${params}`;
       const response = await axios.get<Facets>(url);
@@ -1426,7 +1444,7 @@ function App() {
       setFacetsDataSource(dataSource);
     } catch (error: any) {
       console.error('Error loading facets:', error);
-      if (error?.response?.status === 502 || error?.response?.status === 503 || error?.response?.status === 504) {
+      if (isBackendUnreachable(error)) {
         console.warn('Backend server is unreachable (502 Bad Gateway). Facets will not be available until the backend is running.');
       }
     }
@@ -2288,9 +2306,6 @@ function App() {
         });
         activitySearchIdRef.current = searchId;
       }
-      // Semantic-highlight LLM calls made while viewing these results record
-      // their token usage against this search (server-side).
-      setHighlightSearchContext(searchId);
 
       // Reload facets to reflect search result distribution (with query)
       loadFacets({ includeQuery: true, queryValue: query });
@@ -2375,7 +2390,7 @@ function App() {
       );
       window.history.pushState(null, '', withBasePath(searchParams ? `/?${searchParams}` : '/'));
     }
-  }, [query, performSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, performSearch]);
 
   // Activity logging: update summary when AI summary stream finishes
   // Track the searchId that was used for the activity POST, so the PATCH
@@ -2730,13 +2745,13 @@ function App() {
 
   const pipelineLoadingContent = (
     <div className="main-content">
-      <div style={{ padding: '2rem', textAlign: 'center' }}>Loading processing stats ...</div>
+      <WanderingSpinner label="Loading processing stats" />
     </div>
   );
 
-  const documentsTab = dataSourceLoading ? (
-    dataSourceLoadingContent
-  ) : (
+  const documentsTab = contentOnceLoaded(
+    dataSourceLoading,
+    dataSourceLoadingContent,
     <Documents
       key={`documents-${dataSource}`}
       dataSource={dataSource}
@@ -2744,19 +2759,19 @@ function App() {
       dataSourceConfig={currentDataSourceConfig}
       summaryModelConfig={summaryModelConfig}
       summaryGroupDefaults={groupDefaults}
-    />
+    />,
   );
 
-  const pipelineTab = dataSourceLoading ? (
-    pipelineLoadingContent
-  ) : (
-    <Pipeline key={`pipeline-${dataSource}`} dataSource={dataSource} />
+  const pipelineTab = contentOnceLoaded(
+    dataSourceLoading,
+    pipelineLoadingContent,
+    <Pipeline key={`pipeline-${dataSource}`} dataSource={dataSource} />,
   );
 
-  const processingTab = dataSourceLoading ? (
-    pipelineLoadingContent
-  ) : (
-    <Processing key={`processing-${dataSource}`} dataSource={dataSource} />
+  const processingTab = contentOnceLoaded(
+    dataSourceLoading,
+    pipelineLoadingContent,
+    <Processing key={`processing-${dataSource}`} dataSource={dataSource} />,
   );
 
   const handleNavigateToDocuments = (filter: { category: string; value: string }) => {
@@ -2780,14 +2795,14 @@ function App() {
     // So ensuring URL is correct before Documents mounts is key.
   };
 
-  const statsTab = dataSourceLoading ? (
-    dataSourceLoadingContent
-  ) : (
+  const statsTab = contentOnceLoaded(
+    dataSourceLoading,
+    dataSourceLoadingContent,
     <Stats
       key={`stats-${dataSource}`}
       dataSource={dataSource}
       onNavigateToDocuments={handleNavigateToDocuments}
-    />
+    />,
   );
 
   const activeFiltersCount = Object.values(filters).filter(Boolean).length;
@@ -3136,6 +3151,8 @@ function App() {
               briefTargetWords,
             }}
             onResultClick={handleResultClick}
+            searchSelection={briefSearchSelection}
+            searchPageSettings={briefSearchPageSettings}
           />
         ) : activeTab === 'brief' && <WanderingSpinner />}
         heatmapTab={heatmapTab}

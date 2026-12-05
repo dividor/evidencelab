@@ -37,6 +37,16 @@ it in the browser with `localStorage.setItem('evidencelab_brief_history_v1',
 JSON.stringify([<the file's JSON>]))`, then choose "Load a saved brief" in the
 Brief tab. In CI it is at `ux-review/saved-brief.json`.
 
+When reviewing missing citations, use the red **9** in **Cost and sustainability**.
+Open it from both the warning and the section text. Each should show the claim and
+one panel per original source result, with its original and final citation numbers.
+Search for a word from a saved passage. Only matching results should remain, their
+passages should open, and each occurrence of the word should be highlighted.
+Check that clearing the search restores the full list with passages collapsed.
+For a checked brief, turn on **View fact check results**. A factual claim supported
+only by unmatched citations must be red and open an **Unsupported** assessment.
+Its citation pill must still open the original results.
+
 ### Administration
 
 For changes that affect Administration, open `/admin` as a signed-in

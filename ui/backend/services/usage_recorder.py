@@ -17,9 +17,11 @@ Semantics:
   match on ``search_id`` alone.
 - An existing row **accumulates** token counts and cost (multiple LLM
   calls — drill-down summaries, brief sections, judge calls — sum onto
-  one row). Cost is computed per delta from the delta's own model so
-  mixed-model accumulation stays accurate; ``llm_model`` keeps the most
-  recent model as a label.
+  one row). Calls for the same id are recorded one at a time, so calls that
+  arrive together for an id with no row yet make one row between them. Cost
+  is computed per delta from the delta's own model so mixed-model
+  accumulation stays accurate; ``llm_model`` keeps the most recent model as
+  a label.
 - Each call's cost is also added to its UTC day's total in ``ai_daily_spend``
   (``ui.backend.services.ai_daily_limit``), in the same transaction. With the
   daily limit set, a call that has no price is logged as an error, since the
@@ -36,7 +38,7 @@ import uuid
 from decimal import Decimal
 from typing import Any, Dict, Optional, Set
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from ui.backend.auth.db import async_session_factory
 from ui.backend.auth.models import UserActivity
@@ -150,6 +152,21 @@ async def _find_row(
     return result.scalars().first()
 
 
+async def _one_at_a_time(session: Any, search_uuid: uuid.UUID) -> None:
+    """Make recordings for one row id wait for each other.
+
+    ``_find_row`` locks a row that exists. Calls that arrived together for an
+    id with no row yet each found nothing, and each added a row. This lock is
+    held until the transaction ends, so the first call adds the row and the
+    others find it.
+    """
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:row_id, 0))").bindparams(
+            row_id=str(search_uuid)
+        )
+    )
+
+
 def _build_row(
     *,
     search_uuid: uuid.UUID,
@@ -234,12 +251,15 @@ async def record_llm_usage(
     if usage is None or not has_usage(usage):
         return False
     try:
-        search_uuid = _coerce_search_id(search_id) or uuid.uuid4()
+        given_id = _coerce_search_id(search_id)
+        search_uuid = given_id or uuid.uuid4()
         cost = cost_usd if cost_usd is not None else usage_cost(usage)
         if cost is None:
             report_unpriced_call(usage.get("llm_model"))
         factory = session_factory or async_session_factory
         async with factory() as session:
+            if given_id is not None:
+                await _one_at_a_time(session, search_uuid)
             row = await _find_row(
                 session, search_uuid, user_id, session_id, server_owned
             )

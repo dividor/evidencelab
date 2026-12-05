@@ -4,6 +4,12 @@
 #
 # Usage: deploy/aws/scripts/build-ui-image.sh
 #
+# The repository refuses to overwrite a tag, so each build gets a tag of its
+# own: the checkout's commit and the time, such as 7eabf5f7-20261203T101500Z.
+# After the push, the script records the tag in the deployment's
+# <name>/ui-image-tag parameter. The next terraform apply points the ui
+# service at it (deploy.sh does that straight after).
+#
 # Run after the first `terraform apply` in deploy/aws. The build fixes the
 # sign-in mode and the data sources from config.json into the page, so it
 # uses the same config.json and sign-in mode as the deployment, read from the
@@ -11,7 +17,7 @@
 # (read from Secrets Manager), so visitors can use the site without signing
 # in, and anyone can read that key from the page.
 #
-# Needs docker (with buildx), the aws CLI and terraform. Set TERRAFORM to run
+# Needs docker (with buildx), git, the aws CLI and terraform. Set TERRAFORM to run
 # terraform some other way, and AWS_PROFILE to pick the AWS account.
 #
 # Branding comes from the customize_assets_dir setting (relative to
@@ -26,7 +32,8 @@ tf="${TERRAFORM:-terraform}"
 output() { $tf -chdir="$here" output -raw "$1"; }
 
 repo_url="$(output ui_repository_url)"
-tag="$(output ui_image_tag)"
+tag_parameter="$(output ui_image_tag_parameter)"
+tag="$(git -C "$repo_root" rev-parse --short=8 HEAD)-$(date -u +%Y%m%dT%H%M%SZ)"
 region="$(output region)"
 user_module="$(output user_module)"
 site_url="$(output site_url)"
@@ -47,6 +54,11 @@ if [ "$anonymous_access" = true ]; then
         python3 -c 'import json, sys; print(json.load(sys.stdin)["API_SECRET_KEY"])')"
 fi
 
+# The key goes to the build as a secret, not a build argument, and the page is
+# always built afresh, so a cached page can't keep an old key (see
+# ui/frontend/Dockerfile.prod).
+export REACT_APP_API_KEY="$api_key"
+
 # The Dockerfile reads config.json from a build context of its own.
 config_dir="$(mktemp -d)"
 trap 'rm -rf "$config_dir"' EXIT
@@ -62,7 +74,8 @@ docker buildx build \
     --build-context customize="$customize" \
     --build-arg REACT_APP_API_BASE_URL=/api \
     --build-arg REACT_APP_USER_MODULE="$user_module" \
-    --build-arg REACT_APP_API_KEY="$api_key" \
+    --secret id=react_app_api_key,env=REACT_APP_API_KEY \
+    --no-cache-filter builder \
     --build-arg REACT_APP_SITE_URL="$site_url" \
     --tag "$repo_url:$tag" \
     --load \
@@ -75,6 +88,9 @@ for attempt in 1 2 3; do
         docker login --username AWS --password-stdin "$registry" >/dev/null
     if docker push "$repo_url:$tag"; then
         echo "Pushed $repo_url:$tag"
+        aws ssm put-parameter --region "$region" --name "$tag_parameter" \
+            --value "$tag" --overwrite >/dev/null
+        echo "Recorded $tag in $tag_parameter"
         exit 0
     fi
     echo "Push attempt $attempt failed." >&2

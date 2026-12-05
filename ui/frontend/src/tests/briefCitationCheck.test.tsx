@@ -1,5 +1,6 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
 import BriefCheckDetail from '../components/admin/testing/BriefCheckDetail';
 import BriefCheckList from '../components/admin/testing/BriefCheckList';
@@ -7,13 +8,13 @@ import BriefTestingManager from '../components/admin/BriefTestingManager';
 import { EMPTY_FILTERS, filterPassages } from '../components/admin/testing/citationCheckFormat';
 import type { BriefCitationCheckPassage } from '../types/testing';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api' }));
-jest.mock('axios');
+vi.mock('../config', () => ({ __esModule: true, default: '/api', APP_BASE_PATH: '' }));
+vi.mock('axios');
 const TEST_TEXT_1 = 'Showing 3 of 3 passages.';
 const TEST_TEXT_2 = 'Expand Costs';
 const TEST_TEXT_3 = 'Expand Background';
 
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+const mockedAxios = axios as Mocked<typeof axios>;
 
 const TS = '2026-09-24T10:00:00Z';
 const KENYA = 'Kenya evaluation';
@@ -68,7 +69,7 @@ const briefs = [
 ];
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   mockedAxios.get.mockImplementation((url: string) => {
     if (url.includes('/testing/briefs')) return Promise.resolve({ data: briefs });
     if (url.includes('/config/model-combos')) return Promise.resolve({ data: { 'Azure Foundry': {}, 'Google Vertex': {} } });
@@ -90,12 +91,13 @@ describe('filterPassages', () => {
 
 describe('BriefTestingManager', () => {
   test('lists briefs and opens a check without a combo picker', async () => {
-    render(<BriefTestingManager dataSource="wfp" modelCombo="Google Vertex" onResultClick={jest.fn()} />);
+    render(<BriefTestingManager dataSource="wfp" modelCombo="Google Vertex" onResultClick={vi.fn()} />);
     await waitFor(() => expect(screen.getByText(BRIEF_TITLE)).toBeInTheDocument());
     expect(screen.getByRole('heading', { name: 'Saved Briefs' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Saved briefs table' })).toContainElement(screen.getByRole('table'));
     expect(screen.queryByLabelText('Judge model combo')).toBeNull();
     expect(screen.queryByText(/summarisation model/)).toBeNull();
+    expect(screen.queryByRole('link', { name: BRIEF_TITLE })).toBeNull();
     fireEvent.click(screen.getByText(BRIEF_TITLE));
     await waitFor(() => expect(screen.getByRole('button', { name: /Briefs/ })).toBeInTheDocument());
   });
@@ -104,7 +106,7 @@ describe('BriefTestingManager', () => {
 describe('BriefCheckList', () => {
   test("lists own, shared and other users' briefs, scopes them, and starts a check with the inherited combo", async () => {
     mockedAxios.post.mockResolvedValue({ data: { ...check, id: 'chk2', status: 'pending' } });
-    const onOpenCheck = jest.fn();
+    const onOpenCheck = vi.fn();
     render(<BriefCheckList modelCombo="Google Vertex" onOpenCheck={onOpenCheck} />);
     await waitFor(() => expect(screen.getByText(CASH)).toBeInTheDocument());
     expect(screen.getByRole('table', {name: 'Saved briefs'})).toBeVisible();
@@ -140,8 +142,9 @@ describe('BriefCheckList', () => {
 
 describe('BriefCheckDetail', () => {
   test('shows the summary, filters the table and expands a passage', async () => {
-    const onResultClick = jest.fn();
-    render(<BriefCheckDetail checkId={check.id} dataSource="wfp" onBack={jest.fn()} onResultClick={onResultClick} />);
+    const onResultClick = vi.fn();
+    render(<BriefCheckDetail checkId={check.id} dataSource="wfp" onBack={vi.fn()} onResultClick={onResultClick} />);
+    expect(screen.getByRole('status', { name: 'Loading citation check' })).toHaveClass('search-loading-wandering');
     await waitFor(() => expect(screen.getByText(TEST_TEXT_1, { exact: false })).toBeInTheDocument());
     expect(screen.getByText(/brief version 4/)).toBeInTheDocument();
     expect(screen.getByText(/· ran 1\.5 s/)).toBeInTheDocument();
@@ -151,7 +154,9 @@ describe('BriefCheckDetail', () => {
     expect(onResultClick).toHaveBeenCalledWith(
       expect.objectContaining({ doc_id: '', title: KENYA, page_num: 4, text: 'Dropout fell from 12 to 7 percent.', data_source: 'wfp' }),
     );
-    expect(screen.queryByRole('link')).toBeNull();
+    const briefLink = screen.getByRole('link', { name: BRIEF_TITLE });
+    expect(briefLink).toHaveAttribute('href', '/brief/b1');
+    expect(briefLink).toHaveAttribute('target', '_blank');
     expect(screen.getByText(GIRLS)).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Flagged only'));
@@ -190,7 +195,7 @@ describe('BriefCheckDetail', () => {
           : [],
       }),
     );
-    render(<BriefCheckDetail checkId={check.id} dataSource="wfp" onBack={jest.fn()} />);
+    render(<BriefCheckDetail checkId={check.id} dataSource="wfp" onBack={vi.fn()} />);
     await waitFor(() => expect(screen.getByText('1 of 3 passages judged')).toBeInTheDocument());
     expect(within(screen.getByRole('status')).getByText('33%')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download Excel' })).toBeDisabled();
@@ -213,7 +218,7 @@ test('a full check opens its section grades and the evidence behind an uncited c
       brief_evidence:{paragraphs:[[{parts:[{text:'Costs doubled.'}],references:[]}]],references:[]},
       assertion_results:[{type:'brief_factual',passed:false,score:0,message:'',
         claim_grades:[{claim:1,score:0,passed:false,reason:'No supporting citation.'}]}]}]}});
-  render(<BriefCheckDetail checkId="chk1" dataSource="uneg" onBack={jest.fn()} />);
+  render(<BriefCheckDetail checkId="chk1" dataSource="uneg" onBack={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', {name:TEST_TEXT_2}));
   fireEvent.click(screen.getByText('Factual support from citations'));
   expect(await screen.findByText('No supporting citation.')).toBeVisible();
@@ -228,7 +233,7 @@ test('shows every section before the optional passage report for a completed ful
   mockedAxios.get.mockResolvedValue({ data: { ...check, check_kind: 'full', passages,
     summary_stats: { ...check.summary_stats, section_counts: { pass: 1, fail: 1, error: 0 } },
     section_results: sections } });
-  render(<BriefCheckDetail checkId={check.id} dataSource="uneg" onBack={jest.fn()} />);
+  render(<BriefCheckDetail checkId={check.id} dataSource="uneg" onBack={vi.fn()} />);
   expect(await screen.findByRole('button', {name:TEST_TEXT_3})).toBeVisible();
   expect(screen.getByRole('table', {name:'Section and brief'})).toBeVisible();
   expect(screen.getByRole('button', {name:TEST_TEXT_2})).toBeVisible();
@@ -252,7 +257,7 @@ test('a running check displays graded and queued sections in the same table', as
     section_results:[{section_id:'s1',number:'1',heading:'Costs',status:'fail',score:0,
       factual_claim_mean_score:0.75,factual_claim_pass_rate:0.5,assertion_results:[]}]
   }});
-  render(<BriefCheckDetail checkId="chk1" dataSource="uneg" onBack={jest.fn()} />);
+  render(<BriefCheckDetail checkId="chk1" dataSource="uneg" onBack={vi.fn()} />);
   const table = await screen.findByRole('table', {name:'Section and brief'});
   expect(table).toHaveTextContent('Factual Claim Mean Score');
   expect(table).toHaveTextContent('Factual Claim Pass Rate');
@@ -264,7 +269,94 @@ test('a running check displays graded and queued sections in the same table', as
 });
 
 test('verbatim claims in result rows use the shared quotation style', async () => {
-  render(<BriefCheckDetail dataSource="wfp" checkId="chk1" onBack={jest.fn()} />);
+  render(<BriefCheckDetail dataSource="wfp" checkId="chk1" onBack={vi.fn()} />);
   const claim = await screen.findByText(GIRLS, { selector: 'q' });
   expect(claim.closest('blockquote')).toHaveClass('claim-verbatim');
+});
+
+const BRIEF_CHECKS_CHK1 = '/brief-checks/chk1';
+
+describe('a running check asks one small question at a time', () => {
+  const running = (completed: number) => ({...check, check_kind: 'full', status: 'running', passages: [],
+    summary_stats: {progress: {completed, total: 3, remaining_sections: []}},
+    section_results: Array.from({length: completed}, (_, i) => ({section_id: `s${i}`, number: `${i + 1}`,
+      heading: `Section ${i + 1}`, status: 'pass', score: 1, assertion_results: []}))});
+  const calls = (suffix: string) => mockedAxios.get.mock.calls.filter(([url]) => String(url).endsWith(suffix)).length;
+  const tick = async () => { await act(async () => { vi.advanceTimersByTime(2000); }); };
+  let progress = running(1);
+  let results = running(1);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    progress = running(1);
+    results = running(1);
+    mockedAxios.get.mockImplementation((url: string) =>
+      Promise.resolve({data: url.endsWith('/progress') ? progress : results}));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  test('asks for progress, and for the results again only when another section is done', async () => {
+    render(<BriefCheckDetail checkId="chk1" dataSource="uneg" onBack={vi.fn()} />);
+    await act(async () => {});
+    expect(calls(BRIEF_CHECKS_CHK1)).toBe(1);
+
+    await tick();
+    await tick();
+    expect(calls('/progress')).toBe(2);
+    expect(calls(BRIEF_CHECKS_CHK1)).toBe(1);
+
+    progress = running(2);
+    results = running(2);
+    await tick();
+    expect(calls(BRIEF_CHECKS_CHK1)).toBe(2);
+    expect(screen.getByRole('button', {name: 'Expand Section 2'})).toBeInTheDocument();
+  });
+
+  test('fetches the results once more when the check finishes, then stops asking', async () => {
+    render(<BriefCheckDetail checkId="chk1" dataSource="uneg" onBack={vi.fn()} />);
+    await act(async () => {});
+    progress = {...check, check_kind: 'full', status: 'completed', passages: [], summary_stats: {}, section_results: []};
+    results = progress;
+
+    await tick();
+    expect(calls(BRIEF_CHECKS_CHK1)).toBe(2);
+    const asked = mockedAxios.get.mock.calls.length;
+    await tick();
+    await tick();
+    expect(mockedAxios.get.mock.calls.length).toBe(asked);
+  });
+
+  test('does not ask again while an answer is still on its way', async () => {
+    render(<BriefCheckDetail checkId="chk1" dataSource="uneg" onBack={vi.fn()} />);
+    await act(async () => {});
+    mockedAxios.get.mockImplementation(() => new Promise(() => {}));
+
+    for (let i = 0; i < 10; i += 1) await tick();
+
+    expect(calls('/progress')).toBe(1);
+    expect(calls(BRIEF_CHECKS_CHK1)).toBe(1);
+  });
+});
+
+describe('the list of briefs while a check runs', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  test('lists the briefs again only after the last answer arrived', async () => {
+    const active = briefs.map((b) => (b.id === 'b1' ? {...b, last_check: {...check, status: 'running'}} : b));
+    mockedAxios.get.mockResolvedValue({data: active});
+    render(<BriefCheckList modelCombo="Azure Foundry" onOpenCheck={vi.fn()} />);
+    await act(async () => {});
+    const listed = () => mockedAxios.get.mock.calls.filter(([url]) => String(url).endsWith('/testing/briefs')).length;
+    expect(listed()).toBe(1);
+
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    expect(listed()).toBe(2);
+
+    mockedAxios.get.mockImplementation(() => new Promise(() => {}));
+    for (let i = 0; i < 10; i += 1) await act(async () => { vi.advanceTimersByTime(2000); });
+    expect(listed()).toBe(3);
+  });
 });

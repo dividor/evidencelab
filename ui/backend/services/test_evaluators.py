@@ -28,7 +28,9 @@ JudgeFn = Callable[[str, str], Any]
 
 
 class UnverifiedOverlapQuote(ValueError):
-    """Safe to show in an evaluation result after both attempts fail."""
+    """The repetition judge's quotes could not be found in both sections after
+    two attempts. The Brief grader turns this into a failed check (the
+    repetition is unconfirmed), never a grading error."""
 
     def __init__(self):
         super().__init__(
@@ -376,7 +378,6 @@ def _factual_result(assertion, output, judge_fn):
     grades, prompt = judge_fn(_summary_text(output), judge_rubric_key(info))
     threshold = float(assertion.get("threshold", 1.0))
     info["threshold"] = threshold
-    errors = [f"Claim {g['claim']}: {g['reason']}" for g in grades if g.get("error")]
     assessed = [
         (
             g
@@ -388,22 +389,23 @@ def _factual_result(assertion, output, judge_fn):
         )
         for g in grades
     ]
-    if errors:
-        return {
-            **info,
-            "error": True,
-            "message": " ".join(errors),
-            "judge_prompt": prompt,
-            "claim_grades": assessed,
-        }
-    score = min(g["score"] for g in grades)
     return {
         **info,
-        "score": score,
-        "passed": all(g["passed"] for g in assessed),
-        "message": "",
         "judge_prompt": prompt,
         "claim_grades": assessed,
+        **factual_outcome(assessed),
+    }
+
+
+def factual_outcome(grades):
+    """Derive the assertion status from the grades available for its claims."""
+    errors = [f"Claim {g['claim']}: {g['reason']}" for g in grades if g.get("error")]
+    if errors:
+        return {"error": True, "message": " ".join(errors)}
+    return {
+        "score": min(g["score"] for g in grades),
+        "passed": all(g["passed"] for g in grades),
+        "message": "",
     }
 
 

@@ -58,3 +58,36 @@ def test_generate_processing_log_skips_missing_folder(monkeypatch):
     )
 
     orchestrator._generate_processing_log("doc-4", None)
+
+
+def _failed_index(message, error="Failed to delete existing chunks"):
+    return {
+        "success": False,
+        "updates": {"sys_status": "index_failed", "sys_error_message": message},
+        "error": error,
+    }
+
+
+def test_index_failure_when_logged_then_includes_the_cause(monkeypatch, caplog):
+    monkeypatch.setattr(orchestrator, "_worker_context", {})
+    indexer = MagicMock()
+    indexer.process_document.return_value = _failed_index(
+        "Failed to delete existing chunks: Server disconnected without sending a response."
+    )
+    db = MagicMock()
+    db.get_document.return_value = None
+    doc = {"id": "doc-3", "sys_status": "tagged"}
+
+    with caplog.at_level("ERROR", logger=orchestrator.logger.name):
+        orchestrator._run_index_stage(
+            indexer, None, db, doc, {"title": "Title", "stages": {}}
+        )
+
+    assert "Server disconnected without sending a response" in caplog.text
+    assert "Index failed" in caplog.text
+
+
+def test_failure_detail_when_no_message_stored_then_the_short_reason():
+    assert (
+        orchestrator._failure_detail({"error": "Parse timed out"}) == "Parse timed out"
+    )

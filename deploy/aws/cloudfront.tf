@@ -63,8 +63,10 @@ resource "aws_acm_certificate" "cloudfront" {
   }
 }
 
+# Without Route 53 there are no records to wait for: it only checks that ACM
+# has issued the certificate from the records added by hand.
 resource "aws_acm_certificate_validation" "cloudfront" {
-  count                   = local.cloudfront && local.domain ? 1 : 0
+  count                   = local.cloudfront && local.domain_ready ? 1 : 0
   region                  = "us-east-1"
   certificate_arn         = aws_acm_certificate.cloudfront[0].arn
   validation_record_fqdns = [for r in aws_route53_record.certificate_validation : r.fqdn]
@@ -81,8 +83,10 @@ resource "aws_cloudfront_distribution" "site" {
   price_class     = var.cloudfront_price_class
   http_version    = "http2and3"
   is_ipv6_enabled = true
-  aliases         = local.domain ? [var.domain_name] : []
+  aliases         = local.domain_ready ? [var.domain_name] : []
   web_acl_id      = aws_wafv2_web_acl.site[0].arn
+  # CloudFront needs the bucket's ACL in place before it can log to it.
+  depends_on = [aws_s3_bucket_acl.security_logs]
 
   origin {
     origin_id   = "load-balancer"
@@ -106,14 +110,28 @@ resource "aws_cloudfront_distribution" "site" {
     compress = false
   }
 
+  # The web app's built scripts, stylesheets and fonts. Vite writes them to
+  # /assets/ with a hash of their contents in each name, so a new build has
+  # new names and a cached copy is never stale.
   ordered_cache_behavior {
-    path_pattern           = "/static/*"
+    path_pattern           = "/assets/*"
     target_origin_id       = "load-balancer"
     viewer_protocol_policy = "redirect-to-https"
     allowed_methods        = ["GET", "HEAD"]
     cached_methods         = ["GET", "HEAD"]
     cache_policy_id        = data.aws_cloudfront_cache_policy.optimized[0].id
     compress               = true
+  }
+
+  # With security_logs, one line per request to the logs bucket
+  # (security_logs.tf). Cookies stay out of the log.
+  dynamic "logging_config" {
+    for_each = local.security_logs ? [1] : []
+    content {
+      bucket          = aws_s3_bucket.security_logs[0].bucket_domain_name
+      prefix          = local.cloudfront_log_prefix
+      include_cookies = false
+    }
   }
 
   restrictions {
@@ -123,10 +141,10 @@ resource "aws_cloudfront_distribution" "site" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = !local.domain
-    acm_certificate_arn            = local.domain ? aws_acm_certificate_validation.cloudfront[0].certificate_arn : null
-    ssl_support_method             = local.domain ? "sni-only" : null
-    minimum_protocol_version       = local.domain ? "TLSv1.2_2021" : null
+    cloudfront_default_certificate = !local.domain_ready
+    acm_certificate_arn            = local.domain_ready ? aws_acm_certificate_validation.cloudfront[0].certificate_arn : null
+    ssl_support_method             = local.domain_ready ? "sni-only" : null
+    minimum_protocol_version       = local.domain_ready ? "TLSv1.2_2021" : null
   }
 }
 

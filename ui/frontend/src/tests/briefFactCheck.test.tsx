@@ -5,42 +5,44 @@ import { BriefTab } from '../components/brief/BriefTab';
 import type { BriefFactCheckEvidenceRead, BriefFactCheckRead } from '../types/testing';
 
 // USER_MODULE on + an authenticated user => Brief Central, server briefs.
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
+  APP_BASE_PATH: '',
+  SEARCH_SEMANTIC_HIGHLIGHTS: false,
   API_KEY: undefined,
   USER_MODULE: true,
 }));
-jest.mock('../components/brief/briefCitationsApi', () =>
-  require('./helpers/fakeBriefCitations').fakeCitationsApi(),
+vi.mock('../components/brief/briefCitationsApi', async () =>
+  (await import('./helpers/fakeBriefCitations')).fakeCitationsApi(),
 );
-jest.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
+vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 
 const CREATED_AT = '2026-11-01T00:00:00Z';
 const DOC_ONE_LABEL = '[1] Doc One · p. 3';
 const OPEN_BRIEF = 'Open this brief';
-const MORE_ACTIONS = 'More actions';
+const MORE_ACTIONS = 'More Actions';
 const FACT_MARK_SELECTOR = '.brief-fact-mark';
 const MISSING_PERIOD = 'The comparison period is missing.';
 const FACT_LEGEND = 'Fact check results';
 
-const mockGet = jest.fn();
-const mockPost = jest.fn();
-jest.mock('axios', () => ({
+const mockGet = vi.fn();
+const mockPost = vi.fn();
+vi.mock('axios', () => ({
   __esModule: true,
   default: {
     get: (...args: unknown[]) => mockGet(...args),
     post: (...args: unknown[]) => mockPost(...args),
-    put: jest.fn().mockResolvedValue({ data: {} }),
-    delete: jest.fn().mockResolvedValue({ data: {} }),
+    put: vi.fn().mockResolvedValue({ data: {} }),
+    delete: vi.fn().mockResolvedValue({ data: {} }),
     isAxiosError: () => false,
   },
 }));
-jest.mock('../utils/briefStream', () => ({
+vi.mock('../utils/briefStream', () => ({
   __esModule: true,
-  requestBriefOutline: jest.fn(),
-  researchBriefSection: jest.fn(),
-  runDeepResearch: jest.fn(),
+  requestBriefOutline: vi.fn(),
+  researchBriefSection: vi.fn(),
+  runDeepResearch: vi.fn(),
 }));
 
 const TITLE = 'School feeding';
@@ -147,6 +149,9 @@ const openBrief = async () => {
   await screen.findByRole('button', { name: MORE_ACTIONS, exact: true });
 };
 
+const SHOW_FACT_CHECKS = 'Show Fact Checks';
+const RUN_FACT_CHECKER = 'Run Fact Checker';
+
 describe('Fact Checker on an open brief', () => {
   beforeAll(() => {
     Object.defineProperties(HTMLDialogElement.prototype, {
@@ -155,7 +160,7 @@ describe('Fact Checker on an open brief', () => {
     });
   });
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     localStorage.clear();
     window.history.replaceState(null, '', '/brief');
   });
@@ -172,11 +177,11 @@ describe('Fact Checker on an open brief', () => {
 
   test('the source title opens the source panel and closes the claim dialog', async () => {
     mockGet.mockImplementation(answer(withCheck));
-    const onResultClick = jest.fn();
+    const onResultClick = vi.fn();
     render(<BriefTab dataSource="wfp" onResultClick={onResultClick} />);
     fireEvent.click(await screen.findByTitle(OPEN_BRIEF));
     fireEvent.click(await screen.findByRole('button', { name: FACT_CHECKER }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Show Fact Checks' }));
+    fireEvent.click(await screen.findByRole('button', { name: SHOW_FACT_CHECKS }));
     await waitFor(() => {
       fireEvent.click(screen.getByRole('button', { name: `Unsupported: ${WHY}` }));
     });
@@ -223,7 +228,7 @@ describe('Fact Checker on an open brief', () => {
     mockGet.mockImplementation(answer({ ...withCheck, marks: [partial] }));
     await openBrief();
     fireEvent.click(await screen.findByRole('button', { name: FACT_CHECKER }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Show Fact Checks' }));
+    fireEvent.click(await screen.findByRole('button', { name: SHOW_FACT_CHECKS }));
     const mark = await waitFor(() => {
       const found = document.querySelector<HTMLElement>('.brief-fact-mark.brief-fact-mark-partially_supported');
       if (!found) throw Error('Waiting for the sentence highlight');
@@ -261,7 +266,7 @@ describe('Fact Checker on an open brief', () => {
     expect(screen.queryByRole('group', { name: FACT_LEGEND })).toBeNull();
 
     fireEvent.click(button);
-    const display = screen.getByRole('button', { name: 'Show Fact Checks' });
+    const display = screen.getByRole('button', { name: SHOW_FACT_CHECKS });
     expect(display).toHaveAttribute('title', expect.stringContaining(NOTE));
     fireEvent.click(display);
     expect(screen.getByRole('group', { name: FACT_LEGEND })).toHaveTextContent('Showing fact check results');
@@ -315,7 +320,7 @@ describe('Fact Checker on an open brief', () => {
     render(<BriefTab dataSource="wfp" modelCombo="Selected models" />);
     fireEvent.click(await screen.findByTitle(OPEN_BRIEF));
     fireEvent.click(await screen.findByRole('button', { name: FACT_CHECKER }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Run Fact Checker' }));
+    fireEvent.click(await screen.findByRole('button', { name: RUN_FACT_CHECKER }));
     expect(mockPost).toHaveBeenCalledWith(FACT_CHECK_URL + '/runs', { model_combo: 'Selected models' });
     expect(await screen.findByRole('button', { name: 'Stop fact check' })).toHaveTextContent(/^Stop$/);
     expect(screen.getByRole('button', { name: 'Ask AI for the whole brief' })).toBeDisabled();
@@ -327,8 +332,8 @@ describe('Fact Checker on an open brief', () => {
     expect(await screen.findByText('Showing fact check results')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Hide results' }));
     fireEvent.click(screen.getByRole('button', { name: FACT_CHECKER }));
-    expect(screen.getByRole('button', { name: 'Run Fact Checker' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Show Fact Checks' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: RUN_FACT_CHECKER })).toBeDisabled();
+    expect(screen.getByRole('button', { name: SHOW_FACT_CHECKS })).toBeEnabled();
   });
 
   test('a written brief without a completed check can start its first check', async () => {
@@ -336,7 +341,7 @@ describe('Fact Checker on an open brief', () => {
     await openBrief();
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith(FACT_CHECK_URL));
     fireEvent.click(screen.getByRole('button', { name: FACT_CHECKER }));
-    expect(screen.getByRole('button', { name: 'Show Fact Checks' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Run Fact Checker' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: SHOW_FACT_CHECKS })).toBeDisabled();
+    expect(screen.getByRole('button', { name: RUN_FACT_CHECKER })).toBeEnabled();
   });
 });

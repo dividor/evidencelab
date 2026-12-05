@@ -1,28 +1,30 @@
+import type { Mock } from 'vitest';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
 import { BriefTab } from '../components/brief/BriefTab';
 
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
+  SEARCH_SEMANTIC_HIGHLIGHTS: false,
   API_KEY: undefined,
   USER_MODULE: false,
 }));
-jest.mock('../components/brief/briefCitationsApi', () =>
-  require('./helpers/fakeBriefCitations').fakeCitationsApi(),
+vi.mock('../components/brief/briefCitationsApi', async () =>
+  (await import('./helpers/fakeBriefCitations')).fakeCitationsApi(),
 );
-jest.mock('../hooks/useAuth', () => ({
+vi.mock('../hooks/useAuth', () => ({
   useAuth: () => ({ user: null }),
 }));
 // Activity logging posts each auto-save; resolve it so the save path is exercised.
-jest.mock('axios', () => ({
+vi.mock('axios', () => ({
   __esModule: true,
   default: {
-    get: jest.fn().mockResolvedValue({ data: [] }),
-    post: jest.fn().mockResolvedValue({ data: {} }),
-    put: jest.fn().mockResolvedValue({ data: {} }),
-    delete: jest.fn().mockResolvedValue({ data: {} }),
+    get: vi.fn().mockResolvedValue({ data: [] }),
+    post: vi.fn().mockResolvedValue({ data: {} }),
+    put: vi.fn().mockResolvedValue({ data: {} }),
+    delete: vi.fn().mockResolvedValue({ data: {} }),
   },
 }));
 
@@ -30,13 +32,13 @@ jest.mock('axios', () => ({
 const SECTION_LENGTH = 'Section length';
 const SECTION_CONTENT = '.brief-doc-content';
 
-const mockRequestOutline = jest.fn();
-const mockResearchSection = jest.fn();
-const mockRunDeepResearch = jest.fn();
-const mockRequestRevise = jest.fn();
-jest.mock('../utils/briefStream', () => ({
+const mockRequestOutline = vi.fn();
+const mockResearchSection = vi.fn();
+const mockRunDeepResearch = vi.fn();
+const mockRequestRevise = vi.fn();
+vi.mock('../utils/briefStream', async () => ({
   __esModule: true,
-  ...jest.requireActual('../utils/briefStream'),
+  ...(await vi.importActual('../utils/briefStream')),
   requestBriefOutline: (...args: unknown[]) => mockRequestOutline(...args),
   researchBriefSection: (...args: unknown[]) => mockResearchSection(...args),
   runDeepResearch: (...args: unknown[]) => mockRunDeepResearch(...args),
@@ -60,12 +62,12 @@ const answerWith = (content: string) => async ({ handlers }: any) => {
 
 describe('Brief section length target', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     localStorage.clear();
     sessionStorage.clear();
-    // CRA's jest config resets mock implementations before each test, so the
-    // activity-log post must be re-armed here or its .catch() has no promise.
-    (axios.post as jest.Mock).mockResolvedValue({ data: {} });
+    // Every mock is reset before each test (mockReset in vitest.config.ts), so
+    // the activity-log post must be re-armed here or its .catch() has no promise.
+    (axios.post as Mock).mockResolvedValue({ data: {} });
     mockRunDeepResearch.mockImplementation(async ({ handlers }: any) => {
       handlers.onSources([]);
       handlers.onDone({ content: '', sources: [] });
@@ -169,7 +171,7 @@ describe('Brief section length target', () => {
     expect(section.querySelector(SECTION_CONTENT)?.textContent).toEqual(originalText);
     expect(section.querySelector('.brief-researching')).toBeNull();
     fireEvent.click(within(section).getByRole('button', { name: /^Ask AI for / }));
-    fireEvent.click(within(section).getByRole('button', { name: 'AI Research Settings' }));
+    fireEvent.click(within(section).getByRole('button', { name: 'AI Generate' }));
     expect(within(section).getByRole('button', { name: 'Re-research section' })).toBeInTheDocument();
     fireEvent.click(within(section).getByRole('button', { name: 'Cancel' }));
     mockResearchSection.mockClear();

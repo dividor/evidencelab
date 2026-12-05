@@ -2,14 +2,15 @@
  * Unit tests for semantic highlighting functionality
  */
 
+import type { Mock } from 'vitest';
 import { findSemanticMatches } from '../utils/textHighlighting';
 
 // Mock fetch for testing
-global.fetch = jest.fn();
+global.fetch = vi.fn();
 
 describe('Semantic Highlighting', () => {
   beforeEach(() => {
-    (fetch as jest.Mock).mockClear();
+    (fetch as Mock).mockClear();
   });
 
   test('findSemanticMatches returns highlights from API', async () => {
@@ -22,7 +23,7 @@ describe('Semantic Highlighting', () => {
       ]
     };
 
-    (fetch as jest.Mock).mockResolvedValueOnce({
+    (fetch as Mock).mockResolvedValueOnce({
       ok: true,
       json: async () => mockResponse
     });
@@ -44,20 +45,22 @@ describe('Semantic Highlighting', () => {
         headers: expect.objectContaining({ 'Content-Type': 'application/json' })
       })
     );
-    const sentBody = JSON.parse((fetch as jest.Mock).mock.calls[0][1].body);
+    const sentBody = JSON.parse((fetch as Mock).mock.calls[0][1].body);
     expect(sentBody).toMatchObject({
       query: query,
       text: text,
       highlight_type: 'semantic',
       semantic_threshold: threshold
     });
-    // Usage-recording context (anonymous session id) rides along so the
-    // backend can attribute semantic-highlight token usage server-side.
+    // The session id rides along so the API can add this call's token usage
+    // to the visitor's total for the day. No search id is sent: a highlight
+    // call is not logged as activity of its own.
     expect(typeof sentBody.session_id).toBe('string');
+    expect(sentBody).not.toHaveProperty('search_id');
   });
 
   test('findSemanticMatches handles empty response', async () => {
-    (fetch as jest.Mock).mockResolvedValueOnce({
+    (fetch as Mock).mockResolvedValueOnce({
       ok: true,
       json: async () => ({ matches: [] })
     });
@@ -67,7 +70,7 @@ describe('Semantic Highlighting', () => {
   });
 
   test('findSemanticMatches handles API error gracefully', async () => {
-    (fetch as jest.Mock).mockResolvedValueOnce({
+    (fetch as Mock).mockResolvedValueOnce({
       ok: false,
       statusText: 'Internal Server Error'
     });
@@ -77,7 +80,7 @@ describe('Semantic Highlighting', () => {
   });
 
   test('findSemanticMatches handles network error gracefully', async () => {
-    (fetch as jest.Mock).mockRejectedValueOnce(new Error('Network error'));
+    (fetch as Mock).mockRejectedValueOnce(new Error('Network error'));
 
     const result = await findSemanticMatches('Some text', 'query', 0.4);
     expect(result).toHaveLength(0);

@@ -2,7 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { SortableHeader } from '../components/documents/SortableHeader';
 
-const renderHeader = (sortField: string, sortDirection: 'asc' | 'desc', onSort = jest.fn()) =>
+const renderHeader = (sortField: string, sortDirection: 'asc' | 'desc', onSort = vi.fn()) =>
   render(
     <table>
       <thead>
@@ -13,7 +13,7 @@ const renderHeader = (sortField: string, sortDirection: 'asc' | 'desc', onSort =
             sortField={sortField}
             sortDirection={sortDirection}
             onSort={onSort}
-            onFilterClick={jest.fn()}
+            onFilterClick={vi.fn()}
             hasActiveFilter={() => false}
           />
         </tr>
@@ -50,7 +50,7 @@ describe('SortableHeader', () => {
   });
 
   test('the sort button sorts by its column', () => {
-    const onSort = jest.fn();
+    const onSort = vi.fn();
     renderHeader('year', 'asc', onSort);
 
     fireEvent.click(sortButton());

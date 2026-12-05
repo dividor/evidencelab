@@ -15,6 +15,7 @@ from ui.backend.services.assistant_grounding import (
     retain_supported_sentences,
 )
 from ui.backend.services.assistant_settings import assistant_prompt_templates
+from ui.backend.services.brief_rules import DROP_REPEATS_IN_SECTION, brief_rule_on
 from ui.backend.services.citation_fidelity import match_key, strip_citation_markers
 
 
@@ -73,12 +74,13 @@ class BriefRepetitionCheck(BaseModel):
             )
         proposed = {repeat.id: repeat for repeat in self.duplicates}
         earlier = [_words(row["finding"]) for row in siblings]
+        within = brief_rule_on(DROP_REPEATS_IN_SECTION)
         confirmed = set()
         for row in findings:
             repeat = proposed.get(row["id"])
             if repeat and repeat.covers(row["text"], earlier):
                 confirmed.add(row["id"])
-            else:
+            elif within:
                 earlier.append(_words(row["text"]))
         return confirmed
 
@@ -114,7 +116,8 @@ async def remove_repeated_brief_findings(
     findings = [
         {"id": row["id"], "text": row["text"]} for row in sentences if row["citations"]
     ]
-    if not findings or (len(findings) == 1 and not siblings):
+    within = brief_rule_on(DROP_REPEATS_IN_SECTION)
+    if not findings or (not siblings and (len(findings) == 1 or not within)):
         return text
     duplicates: set[int] = set()
     for batch in _sibling_batches(siblings) if siblings else [[]]:
@@ -124,9 +127,12 @@ async def remove_repeated_brief_findings(
             duplicates.update(
                 await _check_repeated_findings(group, earlier, config, request_json)
             )
-            earlier.extend(
-                {"finding": row["text"]} for row in group if row["id"] not in duplicates
-            )
+            if within:
+                earlier.extend(
+                    {"finding": row["text"]}
+                    for row in group
+                    if row["id"] not in duplicates
+                )
     if all(row["id"] in duplicates for row in findings):
         return ""
     return retain_supported_sentences(

@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import { openAdminLocation, useAdminLocation } from '../../utils/adminLocation';
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
@@ -309,6 +310,7 @@ const GroupSettingsManager: React.FC<{ assistantModelConfig?: SummaryModelConfig
   const [assistant, setAssistant] = useState<AssistantGroupSettings>({});
   const [briefSectionPrompt, setBriefSectionPrompt] = useState<string>();
   const [briefCitationCheck, setBriefCitationCheck] = useState<boolean>();
+  const [briefRules, setBriefRules] = useState<Record<string, boolean>>({});
 
   const fetchGroups = useCallback(async () => {
     try {
@@ -385,6 +387,7 @@ const GroupSettingsManager: React.FC<{ assistantModelConfig?: SummaryModelConfig
     setAssistant(settings.assistant || {});
     setBriefSectionPrompt(settings.briefSectionPrompt);
     setBriefCitationCheck(settings.briefCitationCheck);
+    setBriefRules(settings.briefRules ?? {});
   }, [selectedGroupId, groups]);
 
   /** Update a value and mark it as overridden. */
@@ -410,6 +413,7 @@ const GroupSettingsManager: React.FC<{ assistantModelConfig?: SummaryModelConfig
       if (Object.values(assistant).some((value) => value !== undefined)) payload.assistant = assistant;
       if (briefSectionPrompt?.trim()) payload.briefSectionPrompt = briefSectionPrompt;
       if (briefCitationCheck !== undefined) payload.briefCitationCheck = briefCitationCheck;
+      if (Object.keys(briefRules).length) payload.briefRules = briefRules;
       if (personalImpact !== undefined) {
         payload.personalEnvironmentalImpact = personalImpact;
       }
@@ -453,6 +457,8 @@ const GroupSettingsManager: React.FC<{ assistantModelConfig?: SummaryModelConfig
       setAssistant({});
       setDocSummary({});
       setBriefSectionPrompt(undefined);
+      setBriefCitationCheck(undefined);
+      setBriefRules({});
       setLlmChoices({});
       setPersonalImpact(undefined);
       setSuccess('Settings reset to system defaults.');
@@ -467,7 +473,7 @@ const GroupSettingsManager: React.FC<{ assistantModelConfig?: SummaryModelConfig
 
   const selectedGroup = groups.find((g) => g.id === selectedGroupId);
 
-  if (loading) return <div className="admin-loading">Loading groups...</div>;
+  if (loading) return <WanderingSpinner label="Loading groups" />;
 
   return (
     <div className="admin-section">
@@ -937,7 +943,8 @@ const GroupSettingsManager: React.FC<{ assistantModelConfig?: SummaryModelConfig
               <BriefGroupSection targetWords={values.briefTargetWords}
                 onTargetWordsChange={value => update('briefTargetWords', value)}
                 sectionPrompt={briefSectionPrompt} onSectionPromptChange={setBriefSectionPrompt}
-                citationCheck={briefCitationCheck} onCitationCheckChange={setBriefCitationCheck} />
+                citationCheck={briefCitationCheck} onCitationCheckChange={setBriefCitationCheck}
+                rules={briefRules} onRulesChange={setBriefRules} />
             </SettingsPanel>
 
             {/* Document summaries (Documents screen) */}

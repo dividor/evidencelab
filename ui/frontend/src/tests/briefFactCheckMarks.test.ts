@@ -50,6 +50,8 @@ describe('normaliseText', () => {
   });
 });
 
+const SCHOOL_MEALS_RAISED_ATTENDANCE = 'School meals raised attendance .';
+
 describe('paintFactMarks', () => {
   it('finds a passage whose bold claim renders as an element followed by plain text', () => {
     // "**A bold claim.** Then more [1]." is one judged passage (the splitter
@@ -73,9 +75,17 @@ describe('paintFactMarks', () => {
     expect(painted?.className).toContain(`${FACT_MARK_CLASS}-unsupported`);
     // The mark covers the sentence up to its full stop. The badge itself is
     // left untouched (it is React's), so the passage is two spans around it.
-    expect(markText(el, 1)).toBe('School meals raised attendance .');
+    expect(markText(el, 1)).toBe(SCHOOL_MEALS_RAISED_ATTENDANCE);
     expect(el.querySelector('.ai-summary-citation')?.closest(`.${FACT_MARK_CLASS}`)).toBeNull();
     expect(el.textContent).toBe('School meals raised attendance 1. Costs rose.');
+  });
+
+  it('marks unsupported prose across a missing citation and leaves the red pill clickable', () => {
+    const el = render('<p>School meals raised attendance <button class="citation-unmatched">273</button>.</p>');
+    expect(paintFactMarks(el, [mark()])).toEqual([]);
+    expect(el.querySelector('.brief-fact-mark-unsupported')).toHaveTextContent('School meals raised attendance');
+    expect(markText(el, 1)).toBe(SCHOOL_MEALS_RAISED_ATTENDANCE);
+    expect(el.querySelector('button')?.closest('.brief-fact-mark')).toBeNull();
   });
 
   it('names the verdict on the mark so it can be read without the pointer', () => {
@@ -109,7 +119,7 @@ describe('paintFactMarks', () => {
     paintFactMarks(el, [mark()]);
     paintFactMarks(el, [mark()]);
     expect(markIds(el)).toEqual(['1']);
-    expect(markText(el, 1)).toBe('School meals raised attendance .');
+    expect(markText(el, 1)).toBe(SCHOOL_MEALS_RAISED_ATTENDANCE);
     clearFactMarks(el);
     expect(el.querySelector(`.${FACT_MARK_CLASS}`)).toBeNull();
     expect(el.textContent).toBe(before);
