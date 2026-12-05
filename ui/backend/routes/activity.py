@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional, Sequence
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import Float, Numeric, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +21,7 @@ from ui.backend.auth.schemas import (
     ActivitySummaryUpdateAnonymous,
 )
 from ui.backend.auth.users import current_superuser, optional_current_user
+from ui.backend.services.admin_audit import record_admin_change
 from ui.backend.services.highlight_usage import not_usage_only
 from ui.backend.utils.excel_text import append_text_row
 from ui.backend.utils.llm_costs import compute_cost
@@ -453,11 +454,14 @@ async def _get_rated_search_ids(
 
 @router.get("/export", tags=["activity"])
 async def export_activity(
+    request: Request,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ):
     """Export all activity as XLSX (superuser only)."""
     import openpyxl
+
+    await record_admin_change("activity_exported", admin, request)
 
     stmt = (
         select(UserActivity, User)

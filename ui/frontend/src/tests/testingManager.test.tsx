@@ -1,17 +1,20 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api' }));
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('../config', () => ({ __esModule: true, default: '/api', APP_BASE_PATH: '' }));
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
 import TestingManager from '../components/admin/TestingManager';
+
+const SEARCH_SMOKE = 'Search Smoke';
 
 const datasets = [
   {
     id: 'd1',
-    name: 'Search Smoke',
+    name: SEARCH_SMOKE,
     capability: 'search',
     data_source: 'uneg',
     created_at: '2026-06-14T00:00:00Z',
@@ -23,7 +26,7 @@ const datasets = [
 
 beforeEach(() => {
     window.history.replaceState(null, '', '/admin');
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   mockedAxios.get.mockImplementation((url: string) => {
     if (url.includes('/cases')) return Promise.resolve({ data: [] });
     if (url.includes('/testing/datasets')) return Promise.resolve({ data: datasets });
@@ -40,7 +43,7 @@ describe('TestingManager', () => {
     expect(screen.getByRole('button', { name: 'Experiments' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Datasets' }));
     expect(screen.getByRole('heading', {name: 'Experiment datasets'})).toBeVisible();
-    await waitFor(() => expect(screen.getByText('Search Smoke')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(SEARCH_SMOKE)).toBeInTheDocument());
     expect(mockedAxios.get).toHaveBeenCalledWith(
       expect.stringContaining('/testing/datasets'),
       expect.anything()
@@ -50,7 +53,7 @@ describe('TestingManager', () => {
   test('switching to the Experiments sub-view fetches experiments', async () => {
     render(<TestingManager />);
     fireEvent.click(screen.getByRole('button', {name:'Datasets'}));
-    await waitFor(() => screen.getByText('Search Smoke'));
+    await waitFor(() => screen.getByText(SEARCH_SMOKE));
     fireEvent.click(screen.getByRole('button', { name: 'Experiments' }));
     await waitFor(() =>
       expect(mockedAxios.get).toHaveBeenCalledWith(
@@ -73,7 +76,7 @@ describe('TestingManager', () => {
 test('the CSV example is available with its matching import action', async () => {
   render(<TestingManager />);
   fireEvent.click(screen.getByRole('button', {name:'Datasets'}));
-  await screen.findByText('Search Smoke');
+  await screen.findByText(SEARCH_SMOKE);
   expect(screen.queryByText(/example CSV/i)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'New dataset' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Import from CSV' }));
@@ -105,7 +108,7 @@ test('a deleted dataset link explains the failure and can return to the list', a
   render(<TestingManager />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not open this dataset');
   fireEvent.click(screen.getByRole('button', {name:'Back to datasets'}));
-  expect(await screen.findByText('Search Smoke')).toBeVisible();
+  expect(await screen.findByText(SEARCH_SMOKE)).toBeVisible();
 });
 
 test('reload of an experiment edit URL loads the saved configuration', async () => {

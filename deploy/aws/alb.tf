@@ -8,12 +8,18 @@
 locals {
   cloudfront = var.cloudfront_enabled
   domain     = var.domain_name != ""
+  # With a Route 53 zone Terraform validates the certificate and points the
+  # domain itself. Without one the domain's DNS is elsewhere: the records go in
+  # by hand, and the domain is used only once the certificate is issued.
+  route53      = local.domain && var.route53_zone_id != ""
+  domain_ready = local.route53 || (local.domain && var.domain_certificate_validated)
   # The load balancer serves HTTPS itself only without CloudFront.
-  alb_https = local.domain && !local.cloudfront
+  alb_certificate = local.domain && !local.cloudfront
+  alb_https       = local.domain_ready && !local.cloudfront
   # Visitors reach the site over HTTPS with a domain or through CloudFront.
-  site_https = local.domain || local.cloudfront
+  site_https = local.domain_ready || local.cloudfront
   site_url = (
-    local.domain ? "https://${var.domain_name}" :
+    local.domain_ready ? "https://${var.domain_name}" :
     local.cloudfront ? "https://${aws_cloudfront_distribution.site[0].domain_name}" :
     "http://${aws_lb.main.dns_name}"
   )
@@ -40,6 +46,20 @@ resource "aws_lb" "main" {
   # the load balancer passes the header on unchanged. Only CloudFront can
   # reach it then, so the last entry is always the one CloudFront added.
   xff_header_processing_mode = local.cloudfront ? "preserve" : "append"
+
+  # With security_logs, one line per request to the logs bucket
+  # (security_logs.tf).
+  dynamic "access_logs" {
+    for_each = local.security_logs ? [1] : []
+    content {
+      bucket  = aws_s3_bucket.security_logs[0].id
+      prefix  = local.alb_log_prefix
+      enabled = true
+    }
+  }
+
+  # The load balancer checks it may write to the bucket when logging starts.
+  depends_on = [aws_s3_bucket_policy.security_logs]
 }
 
 resource "aws_lb_target_group" "ui" {
@@ -81,7 +101,7 @@ resource "aws_lb_listener" "http" {
 }
 
 resource "aws_acm_certificate" "site" {
-  count             = local.alb_https ? 1 : 0
+  count             = local.alb_certificate ? 1 : 0
   domain_name       = var.domain_name
   validation_method = "DNS"
 
@@ -93,7 +113,7 @@ resource "aws_acm_certificate" "site" {
 # Keyed by the domain name, which is known before apply; the record's values
 # come from the certificate once AWS has issued its validation details.
 resource "aws_route53_record" "certificate_validation" {
-  for_each = local.domain ? toset([var.domain_name]) : toset([])
+  for_each = local.route53 ? toset([var.domain_name]) : toset([])
   zone_id  = var.route53_zone_id
   name     = one([for o in local.certificate.domain_validation_options : o.resource_record_name if o.domain_name == each.key])
   type     = one([for o in local.certificate.domain_validation_options : o.resource_record_type if o.domain_name == each.key])
@@ -123,7 +143,7 @@ resource "aws_lb_listener" "https" {
 
 # The domain points at CloudFront when it is on, otherwise at the load balancer.
 resource "aws_route53_record" "site" {
-  count   = local.domain ? 1 : 0
+  count   = local.route53 ? 1 : 0
   zone_id = var.route53_zone_id
   name    = var.domain_name
   type    = "A"
@@ -137,7 +157,7 @@ resource "aws_route53_record" "site" {
 
 # CloudFront also answers over IPv6.
 resource "aws_route53_record" "site_ipv6" {
-  count   = local.domain && local.cloudfront ? 1 : 0
+  count   = local.route53 && local.cloudfront ? 1 : 0
   zone_id = var.route53_zone_id
   name    = var.domain_name
   type    = "AAAA"

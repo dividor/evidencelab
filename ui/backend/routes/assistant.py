@@ -74,6 +74,7 @@ from ui.backend.services.usage_recorder import (
 )
 from ui.backend.utils.app_limits import get_rate_limits, limiter
 from ui.backend.utils.app_state import get_db_for_source, get_pg_for_source
+from ui.backend.utils.errors import stream_error_message
 from ui.backend.utils.llm_request_limits import check_model_config, check_requested_llm
 
 logger = logging.getLogger(__name__)
@@ -626,8 +627,8 @@ async def stream_assistant_chat(
                 yield f"data: {json.dumps(event)}\n\n"
 
         except Exception as e:
-            logger.error("Assistant stream error: %s", e, exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
+            message = stream_error_message(e, "Assistant stream error", logger)
+            yield f"data: {json.dumps({'type': 'error', 'error': message})}\n\n"
 
     return StreamingResponse(
         event_generator(),

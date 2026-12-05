@@ -6,11 +6,11 @@ import { HeatmapTabContent } from '../components/app/HeatmapTabContent';
 import { Facets } from '../types/api';
 import config from '../config.json';
 
-jest.mock('../components/filters/FiltersPanel', () => ({
+vi.mock('../components/filters/FiltersPanel', () => ({
   FiltersPanel: () => <div>Filters Panel</div>,
 }));
 
-jest.mock('../components/SearchResultsList', () => ({
+vi.mock('../components/SearchResultsList', () => ({
   SearchResultsList: () => <div>Search Results</div>,
 }));
 
@@ -33,8 +33,8 @@ const baseProps = {
   loadingConfig: false,
   facetsDataSource: 'wfp',
   filtersExpanded: false,
-  onToggleFiltersExpanded: jest.fn(),
-  onClearFilters: jest.fn(),
+  onToggleFiltersExpanded: vi.fn(),
+  onClearFilters: vi.fn(),
   facets: buildFacets(),
   filters: {},
   selectedFilters: {},
@@ -43,63 +43,63 @@ const baseProps = {
   filterSearchTerms: {},
   titleSearchResults: [],
   facetSearchResults: {},
-  onRemoveFilter: jest.fn(),
-  onToggleFilter: jest.fn(),
-  onFilterSearchTermChange: jest.fn(),
-  onToggleFilterListExpansion: jest.fn(),
-  onFilterValuesChange: jest.fn(),
+  onRemoveFilter: vi.fn(),
+  onToggleFilter: vi.fn(),
+  onFilterSearchTermChange: vi.fn(),
+  onToggleFilterListExpansion: vi.fn(),
+  onFilterValuesChange: vi.fn(),
   searchModel: null,
   searchDenseWeight: 0.8,
-  onSearchDenseWeightChange: jest.fn(),
+  onSearchDenseWeightChange: vi.fn(),
   keywordBoostShortQueries: true,
-  onKeywordBoostChange: jest.fn(),
+  onKeywordBoostChange: vi.fn(),
   semanticHighlighting: true,
-  onSemanticHighlightingChange: jest.fn(),
+  onSemanticHighlightingChange: vi.fn(),
   minScore: 0,
   maxScore: 1,
-  onMinScoreChange: jest.fn(),
+  onMinScoreChange: vi.fn(),
   rerankEnabled: true,
-  onRerankToggle: jest.fn(),
+  onRerankToggle: vi.fn(),
   recencyBoostEnabled: false,
-  onRecencyBoostToggle: jest.fn(),
+  onRecencyBoostToggle: vi.fn(),
   recencyWeight: 0.15,
-  onRecencyWeightChange: jest.fn(),
+  onRecencyWeightChange: vi.fn(),
   recencyScaleDays: 365,
-  onRecencyScaleDaysChange: jest.fn(),
+  onRecencyScaleDaysChange: vi.fn(),
   rerankModel: null,
   rerankModelPageSize: null,
   minChunkSize: 100,
-  onMinChunkSizeChange: jest.fn(),
+  onMinChunkSizeChange: vi.fn(),
   sectionTypes: ['executive_summary'],
-  onSectionTypesChange: jest.fn(),
+  onSectionTypesChange: vi.fn(),
   autoMinScore: false,
-  onAutoMinScoreToggle: jest.fn(),
+  onAutoMinScoreToggle: vi.fn(),
   deduplicateEnabled: false,
-  onDeduplicateToggle: jest.fn(),
+  onDeduplicateToggle: vi.fn(),
   wideSearch: false,
-  onWideSearchToggle: jest.fn(),
+  onWideSearchToggle: vi.fn(),
   wideGroupSize: 5,
-  onWideGroupSizeChange: jest.fn(),
+  onWideGroupSizeChange: vi.fn(),
   wideLimit: 20,
-  onWideLimitChange: jest.fn(),
+  onWideLimitChange: vi.fn(),
   groupByDocument: false,
-  onGroupByDocumentToggle: jest.fn(),
+  onGroupByDocumentToggle: vi.fn(),
   summaryLimitResults: true,
-  onSummaryLimitResultsChange: jest.fn(),
+  onSummaryLimitResultsChange: vi.fn(),
   summaryMaxResults: 20,
-  onSummaryMaxResultsChange: jest.fn(),
+  onSummaryMaxResultsChange: vi.fn(),
   summaryTemperature: 0,
-  onSummaryTemperatureChange: jest.fn(),
+  onSummaryTemperatureChange: vi.fn(),
   fieldBoostEnabled: false,
-  onFieldBoostToggle: jest.fn(),
+  onFieldBoostToggle: vi.fn(),
   fieldBoostFields: {},
-  onFieldBoostFieldsChange: jest.fn(),
+  onFieldBoostFieldsChange: vi.fn(),
   selectedModelCombo: 'Azure Foundry',
   dataSource: 'wfp',
   selectedDoc: null,
-  onResultClick: jest.fn(),
-  onOpenMetadata: jest.fn(),
-  onLanguageChange: jest.fn(),
+  onResultClick: vi.fn(),
+  onOpenMetadata: vi.fn(),
+  onLanguageChange: vi.fn(),
 };
 
 describe('HeatmapTabContent', () => {
@@ -149,8 +149,8 @@ describe('HeatmapTabContent', () => {
   });
 
   test('every cell request asks for lean results and the configured cell limit', async () => {
-    const getSpy = jest.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const getSpy = vi.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2020')).toBeInTheDocument());
@@ -176,8 +176,8 @@ describe('HeatmapTabContent', () => {
   });
 
   test('with wide search on, every cell request carries the per-document cap and the cell limit as document cap', async () => {
-    const getSpy = jest.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const getSpy = vi.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       render(<HeatmapTabContent {...baseProps} wideSearch wideGroupSize={3} />);
       await waitFor(() => expect(screen.getByText('2020')).toBeInTheDocument());
@@ -214,7 +214,7 @@ describe('HeatmapTabContent', () => {
   test('the Generate button gets an × while generating that stops the run', async () => {
     const isCellRequest = (url: unknown) => /\/(doc)?search\?/.test(String(url));
     // Cell requests only settle when their signal is aborted, like a slow backend.
-    const getSpy = jest.spyOn(axios, 'get').mockImplementation((url, config) => {
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url, config) => {
       if (!isCellRequest(url)) return Promise.resolve({ data: [] });
       return new Promise((_, reject) => {
         config?.signal?.addEventListener('abort', () =>
@@ -222,7 +222,7 @@ describe('HeatmapTabContent', () => {
         );
       });
     });
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       const { container } = render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2020')).toBeInTheDocument());

@@ -11,8 +11,8 @@ const baseProps = {
   query: 'How often have these effects been sustainable?',
   loading: false,
   searchError: null,
-  onQueryChange: jest.fn(),
-  onSubmit: jest.fn((e: React.FormEvent) => e.preventDefault()),
+  onQueryChange: vi.fn(),
+  onSubmit: vi.fn((e: React.FormEvent) => e.preventDefault()),
 };
 
 const queryBox = () => screen.getByLabelText('Search query') as HTMLTextAreaElement;

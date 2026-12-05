@@ -278,6 +278,53 @@ const ViewerLogButton: React.FC<{ show: boolean; auditCount: number; onOpen: () 
   );
 };
 
+// A done section's tools: the owner's toolbar, or a signed-in viewer's way
+// into the section Log. Nothing until the section is done.
+export function SectionToolbar({
+  done,
+  readOnly,
+  section,
+  showLog,
+  auditCount,
+  checkingFacts,
+  editing,
+  onToggleEdit,
+  onRegenerate,
+  onAiEdit,
+  onAiUpdate,
+  onOpenLog,
+}: {
+  done: boolean;
+  readOnly: boolean;
+  section: BriefSection;
+  showLog: boolean;
+  auditCount: number;
+  checkingFacts: boolean;
+  editing: boolean;
+  onToggleEdit: () => void;
+  onRegenerate: () => void;
+  onAiEdit: () => void;
+  onAiUpdate: () => void;
+  onOpenLog: () => void;
+}) {
+  if (!done) return null;
+  if (readOnly) return <ViewerLogButton show={showLog} auditCount={auditCount} onOpen={onOpenLog} />;
+  return (
+    <SectionTools checkingFacts={checkingFacts}
+      title={section.title}
+      editing={editing}
+      auditCount={auditCount}
+      showLog={showLog}
+      onToggleEdit={onToggleEdit}
+      onRegenerate={onRegenerate}
+      regenerationFailed={section.researchFailure?.mode === 'generate'}
+      onAiEdit={onAiEdit}
+      onAiUpdate={onAiUpdate}
+      onOpenLog={onOpenLog}
+    />
+  );
+}
+
 // The "research this section" prompt shown for a pending section.
 const SectionPending: React.FC<{ sample?: boolean; onResearch: () => void }> = ({
   sample,
@@ -695,29 +742,26 @@ const BriefSectionView: React.FC<SectionViewProps> = ({
       />
 
       {/* The owner gets the section tools; a signed-in viewer gets the Log. */}
-      {isDone && readOnly && (
-        <ViewerLogButton show={showLog} auditCount={auditCount} onOpen={() => setLogOpen(true)} />
-      )}
-      {isDone && !readOnly && (
-        <SectionTools checkingFacts={checkingFacts}
-          title={section.title}
-          editing={editing}
-          auditCount={auditCount}
-          showLog={showLog}
-          onToggleEdit={() => setEditing((v) => !v)}
-          onRegenerate={openRegeneration}
-          regenerationFailed={section.researchFailure?.mode === 'generate'}
-          onAiEdit={() => {
-            setAiText('');
-            setAiPanel((p) => (p === 'edit' ? null : 'edit'));
-          }}
-          onAiUpdate={() => {
-            setAiText('');
-            setAiPanel((p) => (p === 'update' ? null : 'update'));
-          }}
-          onOpenLog={() => setLogOpen(true)}
-        />
-      )}
+      <SectionToolbar
+        done={isDone}
+        readOnly={readOnly}
+        section={section}
+        showLog={showLog}
+        auditCount={auditCount}
+        checkingFacts={checkingFacts}
+        editing={editing}
+        onToggleEdit={() => setEditing((v) => !v)}
+        onRegenerate={openRegeneration}
+        onAiEdit={() => {
+          setAiText('');
+          setAiPanel((p) => (p === 'edit' ? null : 'edit'));
+        }}
+        onAiUpdate={() => {
+          setAiText('');
+          setAiPanel((p) => (p === 'update' ? null : 'update'));
+        }}
+        onOpenLog={() => setLogOpen(true)}
+      />
 
       {isDone && (
         <UnresolvedCitationsWarning
@@ -1123,6 +1167,43 @@ const OutlineLog: React.FC<{ brief: UseBriefReturn; onClose: () => void }> = ({ 
   </div>
 );
 
+// The button under the owner's outline that starts researching every section.
+export function StartResearchAction({ brief, readOnly, checkingFacts, onRegenerateAll }: {
+  brief: UseBriefReturn;
+  readOnly: boolean;
+  checkingFacts: boolean;
+  onRegenerateAll?: () => void;
+}) {
+  if (brief.stage !== 'outline' || readOnly) return null;
+  return (
+    <div className="brief-doc-actions">
+      <button
+        className="brief-btn brief-btn-primary"
+        onClick={onRegenerateAll || (() => void brief.startResearch())}
+        disabled={!brief.sections.length || checkingFacts}
+      >
+        Start deep research →
+      </button>
+    </div>
+  );
+}
+
+// The Fact Checker's card for the claim the reader selected, if any.
+export function FactCheckClaim({ factCheck, onOpenSource }: {
+  factCheck?: UseBriefFactCheckReturn;
+  onOpenSource?: (source: BriefFactCheckEvidence) => void;
+}) {
+  if (!factCheck?.selectedClaim) return null;
+  return (
+    <BriefClaimDialog
+      mark={factCheck.selectedClaim}
+      onClose={factCheck.closeClaim}
+      evidence={factCheck.evidence}
+      onOpenSource={onOpenSource}
+    />
+  );
+}
+
 export const BriefDocument: React.FC<BriefDocumentProps> = ({
   brief,
   onResultClick,
@@ -1274,17 +1355,8 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
         />
       ))}
 
-      {brief.stage === 'outline' && !readOnly && (
-        <div className="brief-doc-actions">
-          <button
-            className="brief-btn brief-btn-primary"
-            onClick={onRegenerateAll || (() => void brief.startResearch())}
-            disabled={!sections.length || checkingFacts}
-          >
-            Start deep research →
-          </button>
-        </div>
-      )}
+      <StartResearchAction brief={brief} readOnly={readOnly} checkingFacts={checkingFacts}
+        onRegenerateAll={onRegenerateAll} />
 
       <BriefReferences
         references={brief.references}
@@ -1301,12 +1373,7 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
         <ResearchStatusBar brief={brief} />
         {factCheck && <FactCheckProgress check={factCheck} />}
       </div>
-      {factCheck?.selectedClaim && <BriefClaimDialog
-        mark={factCheck.selectedClaim}
-        onClose={factCheck.closeClaim}
-        evidence={factCheck.evidence}
-        onOpenSource={onResultClick ? handleEvidenceClick : undefined}
-      />}
+      <FactCheckClaim factCheck={factCheck} onOpenSource={onResultClick ? handleEvidenceClick : undefined} />
     </div>
   );
 };

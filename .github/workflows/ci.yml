@@ -30,7 +30,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -74,7 +74,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -82,11 +82,11 @@ jobs:
       - name: Install scanners
         run: pip install -r security-requirements.txt
 
-      # Python dependency vulnerability scanning
+      # Python dependency vulnerability scanning. Any known advisory against a
+      # package the requirements files install fails the build.
       - name: Run pip-audit
         run: |
-          pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt --desc on || true
-        continue-on-error: true
+          pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt --desc on
 
       # Python SAST with Bandit. Any high-severity finding fails the build,
       # with every check on. (pre-commit also fails on medium findings, with
@@ -111,36 +111,33 @@ jobs:
         working-directory: ui/frontend
         run: npm ci
 
-      - name: Run npm audit
+      # Fails on a high or critical advisory, dev dependencies included, the
+      # same level as the other scanners.
+      - name: Audit the web app dependencies
         working-directory: ui/frontend
-        run: |
-          npm audit --audit-level=high || true
-        continue-on-error: true
+        run: npm audit --audit-level=high
 
       - name: Audit the Heatmapper app dependencies
         run: npm audit --prefix mcp_server/resources/heatmap --audit-level=high
 
-      # Dockerfile linting
-      - name: Run Hadolint on main Dockerfile
+      # Dockerfile linting. Any warning fails the build.
+      - name: Run Hadolint on the Python image's Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: Dockerfile
           ignore: DL3008,DL3013,DL3042
-        continue-on-error: true
 
-      - name: Run Hadolint on backend Dockerfile
+      - name: Run Hadolint on the web image's Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
-          dockerfile: ui/backend/Dockerfile
+          dockerfile: ui/frontend/Dockerfile.prod
           ignore: DL3008,DL3013,DL3042
-        continue-on-error: true
 
-      - name: Run Hadolint on frontend Dockerfile
+      - name: Run Hadolint on the development web Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: ui/frontend/Dockerfile
           ignore: DL3008,DL3013,DL3042
-        continue-on-error: true
 
       # Secret scanning with Gitleaks
       - name: Run Gitleaks
@@ -165,7 +162,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -246,6 +243,10 @@ jobs:
       # trivy-action is pinned by commit, and Trivy itself by version: in
       # March 2026 the action's version tags were moved to code that stole CI
       # secrets (GHSA-69fq-xp46-6x23). Use an immutable release's commit.
+      # A high or critical finding in the API image that has a fixed version
+      # fails the build. Findings Debian has not fixed yet are listed in the
+      # log but cannot be acted on, so they do not fail it; the weekly run
+      # picks them up as soon as a fix is published.
       - name: Run Trivy on API image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -253,8 +254,8 @@ jobs:
           image-ref: 'evidencelab-api:scan'
           format: 'table'
           severity: 'CRITICAL,HIGH'
-          exit-code: '0'
-        continue-on-error: true
+          ignore-unfixed: true
+          exit-code: '1'
 
       # Any high or critical finding in the web image fails the build.
       - name: Run Trivy on UI image
@@ -734,7 +735,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -746,5 +747,15 @@ jobs:
         run: cp "${{ github.workspace }}/config.json" "${{ github.workspace }}/ui/frontend/src/config.json"
 
       - name: Run UI unit tests
-        run: npm test -- --watchAll=false
+        run: npm test
+        working-directory: ui/frontend
+
+      - name: Lint the web app
+        run: npm run lint
+        working-directory: ui/frontend
+
+      # Type check, production build, and the build's own checks (no inline
+      # script, source map, inline font or eval: scripts/check-build.js).
+      - name: Build the web app
+        run: npm run build
         working-directory: ui/frontend

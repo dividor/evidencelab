@@ -41,6 +41,7 @@ import { BriefGeneratingPanel, BriefSeed } from './BriefSeed';
 import { DEFAULT_BRIEF_TITLE } from './briefTypes';
 import { useBrief, UseBriefReturn } from './useBrief';
 import { useBriefCentral } from './useBriefCentral';
+import { briefUserAccess } from './briefUserAccess';
 import './brief.css';
 import { SourceSelection } from './briefSources';
 import type { BriefSearchSettingsValues } from './briefTypes';
@@ -394,13 +395,11 @@ export const BriefTab: React.FC<BriefTabProps> = ({
   searchPageSettings,
 }) => {
   const auth = useAuth();
-  // Logged-in users get their own saved-briefs bucket; anonymous users share one.
-  const userKey = USER_MODULE && auth.user ? String(auth.user.id) : null;
-  const loggedIn = userKey != null;
-  // Logged-in users get Brief Central: server-side briefs, sharing, templates
-  // and voice & tone profiles. Anonymous users keep the localStorage flow.
+  // Logged-in users get their own saved-briefs bucket and Brief Central:
+  // server-side briefs, sharing, templates and voice & tone profiles.
+  // Anonymous users share one bucket and keep the localStorage flow.
   // Administrators (superusers) also get the All Briefs tab.
-  const isAdmin = loggedIn && !!auth.user?.is_superuser;
+  const { userKey, loggedIn, isAdmin } = briefUserAccess(USER_MODULE, auth.user);
   const central = useBriefCentral(loggedIn, isAdmin);
   const brief = useBrief({
     apiBaseUrl: API_BASE_URL,

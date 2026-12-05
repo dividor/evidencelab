@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import axios from 'axios';
@@ -10,13 +11,16 @@ import {
 } from '../utils/searchUrl';
 import type { SearchSettings } from '../types/auth';
 
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
-jest.mock('../../src/config', () => ({
+vi.mock('../../src/config', () => ({
   __esModule: true,
   default: '/api',
 }));
+
+const SEARCH_1_500_REPORTS = 'Search 1,500 Reports';
+const WELCOME_TO_THE_PORTAL = 'Welcome to the portal';
 
 // ---------------------------------------------------------------------------
 // SearchBox greeting message tests
@@ -29,15 +33,15 @@ describe('SearchBox greetingMessage', () => {
     query: '',
     loading: false,
     searchError: null,
-    onQueryChange: jest.fn(),
-    onSubmit: jest.fn(),
+    onQueryChange: vi.fn(),
+    onSubmit: vi.fn(),
     datasetName: 'Reports',
     documentCount: 1500,
   };
 
   test('shows default placeholder when no greetingMessage', () => {
     render(<SearchBox {...baseProps} />);
-    const input = screen.getByPlaceholderText('Search 1,500 Reports');
+    const input = screen.getByPlaceholderText(SEARCH_1_500_REPORTS);
     expect(input).toBeInTheDocument();
   });
 
@@ -51,19 +55,19 @@ describe('SearchBox greetingMessage', () => {
     render(
       <SearchBox {...baseProps} hasSearched={true} greetingMessage="What are you looking for today?" />
     );
-    const input = screen.getByPlaceholderText('Search 1,500 Reports');
+    const input = screen.getByPlaceholderText(SEARCH_1_500_REPORTS);
     expect(input).toBeInTheDocument();
   });
 
   test('shows default placeholder when greetingMessage is empty string', () => {
     render(<SearchBox {...baseProps} greetingMessage="" />);
-    const input = screen.getByPlaceholderText('Search 1,500 Reports');
+    const input = screen.getByPlaceholderText(SEARCH_1_500_REPORTS);
     expect(input).toBeInTheDocument();
   });
 
   test('shows default placeholder when greetingMessage is whitespace only', () => {
     render(<SearchBox {...baseProps} greetingMessage="   " />);
-    const input = screen.getByPlaceholderText('Search 1,500 Reports');
+    const input = screen.getByPlaceholderText(SEARCH_1_500_REPORTS);
     expect(input).toBeInTheDocument();
   });
 
@@ -142,13 +146,13 @@ const mockGroups = [
     created_at: '2026-01-01T00:00:00Z',
     datasource_keys: [],
     member_count: 5,
-    search_settings: { greetingMessage: 'Welcome to the portal' },
+    search_settings: { greetingMessage: WELCOME_TO_THE_PORTAL },
   },
 ];
 
 describe('GroupSettingsManager greetingMessage', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     mockedAxios.get.mockResolvedValue({ data: mockGroups });
   });
 
@@ -176,7 +180,7 @@ describe('GroupSettingsManager greetingMessage', () => {
     // The greeting message input appears only after the default group is
     // auto-selected and its settings load (several async state updates after
     // the checkbox renders), so wait for it rather than querying synchronously.
-    const input = await screen.findByDisplayValue('Welcome to the portal');
+    const input = await screen.findByDisplayValue(WELCOME_TO_THE_PORTAL);
     expect(input).toBeInTheDocument();
   });
 
@@ -192,7 +196,7 @@ describe('GroupSettingsManager greetingMessage', () => {
 
     await waitFor(() => {
       expect(mockedAxios.patch).toHaveBeenCalledWith('/api/groups/g1', {
-        search_settings: expect.objectContaining({ greetingMessage: 'Welcome to the portal' }),
+        search_settings: expect.objectContaining({ greetingMessage: WELCOME_TO_THE_PORTAL }),
         summary_prompt: '',
       });
     });
@@ -206,8 +210,8 @@ describe('SearchBox modelsReady', () => {
     query: 'WASH programme effectiveness',
     loading: false,
     searchError: null,
-    onQueryChange: jest.fn(),
-    onSubmit: jest.fn(),
+    onQueryChange: vi.fn(),
+    onSubmit: vi.fn(),
   };
 
   test('disables Search until the model combo is applied', () => {

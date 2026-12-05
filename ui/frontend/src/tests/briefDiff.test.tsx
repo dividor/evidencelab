@@ -46,6 +46,8 @@ describe('diffBlocks', () => {
   });
 });
 
+const INS_BRIEF_DIFF_ADD = 'ins.brief-diff-add';
+
 describe('BriefDiff rendering', () => {
   test('renders markdown (not raw markers) with ins/del wrapping', () => {
     const oldText = 'Intro text.\n\nThe **quick** fox jumped.';
@@ -57,7 +59,7 @@ describe('BriefDiff rendering', () => {
     expect(container.textContent).not.toContain('**');
 
     // The inserted word and the whole-new paragraph are both marked as additions.
-    const ins = Array.from(container.querySelectorAll('ins.brief-diff-add'));
+    const ins = Array.from(container.querySelectorAll(INS_BRIEF_DIFF_ADD));
     const addedText = ins.map((el) => el.textContent).join(' ');
     expect(addedText).toContain('brown');
     expect(container.textContent).toContain('A new paragraph.');
@@ -82,7 +84,7 @@ describe('BriefDiff rendering', () => {
     const h2 = container.querySelector('h2');
     expect(h2).not.toBeNull();
     expect(h2?.textContent).toContain('New title');
-    expect(h2?.querySelector('ins.brief-diff-add')?.textContent).toContain('New');
+    expect(h2?.querySelector(INS_BRIEF_DIFF_ADD)?.textContent).toContain('New');
     expect(h2?.querySelector('del.brief-diff-del')?.textContent).toContain('Old');
   });
 });
@@ -104,7 +106,7 @@ describe('normalizeQuotes', () => {
         newText={'The Act declares it "free" [1].'}
       />,
     );
-    expect(container.querySelector('ins.brief-diff-add')).toBeNull();
+    expect(container.querySelector(INS_BRIEF_DIFF_ADD)).toBeNull();
     expect(container.querySelector('del.brief-diff-del')).toBeNull();
   });
 });

@@ -2,9 +2,10 @@ import sys
 from collections import Counter
 from types import ModuleType, SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from starlette.requests import Request
 
 from ui.backend import main as main_module
@@ -577,6 +578,14 @@ async def test_get_document_logs_missing_folder(monkeypatch):
     assert "No parsed folder" in result["error"]
 
 
+# Document write routes record the administrator in the audit log.
+ADMIN = SimpleNamespace(id="admin-1", email="admin@example.org", is_superuser=True)
+
+
+def _admin_request() -> Request:
+    return Request({"type": "http", "headers": [], "client": ("127.0.0.1", 1)})
+
+
 @pytest.mark.asyncio
 async def test_update_document_toc(monkeypatch):
     db = _make_db_mock()
@@ -585,9 +594,16 @@ async def test_update_document_toc(monkeypatch):
     db.update_document = lambda doc_id, payload: doc.update(payload)
     monkeypatch.setattr(main_module, "get_db_for_source", lambda _: db)
 
+    background = BackgroundTasks()
     result = main_module.update_document_toc(
-        "doc-1", main_module.TocUpdate(toc_classified="new")
+        "doc-1",
+        main_module.TocUpdate(toc_classified="new"),
+        _admin_request(),
+        background,
+        data_source=None,
+        admin=ADMIN,
     )
+    assert len(background.tasks) == 1
     assert result["success"] is True
     assert doc["sys_toc_classified"] == "new"
     assert doc["sys_user_edited_section_types"] is True
@@ -602,7 +618,12 @@ async def test_update_document_metadata(monkeypatch):
     monkeypatch.setattr(main_module, "get_db_for_source", lambda _: db)
 
     result = main_module.update_document_metadata(
-        "doc-1", main_module.DocumentMetadataUpdate(toc_approved=True)
+        "doc-1",
+        main_module.DocumentMetadataUpdate(toc_approved=True),
+        _admin_request(),
+        BackgroundTasks(),
+        data_source=None,
+        admin=ADMIN,
     )
     assert result["doc"]["toc_approved"] is True
 
@@ -624,7 +645,12 @@ async def test_update_document_metadata_uses_pg_when_no_update(monkeypatch):
     monkeypatch.setattr(main_module, "get_pg_for_source", lambda _: PgMock())
 
     result = main_module.update_document_metadata(
-        "doc-1", main_module.DocumentMetadataUpdate(toc_approved=True)
+        "doc-1",
+        main_module.DocumentMetadataUpdate(toc_approved=True),
+        _admin_request(),
+        BackgroundTasks(),
+        data_source=None,
+        admin=ADMIN,
     )
     assert result["doc"]["toc_approved"] is True
     assert calls["sys_fields"]["sys_toc_approved"] is True
@@ -689,7 +715,12 @@ async def test_reprocess_document_toc_enqueues(monkeypatch):
     task_module.reprocess_document_toc = SimpleNamespace(delay=lambda **_: task)
     monkeypatch.setitem(sys.modules, "pipeline.utilities.tasks", task_module)
 
-    result = await main_module.reprocess_document_toc("doc-1")
+    import ui.backend.routes.documents as documents_routes
+
+    monkeypatch.setattr(documents_routes, "record_admin_change", AsyncMock())
+    result = await main_module.reprocess_document_toc(
+        "doc-1", _admin_request(), data_source=None, admin=ADMIN
+    )
     assert result["task_id"] == "task-1"
 
 
@@ -717,7 +748,6 @@ async def test_queue_status(monkeypatch):
 async def test_reprocess_document_enqueues(monkeypatch):
     db = _make_db_mock()
     db.get_document = lambda doc_id: {"id": doc_id, "filepath": "/tmp/doc.pdf"}
-    db.delete_document_chunks = lambda doc_id: None
     db.update_document = lambda doc_id, payload: None
     monkeypatch.setattr(main_module, "get_db_for_source", lambda _: db)
 
@@ -726,7 +756,14 @@ async def test_reprocess_document_enqueues(monkeypatch):
     task_module.reprocess_document = SimpleNamespace(delay=lambda *args: task)
     monkeypatch.setitem(sys.modules, "pipeline.utilities.tasks", task_module)
 
-    result = main_module.reprocess_document("doc-1")
+    result = main_module.reprocess_document(
+        "doc-1",
+        _admin_request(),
+        BackgroundTasks(),
+        data_source=None,
+        admin=ADMIN,
+        replace_summary=False,
+    )
     assert result["task_id"] == "task-1"
 
 

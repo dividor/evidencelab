@@ -13,7 +13,9 @@ const fromAnotherTab = (key: string) =>
   );
 
 describe('recordActivity / lastActivityInAnyTab', () => {
-  beforeEach(() => window.localStorage.clear());
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
 
   it('uses this tab\'s own time when no tab has recorded activity', () => {
     expect(lastActivityInAnyTab(5000)).toBe(5000);
@@ -57,8 +59,8 @@ describe('recordActivity / lastActivityInAnyTab', () => {
 
 describe('announceSignOut / announceSignIn / listenToOtherTabs', () => {
   let stop: () => void = () => {};
-  const onSignedOut = jest.fn();
-  const onSignedIn = jest.fn();
+  const onSignedOut = vi.fn();
+  const onSignedIn = vi.fn();
 
   beforeEach(() => {
     window.localStorage.clear();
@@ -109,8 +111,8 @@ describe('announceSignOut / announceSignIn / listenToOtherTabs', () => {
   });
 
   it('makes a repeated announcement a change, so other tabs hear it again', () => {
-    const removeItem = jest.spyOn(Storage.prototype, 'removeItem');
-    const setItem = jest.spyOn(Storage.prototype, 'setItem');
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem');
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
 
     announceSignIn();
 

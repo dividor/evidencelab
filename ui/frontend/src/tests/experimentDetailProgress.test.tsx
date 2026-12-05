@@ -1,12 +1,13 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
 import ExperimentDetail from '../components/admin/testing/ExperimentDetail';
 import GeneratedSection from '../components/admin/testing/GeneratedSection';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api' }));
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('../config', () => ({ __esModule: true, default: '/api' }));
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
 const TS = '2026-06-25T16:58:28Z';
 
@@ -68,10 +69,17 @@ const mockGet = (detail: unknown) => {
 };
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
 });
 
 const noop = () => undefined;
+
+const GENERATED_SECTION = 'Generated section';
+const SECOND_INSPECTION = 'Second inspection.';
+const PRESSURE_READING = 'Pressure reading.';
+const HISTORICAL_FACTUAL_GRADE = 'Historical factual grade';
+const TEST_CONDITIONS = 'Test conditions';
+const FACTUAL_SUPPORT_FROM_CITATIONS = 'Factual support from citations';
 
 describe('ExperimentDetail run progress', () => {
   test('shows the running template section and the whole queue before any draft is saved', async () => {
@@ -89,7 +97,7 @@ describe('ExperimentDetail run progress', () => {
       id: 'r', experiment_id: 'e', test_case_id: 'c', created_at: TS, status: 'fail',
       actual_output: { capability: 'brief', written: false, summary: '', editorial_issues: [reason] },
     }} />);
-    fireEvent.click(screen.getByText('Generated section'));
+    fireEvent.click(screen.getByText(GENERATED_SECTION));
     expect(screen.getByText('No section was written.')).toBeVisible();
     expect(screen.getByText(reason)).toBeVisible();
   });
@@ -102,7 +110,7 @@ describe('ExperimentDetail run progress', () => {
     mockGet({ ...completedDetail, runs: [{ ...completedDetail.runs[0], results: [result] }] });
     render(<ExperimentDetail experimentId="e1" onBack={noop} onEdit={noop} />);
     fireEvent.click(await screen.findByText('Equipment status'));
-    fireEvent.click(screen.getByText('Generated section'));
+    fireEvent.click(screen.getByText(GENERATED_SECTION));
     expect(screen.getByText(text)).toBeVisible();
     expect(screen.queryByText('No section was written.')).toBeNull();
   });
@@ -113,8 +121,8 @@ describe('ExperimentDetail run progress', () => {
       id: 'res', status: 'pass', actual_output: {
         capability: 'brief', summary: text, written: true, words: 10,
         assignment: { topic: 'Equipment maintenance', heading: 'Inspection', target_words: 12 },
-        sources: [{ index: 8, title: 'Service log', page: 37, headings: ['Operational records', 'Results'], text: 'Second inspection.' },
-          { index: 4, title: 'First inspection', page: 2, text: 'Pressure reading.' }],
+        sources: [{ index: 8, title: 'Service log', page: 37, headings: ['Operational records', 'Results'], text: SECOND_INSPECTION },
+          { index: 4, title: 'First inspection', page: 2, text: PRESSURE_READING }],
       },
       brief_evidence: {
         references: [{ label: '4', source_position: 1 }, { label: '8', source_position: 0 }],
@@ -125,23 +133,23 @@ describe('ExperimentDetail run progress', () => {
       },
       assertion_results: [
         { type: 'brief_factual', passed: false, score: 0.25, message: '', judge_prompt: 'Exact factual prompt',
-          threshold: 1, claim_grades: [{ claim: 1, passed: false, score: 0.25, verdict: 'partially_supported', unmet: ['Original pressure is missing.'], supporting_quotes: [{citation: 4, quote: 'Pressure reading.'}], reason: 'The reading lacks a baseline.' },
+          threshold: 1, claim_grades: [{ claim: 1, passed: false, score: 0.25, verdict: 'partially_supported', unmet: ['Original pressure is missing.'], supporting_quotes: [{citation: 4, quote: PRESSURE_READING}], reason: 'The reading lacks a baseline.' },
             { claim: 2, passed: true, score: 1, reason: 'The log confirms the replacement held.' }],
           rubric: 'Check factual grounding against the cited excerpts. Check the numbers.' },
-        { type: 'llm_judge', passed: true, factual_support: true, label: 'Historical factual grade', message: 'Original reasoning.', rubric: 'Check factual grounding against the cited excerpts.' },
+        { type: 'llm_judge', passed: true, factual_support: true, label: HISTORICAL_FACTUAL_GRADE, message: 'Original reasoning.', rubric: 'Check factual grounding against the cited excerpts.' },
         { type: 'llm_judge', passed: true, rubric: 'Read the brief topic together with its section heading. Check the population.' },
-        { type: 'llm_judge', passed: true, label: 'Test conditions', message: 'The log documents “held pressure”.', quoted_claims: [1], rubric: 'Verify the temperature.' },
+        { type: 'llm_judge', passed: true, label: TEST_CONDITIONS, message: 'The log documents “held pressure”.', quoted_claims: [1], rubric: 'Verify the temperature.' },
         { type: 'llm_judge', passed: true, rubric: 'Does the draft specify the units? Check the pressure.' },
       ],
     };
     mockGet({ ...completedDetail, runs: [{ ...completedDetail.runs[0], results: [result] }] });
     render(<ExperimentDetail experimentId="e1" onBack={noop} onEdit={noop} />);
     fireEvent.click(await screen.findByText('Inspection'));
-    const panel = screen.getByText('Generated section').closest('details')!;
+    const panel = screen.getByText(GENERATED_SECTION).closest('details')!;
     expect(panel).not.toHaveAttribute('open');
     expect(panel.previousElementSibling).toContainElement(screen.getByText('Equipment maintenance'));
     expect(panel.nextElementSibling).toContainElement(screen.getByText('Expectations'));
-    fireEvent.click(within(panel).getByText('Generated section'));
+    fireEvent.click(within(panel).getByText(GENERATED_SECTION));
     expect(panel).toHaveAttribute('open');
     const paragraphs = panel.querySelectorAll('.testing-claim-paragraph');
     expect(Array.from(paragraphs, node => node.textContent).join('\n\n')).toBe(text);
@@ -149,30 +157,30 @@ describe('ExperimentDetail run progress', () => {
     expect(firstClaim).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(firstClaim);
     const passages = within(panel).getByRole('group', { name: 'Cited passages for this claim' });
-    expect(within(passages).getByText('Pressure reading.')).toBeVisible();
-    expect(within(passages).getByText('Second inspection.')).toBeVisible();
+    expect(within(passages).getByText(PRESSURE_READING)).toBeVisible();
+    expect(within(passages).getByText(SECOND_INSPECTION)).toBeVisible();
     expect(within(passages).getByText('Operational records › Results')).toBeVisible();
     fireEvent.click(firstClaim);
     expect(passages).not.toBeInTheDocument();
     fireEvent.click(within(panel).getByRole('button', { name: 'Show cited passages [8]' }));
     const secondPassage = within(panel).getByRole('group', { name: 'Cited passages for this claim' });
-    expect(within(secondPassage).queryByText('Pressure reading.')).toBeNull();
-    expect(within(secondPassage).getByText('Second inspection.')).toBeVisible();
+    expect(within(secondPassage).queryByText(PRESSURE_READING)).toBeNull();
+    expect(within(secondPassage).getByText(SECOND_INSPECTION)).toBeVisible();
     const references = panel.querySelectorAll('details');
     expect(references).toHaveLength(2);
     expect(references[0]).not.toHaveAttribute('open');
     expect(references[1]).not.toHaveAttribute('open');
     fireEvent.click(within(references[0]).getByText('[4] First inspection · p. 2'));
-    expect(within(references[0]).getByText('Pressure reading.')).toBeVisible();
+    expect(within(references[0]).getByText(PRESSURE_READING)).toBeVisible();
     expect(references[1]).not.toHaveAttribute('open');
-    expect(screen.getByText('Factual support from citations')).toBeInTheDocument();
+    expect(screen.getByText(FACTUAL_SUPPORT_FROM_CITATIONS)).toBeInTheDocument();
     expect(screen.getByText('Relevance to the assigned topic and heading')).toBeInTheDocument();
-    expect(screen.getByText('Test conditions')).toBeInTheDocument();
+    expect(screen.getByText(TEST_CONDITIONS)).toBeInTheDocument();
     expect(screen.getByText('Does the draft specify the units?')).toBeInTheDocument();
     expect(screen.queryByText('llm_judge')).not.toBeInTheDocument();
-    const assessment = screen.getByText('Factual support from citations').closest('details')!;
+    const assessment = screen.getByText(FACTUAL_SUPPORT_FROM_CITATIONS).closest('details')!;
     expect(assessment).not.toHaveAttribute('open');
-    fireEvent.click(within(assessment).getByText('Factual support from citations'));
+    fireEvent.click(within(assessment).getByText(FACTUAL_SUPPORT_FROM_CITATIONS));
     await within(assessment).findByText('Claim 1');
     const first = assessment.querySelectorAll('.testing-evidence-claim')[0] as HTMLElement;
     expect(within(first).getByText('Fail')).toBeVisible();
@@ -185,7 +193,7 @@ describe('ExperimentDetail run progress', () => {
     const firstReference = within(first).getByText('[4] First inspection · p. 2');
     expect(firstReference.closest('details')).not.toHaveAttribute('open');
     fireEvent.click(firstReference);
-    expect(within(first).getByText('Pressure reading.')).toBeVisible();
+    expect(within(first).getByText(PRESSURE_READING)).toBeVisible();
     expect(first).toHaveTextContent('The reading lacks a baseline.');
     expect(within(assessment).getByText('Grading criterion').closest('details')).not.toHaveAttribute('open');
     const body = assessment.querySelector('.testing-assertion-body')!;
@@ -196,17 +204,17 @@ describe('ExperimentDetail run progress', () => {
     const passage = within(quotedClaim).getByText('[8] Service log · p. 37').closest('details')!;
     expect(passage).not.toHaveAttribute('open');
     fireEvent.click(passage.querySelector('summary')!);
-    expect(within(passage).getByText('Second inspection.')).toBeVisible();
+    expect(within(passage).getByText(SECOND_INSPECTION)).toBeVisible();
     expect(within(quotedClaim).getByText('Pass')).toBeVisible();
     expect(within(quotedClaim).getByText('Score 1.00')).toBeVisible();
     expect(quotedClaim).toHaveTextContent('The log confirms the replacement held.');
-    const legacy = screen.getByText('Historical factual grade').closest('details')!;
-    fireEvent.click(within(legacy).getByText('Historical factual grade'));
+    const legacy = screen.getByText(HISTORICAL_FACTUAL_GRADE).closest('details')!;
+    fireEvent.click(within(legacy).getByText(HISTORICAL_FACTUAL_GRADE));
     await within(legacy).findByText('This run recorded a single grade for the section.');
     expect(within(legacy).getByText('Original section assessment').closest('details')).not.toHaveAttribute('open');
     expect(within(legacy).queryByText('Judge assessment')).toBeNull();
-    const conditions = screen.getByText('Test conditions').closest('details')!;
-    fireEvent.click(within(conditions).getByText('Test conditions'));
+    const conditions = screen.getByText(TEST_CONDITIONS).closest('details')!;
+    fireEvent.click(within(conditions).getByText(TEST_CONDITIONS));
     await within(conditions).findByText('Quoted in this assessment');
     expect(within(conditions).getByText('Claim 2')).toBeVisible();
     expect(within(conditions).getByText('Other section claims (1)').closest('details')).not.toHaveAttribute('open');

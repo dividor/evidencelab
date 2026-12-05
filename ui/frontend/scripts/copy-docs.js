@@ -6,10 +6,10 @@
  *   1. ../../docs/  (local dev - relative to ui/frontend/)
  *   2. ./docs_source/  (Docker build - copied by Dockerfile)
  */
-const fs = require('fs');
-const path = require('path');
+import fs from 'node:fs';
+import path from 'node:path';
 
-const frontendDir = path.resolve(__dirname, '..');
+const frontendDir = path.resolve(import.meta.dirname, '..');
 const targetDir = path.join(frontendDir, 'public', 'docs');
 
 // Try local dev path first, then Docker path

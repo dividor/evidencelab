@@ -12,7 +12,9 @@ tested place:
   ``X.Y.Z``, plus ``X.Y`` and ``latest`` when it is the newest release of its
   line and overall.
 - Both kinds of tag need the release's ``CHANGELOG.md`` entry at the tagged
-  commit, because the release is tagged on the candidate's own commit.
+  commit, because the release is tagged on the candidate's own commit. The
+  ``## [Unreleased]`` section at the top must list nothing by then: everything
+  merged at the tagged commit is in the release, so its notes must say so.
 - Both kinds of tag also need the commit to have passed CI (unit, UI and
   integration tests, the security and image scans, the Terraform tests) and
   Demo E2E: building the image doesn't wait for them, so a tag mustn't either.
@@ -46,6 +48,9 @@ _VERSION_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$")
 _PATCH_BRANCH = re.compile(r"^release-\d+\.\d+$")
 _COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
 _SHORT_SHA = 7
+# Changes merged since the last release are listed under this heading, at the
+# top of CHANGELOG.md, until a release entry takes them.
+UNRELEASED = "## [Unreleased]"
 
 
 @dataclass(frozen=True)
@@ -156,6 +161,23 @@ def version_image_tags(tag: str, existing_tags: Iterable[str]) -> List[str]:
     return tags
 
 
+def _unreleased_changes(lines: list[str]) -> list[str]:
+    """The bullets and theme headings under ``## [Unreleased]``. Its opening
+    paragraph, which says what the section is for, doesn't count."""
+    start = next(
+        (i for i, line in enumerate(lines) if line.strip() == UNRELEASED), None
+    )
+    if start is None:
+        return []
+    changes = []
+    for line in lines[start + 1 :]:
+        if line.startswith("## ["):
+            break
+        if line.lstrip().startswith(("- ", "* ", "### ")):
+            changes.append(line)
+    return changes
+
+
 def release_notes(changelog: str, tag: str) -> str:
     """The release's ``CHANGELOG.md`` entry, from its ``## [X.Y.Z]`` heading.
 
@@ -166,6 +188,12 @@ def release_notes(changelog: str, tag: str) -> str:
     release = f"{version.major}.{version.minor}.{version.patch}"
     heading = re.compile(rf"^## \[{re.escape(release)}\] - \d{{4}}-\d{{2}}-\d{{2}}\s*$")
     lines = changelog.splitlines()
+    if _unreleased_changes(lines):
+        raise ValueError(
+            "CHANGELOG.md's [Unreleased] section still lists changes. Everything "
+            f"merged at this commit is in {release}: move them into its entry "
+            "before tagging"
+        )
     start = next((i for i, line in enumerate(lines) if heading.match(line)), None)
     if start is None:
         raise ValueError(

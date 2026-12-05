@@ -1,8 +1,8 @@
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-
-const { copyPdfjs, pdfjsRoutes, installedPackageDir, FILES } = require('../../scripts/copy-pdfjs');
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import pdfjsPackage from 'pdfjs-dist/package.json';
+import { copyPdfjs, pdfjsRoutes, installedPackageDir, FILES } from '../../scripts/copy-pdfjs';
 
 const makeTemp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'copy-pdfjs-'));
 
@@ -75,7 +75,7 @@ describe('copy-pdfjs', () => {
 
     const routes = pdfjsRoutes(packageDir);
 
-    const { version } = require('pdfjs-dist/package.json');
+    const { version } = pdfjsPackage;
     expect(routes).toHaveLength(FILES.length);
     expect(routes[0][0]).toBe(`/pdfjs/${version}/pdf.min.js`);
   });

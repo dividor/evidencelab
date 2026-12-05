@@ -34,8 +34,8 @@ locals {
 resource "aws_s3_bucket" "pipeline_files" {
   count         = local.pipeline_files_enabled ? 1 : 0
   bucket_prefix = "${var.name}-pipeline-files-"
-  # Teardown deletes the files with the bucket.
-  force_destroy = true
+  # Teardown deletes the files with the bucket, unless deletion_protection is on.
+  force_destroy = !var.deletion_protection
 }
 
 resource "aws_s3_bucket_public_access_block" "pipeline_files" {

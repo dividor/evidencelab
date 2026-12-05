@@ -60,7 +60,7 @@ Click **Apply** to keep your choices. The box then shows the filters, and any se
 
 A brief created before briefs had their own settings uses your group's default settings, the ones the Search page starts from, until you apply settings in the dialog.
 
-- **Years** are ticked one by one, as on the Search page. Consecutive years show as a span, such as "Year Published: 2022–2026". A filter field that holds numbers can take a from–to range instead.
+- **Years** are ticked one by one, as on the Search page, and you can tick as many as you need: the other years stay listed after you tick one. Consecutive years show as a span, such as "Year Published: 2022–2026". A filter field that holds numbers can take a from–to range instead.
 - **Section types:** leaving every type unticked searches all sections, as on the Search page.
 
 Filters decide which reports can be found, not what is relevant. A country filter also includes reports that cover several countries, as long as one of them is that country. So keep relevance in the section prompts, for example "only evidence directly relevant to Benin".

@@ -146,7 +146,6 @@ const TocRow: React.FC<TocRowProps> = ({ section, num, brief, canEdit, active })
       {addingSub && (
         <div className="brief-toc-subadd">
           <input
-            // eslint-disable-next-line jsx-a11y/no-autofocus
             autoFocus
             className="brief-toc-sub-input"
             value={subName}
@@ -243,7 +242,6 @@ export const BriefToc: React.FC<BriefTocProps> = ({ brief, canEdit, onBack }) =>
       {canEdit &&
         (addingHeading ? (
           <input
-            // eslint-disable-next-line jsx-a11y/no-autofocus
             autoFocus
             className="brief-toc-sub-input brief-toc-heading-input"
             value={headingName}

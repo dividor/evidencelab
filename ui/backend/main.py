@@ -6,10 +6,11 @@ FastAPI server that provides semantic search over indexed documents in Qdrant.
 import logging
 import os
 import signal
-from typing import List, Optional
+from typing import Any, List, Optional
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request  # noqa: F401
+from fastapi.background import BackgroundTasks
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -662,19 +663,41 @@ def get_document_logs(doc_id: str, data_source: Optional[str] = None):
 
 
 def update_document_toc(
-    doc_id: str, body: TocUpdate, data_source: Optional[str] = None
+    doc_id: str,
+    body: TocUpdate,
+    request: Request,
+    background: BackgroundTasks,
+    data_source: Optional[str],
+    admin: Any,
 ):
     documents_routes.get_db_for_source = get_db_for_source
-    return _update_document_toc(doc_id=doc_id, toc_update=body, data_source=data_source)
+    return _update_document_toc(
+        doc_id=doc_id,
+        toc_update=body,
+        request=request,
+        background=background,
+        data_source=data_source,
+        admin=admin,
+    )
 
 
 def update_document_metadata(
-    doc_id: str, body: DocumentMetadataUpdate, data_source: Optional[str] = None
+    doc_id: str,
+    body: DocumentMetadataUpdate,
+    request: Request,
+    background: BackgroundTasks,
+    data_source: Optional[str],
+    admin: Any,
 ):
     documents_routes.get_db_for_source = get_db_for_source
     documents_routes.get_pg_for_source = get_pg_for_source
     return _update_document_metadata(
-        doc_id=doc_id, update=body, data_source=data_source
+        doc_id=doc_id,
+        update=body,
+        request=request,
+        background=background,
+        data_source=data_source,
+        admin=admin,
     )
 
 
@@ -696,14 +719,32 @@ async def get_queue_status():
     return await _get_queue_status()
 
 
-def reprocess_document(doc_id: str, data_source: Optional[str] = None):
+def reprocess_document(
+    doc_id: str,
+    request: Request,
+    background: BackgroundTasks,
+    data_source: Optional[str],
+    admin: Any,
+    replace_summary: bool,
+):
     documents_routes.get_db_for_source = get_db_for_source
-    return _reprocess_document(doc_id=doc_id, data_source=data_source)
+    return _reprocess_document(
+        doc_id=doc_id,
+        request=request,
+        background=background,
+        data_source=data_source,
+        admin=admin,
+        replace_summary=replace_summary,
+    )
 
 
-async def reprocess_document_toc(doc_id: str, data_source: Optional[str] = None):
+async def reprocess_document_toc(
+    doc_id: str, request: Request, data_source: Optional[str], admin: Any
+):
     documents_routes.get_db_for_source = get_db_for_source
-    return await _reprocess_document_toc(doc_id=doc_id, data_source=data_source)
+    return await _reprocess_document_toc(
+        doc_id=doc_id, request=request, data_source=data_source, admin=admin
+    )
 
 
 async def serve_pdf(doc_id: str, data_source: Optional[str] = None):
@@ -895,43 +936,15 @@ if USER_MODULE:
 
     @app.on_event("startup")
     async def promote_first_superuser():
-        """Auto-promote a user to superuser based on FIRST_SUPERUSER_EMAIL."""
+        """Make the FIRST_SUPERUSER_EMAIL account an administrator, once verified."""
         if not _FIRST_SUPERUSER_EMAIL:
             return
-        from sqlalchemy import select
-        from sqlalchemy import update as sa_update
-
+        from ui.backend.auth import first_admin
         from ui.backend.auth.db import async_session_factory
-        from ui.backend.auth.models import User
 
-        async with async_session_factory() as session:
-            result = await session.execute(
-                select(User).where(User.email == _FIRST_SUPERUSER_EMAIL)
-            )
-            user = result.scalars().first()
-            if user is None:
-                logger.info(
-                    "FIRST_SUPERUSER_EMAIL=%s — user not registered yet; "
-                    "will be promoted on next restart after registration.",
-                    _FIRST_SUPERUSER_EMAIL,
-                )
-                return
-            if user.is_superuser:
-                logger.debug(
-                    "FIRST_SUPERUSER_EMAIL=%s — already a superuser.",
-                    _FIRST_SUPERUSER_EMAIL,
-                )
-                return
-            await session.execute(
-                sa_update(User)
-                .where(User.id == user.id)
-                .values(is_superuser=True, is_verified=True)
-            )
-            await session.commit()
-            logger.info(
-                "Promoted %s to superuser (FIRST_SUPERUSER_EMAIL).",
-                _FIRST_SUPERUSER_EMAIL,
-            )
+        await first_admin.promote_first_superuser(
+            async_session_factory, _FIRST_SUPERUSER_EMAIL
+        )
 
     # Expose USER_MODULE mode so config route can read it
     app.state.user_module_enabled = True

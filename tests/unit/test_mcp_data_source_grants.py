@@ -51,6 +51,18 @@ class TestLimitToPrincipal:
         limit.assert_awaited_once_with(USER_ID)
 
     @pytest.mark.asyncio
+    async def test_limit_when_account_switched_off_then_permission_error(
+        self, user_module
+    ):
+        """The MCP and A2A endpoints answer a PermissionError with a 401."""
+        limit = AsyncMock(side_effect=grants.SessionEnded())
+        with patch.object(grants, "limit_to_user", limit):
+            with pytest.raises(PermissionError, match="switched off"):
+                await data_source_access.limit_to_principal(
+                    {"type": "jwt", "user_id": str(USER_ID)}
+                )
+
+    @pytest.mark.asyncio
     async def test_limit_when_api_key_then_not_limited(self, user_module):
         limit = AsyncMock()
         with patch.object(grants, "limit_to_user", limit):

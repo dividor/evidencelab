@@ -29,6 +29,7 @@ import { useRatings } from '../../hooks/useRatings';
 import StarRating from '../ratings/StarRating';
 import RatingModal from '../ratings/RatingModal';
 import { generateUUID } from '../../utils/uuid';
+import { cellModalRowHeading, resolveResultUrl } from './heatmapHelpers';
 import { canRate } from '../../utils/ratingAccess';
 
 const getCsrfToken = (): string | null => {
@@ -506,34 +507,6 @@ const resolveResultTitle = (result: SearchResult) =>
 const resolveResultPageLabel = (result: SearchResult) => {
   const page = result.page_num ?? result.metadata?.page;
   return page ? `p. ${page}` : 'page n/a';
-};
-
-const resolveResultUrl = (result: SearchResult) => {
-  // First try explicit PDF URL fields
-  if (result.pdf_url) return result.pdf_url;
-  if (result.metadata?.pdf_url) return result.metadata.pdf_url;
-  if (result.metadata?.document_url) return result.metadata.document_url;
-  if (result.metadata?.url) return result.metadata.url;
-
-  // Construct file URL from sys_parsed_folder
-  let parsedFolder = result.sys_parsed_folder || result.metadata?.sys_parsed_folder;
-
-  // Fallback: construct path from available data
-  if (!parsedFolder && result.organization && result.year && result.doc_id) {
-    const dataSource = result.data_source || result.metadata?.data_source || '';
-    parsedFolder = `data/${dataSource}/parsed/${result.organization}/${result.year}/${result.doc_id}`;
-  }
-
-  if (parsedFolder) {
-    let url = `${API_BASE_URL}/file/${parsedFolder}/document.pdf`;
-    // Add page fragment if page_num is available (chunk mode)
-    if (result.page_num) {
-      url += `#page=${result.page_num}`;
-    }
-    return url;
-  }
-
-  return '';
 };
 
 const resolveResultExcerpt = (result: SearchResult) => {
@@ -1940,7 +1913,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
         }));
       }
     }
-  }, [dataSource, columnDimension, columnValues]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dataSource, columnDimension, columnValues]);
 
   useEffect(() => {
     if (!heatmapUrlInitRef.current) {
@@ -3298,9 +3271,12 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
             <div className="heatmap-modal-header">
               <div>
                 <h3>
-                  {rowDimension === 'queries'
-                    ? `Query ${activeCell.rowIndex + 1}`
-                    : `${rowOptions.find((option) => option.value === rowDimension)?.label || rowDimension}: ${extractTaxonomyName(activeCell.rowValue, rowDimension)}`}
+                  {cellModalRowHeading(
+                    rowDimension,
+                    activeCell.rowIndex,
+                    rowOptions,
+                    extractTaxonomyName(activeCell.rowValue, rowDimension),
+                  )}
                   {' | '}
                   {columnHeaderLabel}: {extractTaxonomyName(activeCell.columnValue, columnDimension)}
                 </h3>

@@ -19,6 +19,7 @@ from fastapi_users.router.oauth import STATE_TOKEN_AUDIENCE, generate_state_toke
 from httpx_oauth.clients.google import GoogleOAuth2
 from httpx_oauth.clients.microsoft import MicrosoftGraphOAuth2
 
+from ui.backend.auth import users as users_module
 from ui.backend.auth.users import AUTH_SECRET, cookie_backend, get_user_manager
 from ui.backend.routes import auth as auth_routes
 from ui.backend.routes.auth import (
@@ -608,3 +609,102 @@ class TestFailureLogging:
         assert "database unavailable" not in response.text
         assert "could not create or link the user" in caplog.text
         assert "RuntimeError: database unavailable" in caplog.text
+
+
+class RecordingUserManager(FakeUserManager):
+    """Records each sign-in it is asked to create or link."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def oauth_callback(self, *args, **kwargs):
+        self.calls.append(args)
+        return await super().oauth_callback(*args, **kwargs)
+
+
+class TestAllowedEmailDomains:
+    """AUTH_ALLOWED_EMAIL_DOMAINS applies to Google and Microsoft sign-ins."""
+
+    @pytest.fixture
+    def manager(self, client):
+        recorder = RecordingUserManager()
+        client.app.dependency_overrides[get_user_manager] = lambda: recorder
+        return recorder
+
+    def test_callback_when_domain_not_allowed_then_no_account_and_back_with_mark(
+        self, client, manager, monkeypatch, caplog
+    ):
+        monkeypatch.setattr(
+            users_module, "ALLOWED_EMAIL_DOMAINS", frozenset({"wfp.example"})
+        )
+        state, _ = _start(client)
+
+        with caplog.at_level(logging.WARNING, logger=auth_routes.logger.name):
+            response = _finish(client, state)
+
+        assert response.status_code == 302
+        location = response.headers["location"]
+        assert urlparse(location).path == "/"
+        assert parse_qs(urlparse(location).query) == {
+            "q": ["meals"],
+            "sign_in": ["not_allowed"],
+        }
+        assert manager.calls == []
+        cookies = response.headers.get_list("set-cookie")
+        assert not any(c.startswith("evidencelab_auth=") for c in cookies)
+        cleared = [c for c in cookies if c.startswith(f"{_OAUTH_FLOW_COOKIE}=")]
+        assert cleared and "Max-Age=0" in cleared[0]
+        assert "example.org" in caplog.text
+        assert "person@example.org" not in caplog.text
+
+    def test_callback_when_domain_allowed_then_signs_in(
+        self, client, manager, monkeypatch
+    ):
+        monkeypatch.setattr(
+            users_module,
+            "ALLOWED_EMAIL_DOMAINS",
+            frozenset({"wfp.example", "example.org"}),
+        )
+        state, _ = _start(client)
+
+        response = _finish(client, state)
+
+        assert response.headers["location"].endswith("/?q=meals")
+        assert len(manager.calls) == 1
+        cookies = response.headers.get_list("set-cookie")
+        assert any(c.startswith("evidencelab_auth=session-token") for c in cookies)
+
+    def test_callback_when_no_domains_set_then_anyone_signs_in(
+        self, client, manager, monkeypatch
+    ):
+        monkeypatch.setattr(users_module, "ALLOWED_EMAIL_DOMAINS", frozenset())
+        state, _ = _start(client)
+
+        response = _finish(client, state)
+
+        assert response.headers["location"].endswith("/?q=meals")
+        assert len(manager.calls) == 1
+
+
+class TestEmailDomainAllowed:
+    @pytest.mark.parametrize(
+        "email, allowed",
+        [
+            ("person@wfp.example", True),
+            ("Person@WFP.Example", True),
+            ("person@sub.wfp.example", False),
+            ("person@wfp.example.evil", False),
+            ("wfp.example@other.org", False),
+        ],
+    )
+    def test_email_domain_allowed_when_list_set_then_exact_domain_only(
+        self, monkeypatch, email, allowed
+    ):
+        monkeypatch.setattr(
+            users_module, "ALLOWED_EMAIL_DOMAINS", frozenset({"wfp.example"})
+        )
+        assert users_module.email_domain_allowed(email) is allowed
+
+    def test_email_domain_allowed_when_list_empty_then_any(self, monkeypatch):
+        monkeypatch.setattr(users_module, "ALLOWED_EMAIL_DOMAINS", frozenset())
+        assert users_module.email_domain_allowed("someone@anywhere.org") is True

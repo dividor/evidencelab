@@ -14,6 +14,8 @@ import secrets
 import jwt
 from starlette.requests import Request
 
+from ui.backend.auth.session_age import session_too_old
+
 logger = logging.getLogger(__name__)
 
 # These constants mirror ui.backend.auth.active_auth so JWT validation
@@ -117,6 +119,15 @@ def session_user_id(request: Request) -> str | None:
     return info["user_id"] if info else None
 
 
+def _is_web_session(payload: dict) -> bool:
+    """True for a web sign-in session (its audience may be a list), not an MCP
+    token. Only web sessions carry the sign-in time that AUTH_SESSION_MAX_AGE
+    limits; MCP tokens last an hour and need a web session to be issued."""
+    audience = payload.get("aud")
+    audiences = audience if isinstance(audience, list) else [audience]
+    return SESSION_AUDIENCE in audiences
+
+
 def _check_jwt(token: str, audience: list[str] | None = None) -> dict | None:
     """Return auth info if *token* is a valid, non-expired JWT."""
     auth_secret = os.environ.get("AUTH_SECRET_KEY", "")
@@ -129,6 +140,8 @@ def _check_jwt(token: str, audience: list[str] | None = None) -> dict | None:
             algorithms=[JWT_ALGORITHM],
             audience=audience or JWT_AUDIENCE,
         )
+        if _is_web_session(payload) and session_too_old(payload):
+            return None
         user_id = payload.get("sub", "unknown")
         return {
             "type": "jwt",

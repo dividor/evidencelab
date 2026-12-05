@@ -341,6 +341,10 @@ Each datasource is a named entry under `datasources`. The key is a human-readabl
 | `metadata_panel_fields` | object | Fields shown in the document metadata panel |
 | `pipeline` | object | Processing pipeline configuration (see below) |
 
+#### Which data source a request uses when it names none
+
+Most requests name their data source. When one doesn't, such as an MCP or A2A client that leaves it out, Evidence Lab uses the deployment's only data source. With several data sources, set `DEFAULT_DATA_SOURCE` in `.env` to the `data_subdir` of the one to use (for example `DEFAULT_DATA_SOURCE=uneg`). Without it, such a request is refused with a 400 that lists the valid sources. The setting does not give anyone access: a signed-in user still needs a group that grants the source.
+
 #### Field Mapping
 
 The `field_mapping` object is how you tell Evidence Lab which fields in your source metadata correspond to its internal schema. The left side is Evidence Lab's field name, the right side is your metadata's field name.
@@ -446,7 +450,7 @@ When a placeholder resolves to `null`, both it and its preceding flag are cleanl
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `max_tokens` | int | **Yes** | Maximum token count per chunk |
-| `min_substantive_size` | int | No (default: 100) | Minimum character count to keep a chunk |
+| `min_substantive_size` | int | No (default: 100) | Minimum number of characters a chunk needs to be kept. A shorter chunk is dropped unless it holds a list item, a heading, a caption or footnotes. The stock `config.json` sets 50. A change applies to documents processed after it |
 | `tokenizer` | string | **Yes** | Tokenizer model ID for counting tokens |
 
 #### Summarize

@@ -25,6 +25,7 @@ from ui.backend.auth.schemas import (
     RatingResponseUpdate,
 )
 from ui.backend.auth.users import current_superuser, optional_current_user
+from ui.backend.services.admin_audit import record_admin_change
 from ui.backend.utils.app_limits import get_rate_limit_ratings, limiter
 from ui.backend.utils.excel_text import append_text_row
 
@@ -394,6 +395,7 @@ async def list_all_ratings(
 
 @router.get("/export", tags=["ratings"])
 async def export_ratings(
+    request: Request,
     rating_type: Optional[str] = Query(None),
     response_status: Optional[str] = Query(None),
     admin: User = Depends(current_superuser),
@@ -406,6 +408,14 @@ async def export_ratings(
     visible in the admin grid.
     """
     import openpyxl
+
+    await record_admin_change(
+        "ratings_exported",
+        admin,
+        request,
+        rating_type=rating_type,
+        response_status=response_status,
+    )
 
     Responder = aliased(User)
     stmt = (

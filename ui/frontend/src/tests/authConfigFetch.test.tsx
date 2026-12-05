@@ -10,6 +10,7 @@
  * in App.tsx (`if (USER_MODULE && !authState.isAuthenticated) return;`)
  * instead of rendering the full App tree.
  */
+import type { Mock } from 'vitest';
 import React, { useEffect, useState } from 'react';
 import { render, screen, act } from '@testing-library/react';
 import axios from 'axios';
@@ -18,17 +19,17 @@ import axios from 'axios';
 /*  Mocks                                                              */
 /* ------------------------------------------------------------------ */
 
-jest.mock('axios', () => {
-  const actualAxios = jest.requireActual('axios');
-  const mockAxios: any = jest.fn((config: any) => Promise.resolve({ data: {} }));
-  mockAxios.get = jest.fn(() => Promise.resolve({ data: {} }));
-  mockAxios.post = jest.fn(() => Promise.resolve({ data: {} }));
+vi.mock('axios', async () => {
+  const actualAxios = await vi.importActual('axios');
+  const mockAxios: any = vi.fn((config: any) => Promise.resolve({ data: {} }));
+  mockAxios.get = vi.fn(() => Promise.resolve({ data: {} }));
+  mockAxios.post = vi.fn(() => Promise.resolve({ data: {} }));
   mockAxios.defaults = { withCredentials: false };
   mockAxios.interceptors = {
-    request: { use: jest.fn() },
+    request: { use: vi.fn() },
     response: {
-      use: jest.fn(),
-      eject: jest.fn(),
+      use: vi.fn(),
+      eject: vi.fn(),
     },
   };
   mockAxios.isCancel = actualAxios.isCancel;
@@ -56,6 +57,8 @@ interface HarnessProps {
   isAuthenticated: boolean;
 }
 
+const API_CONFIG_DATASOURCES = '/api/config/datasources';
+
 const ConfigFetchHarness: React.FC<HarnessProps> = ({
   userModuleOn,
   isAuthenticated,
@@ -64,7 +67,7 @@ const ConfigFetchHarness: React.FC<HarnessProps> = ({
 
   useEffect(() => {
     if (userModuleOn && !isAuthenticated) return;
-    axios.get('/api/config/datasources').then(() => setFetched(true));
+    axios.get(API_CONFIG_DATASOURCES).then(() => setFetched(true));
   }, [isAuthenticated, userModuleOn]);
 
   return <div data-testid="fetched">{String(fetched)}</div>;
@@ -78,8 +81,8 @@ const flushPromises = () => act(async () => {});
 
 describe('Auth-guarded config fetch pattern', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
-    (axios.get as jest.Mock).mockResolvedValue({ data: { testDs: {} } });
+    vi.clearAllMocks();
+    (axios.get as Mock).mockResolvedValue({ data: { testDs: {} } });
   });
 
   it('does NOT fetch config when USER_MODULE is on and user is unauthenticated', async () => {
@@ -94,7 +97,7 @@ describe('Auth-guarded config fetch pattern', () => {
     render(<ConfigFetchHarness userModuleOn={true} isAuthenticated={true} />);
     await flushPromises();
 
-    expect(axios.get).toHaveBeenCalledWith('/api/config/datasources');
+    expect(axios.get).toHaveBeenCalledWith(API_CONFIG_DATASOURCES);
     expect(screen.getByTestId('fetched').textContent).toBe('true');
   });
 
@@ -102,7 +105,7 @@ describe('Auth-guarded config fetch pattern', () => {
     render(<ConfigFetchHarness userModuleOn={false} isAuthenticated={false} />);
     await flushPromises();
 
-    expect(axios.get).toHaveBeenCalledWith('/api/config/datasources');
+    expect(axios.get).toHaveBeenCalledWith(API_CONFIG_DATASOURCES);
     expect(screen.getByTestId('fetched').textContent).toBe('true');
   });
 
@@ -119,7 +122,7 @@ describe('Auth-guarded config fetch pattern', () => {
     rerender(<ConfigFetchHarness userModuleOn={true} isAuthenticated={true} />);
     await flushPromises();
 
-    expect(axios.get).toHaveBeenCalledWith('/api/config/datasources');
+    expect(axios.get).toHaveBeenCalledWith(API_CONFIG_DATASOURCES);
     expect(screen.getByTestId('fetched').textContent).toBe('true');
   });
 

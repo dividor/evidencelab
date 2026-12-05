@@ -992,7 +992,23 @@ def _format_document_result(
     )
 
 
-DOCSEARCH_DEFAULT_LIMIT = 50000
+def _docsearch_max_results() -> int:
+    """DOCSEARCH_MAX_RESULTS: the most documents one document search returns,
+    and how many it returns when the request doesn't say. The Heatmapper asks
+    for every matching document, so it must cover the largest library."""
+    raw = os.environ.get("DOCSEARCH_MAX_RESULTS", "50000")
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(
+            f"DOCSEARCH_MAX_RESULTS must be a whole number of documents, not {raw!r}"
+        ) from None
+    if value < 1:
+        raise ValueError(f"DOCSEARCH_MAX_RESULTS must be at least 1, not {value}")
+    return value
+
+
+DOCSEARCH_DEFAULT_LIMIT = _docsearch_max_results()
 
 
 def count_matching_documents(*, core_filters, source, db, pg) -> Tuple[int, int]:
@@ -1044,7 +1060,12 @@ async def docsearch(
         "",
         description="Search query for document title/summary (empty for filter-only)",
     ),
-    limit: int = Query(DOCSEARCH_DEFAULT_LIMIT, description="Maximum results"),
+    limit: int = Query(
+        DOCSEARCH_DEFAULT_LIMIT,
+        ge=1,
+        le=DOCSEARCH_DEFAULT_LIMIT,
+        description="Maximum results, at most DOCSEARCH_MAX_RESULTS",
+    ),
     # Core field names (mapped to source fields internally)
     organization: Optional[str] = Query(None, description="Filter by organization"),
     title: Optional[str] = Query(None, description="Filter by title (partial match)"),

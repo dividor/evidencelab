@@ -62,6 +62,10 @@ const formatCost = (cost: number | string | null): string => {
   return `$${n.toFixed(6)}`;
 };
 
+/** A duration in milliseconds as seconds with two decimals ("1.25s"), or "-" when unknown. */
+export const formatDurationSeconds = (ms: number | null | undefined): string =>
+  ms != null ? (ms / 1000).toFixed(2) + 's' : '-';
+
 const formatDate = (iso: string) => {
   try {
     return new Date(iso).toLocaleString(undefined, {
@@ -916,6 +920,7 @@ const ActivityManager: React.FC = () => {
                 ) : (
                   filteredRows.map((r) => {
                     const isExpanded = expandedRows.has(r.id);
+                    const timing = r.filters?.timing;
                     return (
                       <React.Fragment key={r.id}>
                         <tr className={`${hasDetail(r) ? 'admin-expandable-row' : ''} ${isExpanded ? 'admin-expanded-parent' : ''}`}
@@ -933,16 +938,13 @@ const ActivityManager: React.FC = () => {
                           <td style={{ fontSize: '0.82rem', maxWidth: '280px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.query}>{r.query}</td>
                           <td style={{ textAlign: 'center', fontSize: '0.82rem' }}>{getResultCount(r)}</td>
                           <td style={{ textAlign: 'right', fontSize: '0.82rem', fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-                            {r.filters?.timing?.search_duration_ms != null
-                              ? (r.filters.timing.search_duration_ms / 1000).toFixed(2) + 's' : '-'}
+                            {formatDurationSeconds(timing?.search_duration_ms)}
                           </td>
                           <td style={{ textAlign: 'right', fontSize: '0.82rem', fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-                            {r.filters?.timing?.summary_duration_ms != null
-                              ? (r.filters.timing.summary_duration_ms / 1000).toFixed(2) + 's' : '-'}
+                            {formatDurationSeconds(timing?.summary_duration_ms)}
                           </td>
                           <td style={{ textAlign: 'right', fontSize: '0.82rem', fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-                            {r.filters?.timing?.heatmap_duration_ms != null
-                              ? (r.filters.timing.heatmap_duration_ms / 1000).toFixed(2) + 's' : '-'}
+                            {formatDurationSeconds(timing?.heatmap_duration_ms)}
                           </td>
                           <td style={{ fontSize: '0.82rem', whiteSpace: 'nowrap' }}>
                             {r.llm_model || NULL_CELL}

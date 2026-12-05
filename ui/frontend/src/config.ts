@@ -2,7 +2,7 @@ import config from './config.json';
 
 // Use same-origin API path to avoid local network prompts.
 // Allow override via build-time env for multi-route deployments.
-const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || '/api';
+const API_BASE_URL = import.meta.env.REACT_APP_API_BASE_URL || '/api';
 
 const normalizeBasePath = (rawPath?: string): string => {
   if (!rawPath) return '';
@@ -13,7 +13,7 @@ const normalizeBasePath = (rawPath?: string): string => {
 };
 
 // Base path for deployments behind a URL prefix (e.g., /evidencelab)
-export const APP_BASE_PATH = normalizeBasePath(process.env.REACT_APP_BASE_PATH);
+export const APP_BASE_PATH = normalizeBasePath(import.meta.env.REACT_APP_BASE_PATH);
 
 // PDF semantic highlighting feature flag (defaults to false)
 export const PDF_SEMANTIC_HIGHLIGHTS = config.application.features.pdf_highlights;
@@ -51,7 +51,7 @@ export const HEATMAP_CELL_LIMIT = String(config.application.search.heatmap_cell_
 
 // User feedback mode — enables document reprocessing and TOC editing controls
 // Set REACT_APP_USER_FEEDBACK=1 in .env to enable (default: off)
-export const USER_FEEDBACK = process.env.REACT_APP_USER_FEEDBACK === '1';
+export const USER_FEEDBACK = import.meta.env.REACT_APP_USER_FEEDBACK === '1';
 
 // Deployment facts shown on the Privacy and Terms pages (who operates this
 // instance, where it is hosted, its public address, how to reach them). Set
@@ -60,16 +60,16 @@ export const USER_FEEDBACK = process.env.REACT_APP_USER_FEEDBACK === '1';
 // see docs/admin/customization.md. Unset values fall back to the reference
 // deployment (evidencelab.ai, Astrobagel, United States) in utils/deploymentText.
 export const DEPLOYMENT = {
-  operatorName: process.env.REACT_APP_OPERATOR_NAME || undefined,
-  operatorAddress: process.env.REACT_APP_OPERATOR_ADDRESS || undefined,
-  hostingRegion: process.env.REACT_APP_HOSTING_REGION || undefined,
-  siteUrl: process.env.REACT_APP_SITE_URL || undefined,
-  contactEmail: process.env.REACT_APP_CONTACT_EMAIL || undefined,
+  operatorName: import.meta.env.REACT_APP_OPERATOR_NAME || undefined,
+  operatorAddress: import.meta.env.REACT_APP_OPERATOR_ADDRESS || undefined,
+  hostingRegion: import.meta.env.REACT_APP_HOSTING_REGION || undefined,
+  siteUrl: import.meta.env.REACT_APP_SITE_URL || undefined,
+  contactEmail: import.meta.env.REACT_APP_CONTACT_EMAIL || undefined,
 };
 
 // Google Analytics Measurement ID (optional, set via REACT_APP_GA_MEASUREMENT_ID)
 export const GA_MEASUREMENT_ID: string | undefined =
-  process.env.REACT_APP_GA_MEASUREMENT_ID || undefined;
+  import.meta.env.REACT_APP_GA_MEASUREMENT_ID || undefined;
 
 // User module — enables authentication, user profiles, and permissions
 // Modes: off | on_passive | on_active
@@ -77,7 +77,7 @@ export const GA_MEASUREMENT_ID: string | undefined =
 //   on_passive — auth UI available, login optional (anonymous access allowed)
 //   on_active  — auth UI required, all access requires login
 // Backwards compatible: 'true' → on_active, 'false'/unset → off
-const _USER_MODULE_RAW = (process.env.REACT_APP_USER_MODULE || 'off').toLowerCase();
+const _USER_MODULE_RAW = (import.meta.env.REACT_APP_USER_MODULE || 'off').toLowerCase();
 export type UserModuleMode = 'off' | 'on_passive' | 'on_active';
 export const USER_MODULE_MODE: UserModuleMode =
   _USER_MODULE_RAW === 'true' || _USER_MODULE_RAW === 'on_active'
@@ -91,6 +91,6 @@ export const USER_MODULE = USER_MODULE_MODE !== 'off';
 // API key for authenticating UI requests to the backend.
 // Set via REACT_APP_API_KEY in .env — required for the app to function.
 export const API_KEY: string | undefined =
-  process.env.REACT_APP_API_KEY || undefined;
+  import.meta.env.REACT_APP_API_KEY || undefined;
 
 export default API_BASE_URL;

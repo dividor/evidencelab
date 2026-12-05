@@ -158,6 +158,29 @@ class TestReleaseNotes:
         with pytest.raises(ValueError, match=r"no '## \[1.6.7\] - YYYY-MM-DD' entry"):
             rt.release_notes(CHANGELOG, "v1.6.7-rc.1")
 
+    def test_release_notes_when_unreleased_section_empty_then_entry_alone(self):
+        changelog = CHANGELOG.replace(
+            "## [1.6.6]",
+            "## [Unreleased]\n\nChanges merged since the last release.\n\n## [1.6.6]",
+        )
+
+        assert rt.release_notes(changelog, "v1.6.6") == rt.release_notes(
+            CHANGELOG, "v1.6.6"
+        )
+
+    @pytest.mark.parametrize(
+        "listed", ["- Searched faster (#800)", "### Upgrade Notes", "* A change"]
+    )
+    def test_release_notes_when_unreleased_lists_changes_then_refused(self, listed):
+        changelog = CHANGELOG.replace(
+            "## [1.6.6]", f"## [Unreleased]\n\nMerged since.\n\n{listed}\n\n## [1.6.6]"
+        )
+
+        with pytest.raises(ValueError, match=r"\[Unreleased\] section still lists"):
+            rt.release_notes(changelog, "v1.6.6")
+        with pytest.raises(ValueError, match="move them into its entry"):
+            rt.release_notes(changelog, "v1.6.6-rc.1")
+
     def test_release_notes_when_heading_has_no_date_then_refused(self):
         with pytest.raises(ValueError, match="no '## \\[1.7.0\\]"):
             rt.release_notes("## [1.7.0] - Unreleased\n\nSoon.\n", "v1.7.0")

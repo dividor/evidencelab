@@ -8,20 +8,20 @@ const EXPORT = 'Export to Excel';
 
 const baseProps = {
   filterText: '',
-  onFilterTextChange: jest.fn(),
+  onFilterTextChange: vi.fn(),
   selectedCategory: null,
   chartView: 'year',
   currentPage: 1,
   pageSize: 10,
   totalCount: 333,
   loadingTable: false,
-  onRefresh: jest.fn(),
-  onClearCategory: jest.fn(),
+  onRefresh: vi.fn(),
+  onClearCategory: vi.fn(),
 };
 
 describe('DocumentsTableControls layout hooks', () => {
   test('keeps the count and buttons in one styled group after the title search', () => {
-    const { container } = render(<DocumentsTableControls {...baseProps} onExport={jest.fn()} />);
+    const { container } = render(<DocumentsTableControls {...baseProps} onExport={vi.fn()} />);
 
     const controls = container.querySelector('.table-controls') as HTMLElement;
     const search = screen.getByPlaceholderText(SEARCH_PLACEHOLDER);
@@ -42,7 +42,7 @@ describe('DocumentsTableControls layout hooks', () => {
   });
 
   test('puts the clear-category button between the search and the group', () => {
-    const onClearCategory = jest.fn();
+    const onClearCategory = vi.fn();
     const { container } = render(
       <DocumentsTableControls {...baseProps} selectedCategory="2024" onClearCategory={onClearCategory} />,
     );
@@ -58,9 +58,9 @@ describe('DocumentsTableControls layout hooks', () => {
   });
 
   test('wires the search box, refresh and export to their handlers', () => {
-    const onFilterTextChange = jest.fn();
-    const onRefresh = jest.fn();
-    const onExport = jest.fn();
+    const onFilterTextChange = vi.fn();
+    const onRefresh = vi.fn();
+    const onExport = vi.fn();
     render(
       <DocumentsTableControls
         {...baseProps}

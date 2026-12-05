@@ -9,6 +9,8 @@ also exempted ``/docsearch``.
 
 import jwt
 
+from ui.backend.auth.session_age import session_too_old
+
 JWT_ALGORITHM = "HS256"
 JWT_AUDIENCE = ["fastapi-users:auth"]
 
@@ -30,7 +32,8 @@ def is_exempt_path(path: str, prefixes: tuple[str, ...]) -> bool:
 
 def session_user_id(token: str, secret: str) -> str | None:
     """The user a session JWT signed with *secret* belongs to, or None when the
-    token is missing, forged, expired or for another audience."""
+    token is missing, forged, expired, for another audience, or from a sign-in
+    older than ``AUTH_SESSION_MAX_AGE``."""
     if not token or not secret:
         return None
     try:
@@ -38,6 +41,8 @@ def session_user_id(token: str, secret: str) -> str | None:
             token, secret, algorithms=[JWT_ALGORITHM], audience=JWT_AUDIENCE
         )
     except jwt.PyJWTError:
+        return None
+    if session_too_old(claims):
         return None
     subject = claims.get("sub")
     return subject if isinstance(subject, str) and subject else None

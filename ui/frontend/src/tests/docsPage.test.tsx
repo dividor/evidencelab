@@ -54,7 +54,7 @@ const mockDocsFetch = (articles: Record<string, string> = {}) => {
     ...articles,
   }));
 
-  const fetchDocs = jest.fn(async (input: RequestInfo | URL) => {
+  const fetchDocs = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     const path = url.slice(url.indexOf('/docs/') + '/docs/'.length);
     return {
@@ -67,17 +67,17 @@ const mockDocsFetch = (articles: Record<string, string> = {}) => {
   return fetchDocs;
 };
 
-const scrollIntoView = jest.fn();
+const scrollIntoView = vi.fn();
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/');
-  window.scrollTo = jest.fn();
+  window.scrollTo = vi.fn();
   window.HTMLElement.prototype.scrollIntoView = scrollIntoView;
   scrollIntoView.mockClear();
-  window.IntersectionObserver = jest.fn(() => ({
-    observe: jest.fn(),
-    disconnect: jest.fn(),
-  })) as unknown as typeof IntersectionObserver;
+  // A function, not an arrow function: the page calls it with `new`.
+  window.IntersectionObserver = vi.fn(function () {
+    return { observe: vi.fn(), disconnect: vi.fn() };
+  }) as unknown as typeof IntersectionObserver;
   mockDocsFetch();
 });
 
@@ -86,12 +86,12 @@ describe('DocsPage', () => {
     const header = document.createElement('header');
     header.className = 'top-bar';
     document.body.append(header);
-    const bounds = jest.spyOn(header, 'getBoundingClientRect');
+    const bounds = vi.spyOn(header, 'getBoundingClientRect');
     bounds.mockReturnValue({ height: 200 } as DOMRect);
-    const disconnect = jest.fn();
+    const disconnect = vi.fn();
     let onResize: ResizeObserverCallback | undefined;
-    const observer = { observe: jest.fn(), disconnect, unobserve: jest.fn() };
-    window.ResizeObserver = jest.fn((callback: ResizeObserverCallback) => {
+    const observer = { observe: vi.fn(), disconnect, unobserve: vi.fn() };
+    window.ResizeObserver = vi.fn(function (callback: ResizeObserverCallback) {
       onResize = callback;
       return observer;
     });

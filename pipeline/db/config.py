@@ -68,15 +68,27 @@ def _configured_data_sources() -> List[str]:
     return [conf.get("data_subdir") or key for key, conf in datasources.items()]
 
 
-def resolve_data_source(data_source: Optional[str] = None) -> str:
-    """The data source a request or job works on.
+def _data_subdir_for(name: str) -> str:
+    """The data_subdir of the data source whose display name (its key in
+    config.json) is NAME; any other name comes back unchanged."""
+    conf = load_datasources_config().get("datasources", {}).get(name)
+    if isinstance(conf, dict) and conf.get("data_subdir"):
+        return conf["data_subdir"]
+    return name
 
-    The one it names. If it names none: the deployment's only data source, or
-    with several, the one DEFAULT_DATA_SOURCE sets. With several and no setting
-    there is no right answer, so this raises rather than picking one.
+
+def resolve_data_source(data_source: Optional[str] = None) -> str:
+    """The data source a request or job works on, by the name its Postgres
+    tables and Qdrant collections use (its data_subdir).
+
+    The one it names, by data_subdir or by display name. If it names none: the
+    deployment's only data source, or with several, the one
+    DEFAULT_DATA_SOURCE sets. With several and no setting there is no right
+    answer, so this raises rather than picking one. Whether a named data
+    source exists is checked by the caller (the API's validate_data_source).
     """
     if data_source:
-        return data_source
+        return _data_subdir_for(data_source)
     configured = _configured_data_sources()
     if len(configured) == 1:
         return configured[0]

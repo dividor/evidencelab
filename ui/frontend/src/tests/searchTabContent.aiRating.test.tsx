@@ -7,25 +7,25 @@ import { DrilldownNode, SearchResult } from '../types/api';
 // Capture the props the AiSummaryPanel receives so we can assert on
 // `ratingScore`, which is what the rating star component renders from.
 let mockAiSummaryProps: Record<string, unknown> | null = null;
-jest.mock('../components/AiSummaryPanel', () => ({
+vi.mock('../components/AiSummaryPanel', () => ({
   AiSummaryPanel: (props: Record<string, unknown>) => {
     mockAiSummaryProps = props;
     return <div data-testid="ai-summary-panel" />;
   },
 }));
 
-jest.mock('../components/filters/FiltersPanel', () => ({
+vi.mock('../components/filters/FiltersPanel', () => ({
   FiltersPanel: () => <div>Filters Panel</div>,
 }));
 
-jest.mock('../components/SearchResultsList', () => ({
+vi.mock('../components/SearchResultsList', () => ({
   SearchResultsList: () => <div data-testid="results-list" />,
 }));
 
 // Capture RatingModal props so a test can fire its onSubmit and observe the
 // itemId that gets sent to submitRating.
 let mockRatingModalProps: Record<string, unknown> | null = null;
-jest.mock('../components/ratings/RatingModal', () => ({
+vi.mock('../components/ratings/RatingModal', () => ({
   __esModule: true,
   default: (props: Record<string, unknown>) => {
     mockRatingModalProps = props;
@@ -35,19 +35,19 @@ jest.mock('../components/ratings/RatingModal', () => ({
 
 // useAuth must report authenticated so SearchTabContent enables the
 // `ai_summary` ratings query and passes `isAuthenticated` down.
-jest.mock('../hooks/useAuth', () => ({
+vi.mock('../hooks/useAuth', () => ({
   useAuth: () => ({ isAuthenticated: true, user: { id: 'u-1' } }),
 }));
 
 // Controlled useRatings: return a Map with one rating for the root summary
 // (item_id=null/'') and one for a drilldown node ('dd-1'). Capture the
 // last submitRating call so we can assert the itemId argument.
-const mockSubmitRating = jest.fn(async (params: Record<string, unknown>) => ({
+const mockSubmitRating = vi.fn(async (params: Record<string, unknown>) => ({
   id: 'new-rating',
   ...params,
 }));
 
-jest.mock('../hooks/useRatings', () => {
+vi.mock('../hooks/useRatings', () => {
   const buildMap = () => {
     const map = new Map<string, Record<string, unknown>>();
     map.set('', { id: 'r-root', item_id: null, score: 5, comment: 'root review' });
@@ -60,15 +60,15 @@ jest.mock('../hooks/useRatings', () => {
       ratings: ratingType === 'ai_summary' ? buildMap() : new Map(),
       loading: false,
       submitRating: mockSubmitRating,
-      deleteRating: jest.fn(),
-      refresh: jest.fn(),
+      deleteRating: vi.fn(),
+      refresh: vi.fn(),
     }),
     default: ({ ratingType }: { ratingType: string }) => ({
       ratings: ratingType === 'ai_summary' ? buildMap() : new Map(),
       loading: false,
       submitRating: mockSubmitRating,
-      deleteRating: jest.fn(),
-      refresh: jest.fn(),
+      deleteRating: vi.fn(),
+      refresh: vi.fn(),
     }),
   };
 });
@@ -114,8 +114,8 @@ const buildTree = (currentId: string): DrilldownNode => ({
 const baseProps = {
   filtersExpanded: false,
   activeFiltersCount: 0,
-  onToggleFiltersExpanded: jest.fn(),
-  onClearFilters: jest.fn(),
+  onToggleFiltersExpanded: vi.fn(),
+  onClearFilters: vi.fn(),
   facets: null,
   selectedFilters: {},
   collapsedFilters: new Set<string>(),
@@ -123,36 +123,36 @@ const baseProps = {
   filterSearchTerms: {},
   titleSearchResults: [],
   facetSearchResults: {},
-  onRemoveFilter: jest.fn(),
-  onToggleFilter: jest.fn(),
-  onFilterSearchTermChange: jest.fn(),
-  onToggleFilterListExpansion: jest.fn(),
-  onFilterValuesChange: jest.fn(),
+  onRemoveFilter: vi.fn(),
+  onToggleFilter: vi.fn(),
+  onFilterSearchTermChange: vi.fn(),
+  onToggleFilterListExpansion: vi.fn(),
+  onFilterValuesChange: vi.fn(),
   searchDenseWeight: 0.8,
-  onSearchDenseWeightChange: jest.fn(),
+  onSearchDenseWeightChange: vi.fn(),
   keywordBoostShortQueries: true,
-  onKeywordBoostChange: jest.fn(),
+  onKeywordBoostChange: vi.fn(),
   semanticHighlighting: true,
-  onSemanticHighlightingChange: jest.fn(),
+  onSemanticHighlightingChange: vi.fn(),
   minScore: 0,
   maxScore: 1,
-  onMinScoreChange: jest.fn(),
+  onMinScoreChange: vi.fn(),
   autoMinScore: false,
-  onAutoMinScoreToggle: jest.fn(),
+  onAutoMinScoreToggle: vi.fn(),
   rerankEnabled: false,
-  onRerankToggle: jest.fn(),
+  onRerankToggle: vi.fn(),
   recencyBoostEnabled: false,
-  onRecencyBoostToggle: jest.fn(),
+  onRecencyBoostToggle: vi.fn(),
   recencyWeight: 0.15,
-  onRecencyWeightChange: jest.fn(),
+  onRecencyWeightChange: vi.fn(),
   recencyScaleDays: 365,
-  onRecencyScaleDaysChange: jest.fn(),
+  onRecencyScaleDaysChange: vi.fn(),
   minChunkSize: 100,
-  onMinChunkSizeChange: jest.fn(),
+  onMinChunkSizeChange: vi.fn(),
   sectionTypes: [] as string[],
-  onSectionTypesChange: jest.fn(),
+  onSectionTypesChange: vi.fn(),
   deduplicateEnabled: false,
-  onDeduplicateToggle: jest.fn(),
+  onDeduplicateToggle: vi.fn(),
   aiSummaryEnabled: true,
   aiSummaryCollapsed: false,
   aiSummaryExpanded: true,
@@ -166,13 +166,13 @@ const baseProps = {
   loading: false,
   query: 'test',
   selectedDoc: null,
-  onResultClick: jest.fn(),
-  onOpenPrompt: jest.fn(),
-  onClosePrompt: jest.fn(),
-  onToggleCollapsed: jest.fn(),
-  onToggleExpanded: jest.fn(),
-  onOpenMetadata: jest.fn(),
-  onLanguageChange: jest.fn(),
+  onResultClick: vi.fn(),
+  onOpenPrompt: vi.fn(),
+  onClosePrompt: vi.fn(),
+  onToggleCollapsed: vi.fn(),
+  onToggleExpanded: vi.fn(),
+  onOpenMetadata: vi.fn(),
+  onLanguageChange: vi.fn(),
   searchId: 'search-123',
 };
 
