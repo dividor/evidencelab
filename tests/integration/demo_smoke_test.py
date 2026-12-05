@@ -136,7 +136,13 @@ def check_assistant_research(combo, auth):
         for query in event["queries"]
     ]
     streams = {query["stream"] for query in searches if query.get("stream")}
-    check("Assistant runs at least two distinct research streams", len(streams) >= 2)
+    phases = [event.get("phase") for event in events if event["type"] == "phase"]
+    errors = [event.get("error") for event in events if event["type"] == "error"]
+    check(
+        "Assistant runs at least two distinct research streams",
+        len(streams) >= 2,
+        f"streams={sorted(streams)}, searches={len(searches)}, errors={errors}",
+    )
     draft, markers, citations = _cited_answer(events)
     check(
         "Assistant completes citation checking and returns a grounded answer",
@@ -145,6 +151,9 @@ def check_assistant_research(combo, auth):
         and bool(draft.strip())
         and bool(markers)
         and markers <= citations,
+        f"stream_completed={_stream_completed(events)}, phases={phases}, "
+        f"errors={errors}, cited={sorted(markers)}, "
+        f"uncited_markers={sorted(markers - citations)}, text starts: {draft[:300]!r}",
     )
 
 
@@ -167,29 +176,30 @@ def check_brief_survey(combo, auth):
 
 
 def check_brief_generation(combo, auth):
-    """Write two sections of different lengths from the demo library."""
+    """Write two sections of different lengths from the demo library.
+
+    The demo runs signed out, so there are no voice & tone profiles to write
+    with; tests/integration/test_brief_library_db.py covers them.
+    """
     cases = (
         (
             "Warning signs of collusion in bid submissions",
             150,
             "Describe warning signs in bidding. Leave digital detection to the other section.",
-            "Write in plain English for a reader who is new to procurement.",
         ),
         (
             "Digital detection of fraud in public spending",
             250,
             "Describe how digital tools detect and flag fraud. Leave bidding to the other section.",
-            "Use a formal audit voice. Use third person and attribute findings to the reports.",
         ),
     )
     outline = [{"title": heading} for heading, *_ in cases]
-    for current, (heading, target, focus, voice) in enumerate(cases):
+    for current, (heading, target, focus) in enumerate(cases):
         section = {
             "topic": "Recognising fraud risks in public procurement",
             "outline": outline,
             "current": current,
             "focus": focus,
-            "voice_instructions": voice,
         }
         _check_brief_section(combo, auth, heading, target, section)
 
@@ -212,13 +222,20 @@ def _check_brief_section(combo, auth, heading, target, section):
     length = eval_brief_length(
         {}, {"written": written, "assignment": {"target_words": target}, "words": words}
     )
+    # Say which part failed: the message used to list only the phases, so a
+    # failure with the section written did not show whether the stream ended in
+    # an error or the text held a heading.
+    extra_headings = re.findall(r"(?m)^#{1,6}\s.*$", draft)
+    errors = [event.get("error") for event in events if event["type"] == "error"]
     check(
         f"{heading} produced reviewed prose without extra headings",
         _stream_completed(events)
         and written
         and "checking_citations" in phases
-        and not re.search(r"(?m)^#{1,6}\s", draft),
-        f"phases={phases}, section_written={written}",
+        and not extra_headings,
+        f"phases={phases}, section_written={written}, "
+        f"stream_completed={_stream_completed(events)}, errors={errors}, "
+        f"extra_headings={extra_headings}, text starts: {draft[:400]!r}",
     )
     check(f"{heading} meets the Brief word target", length["passed"], length["message"])
     check(f"{heading} cites real sources", bool(markers) and markers == citations)

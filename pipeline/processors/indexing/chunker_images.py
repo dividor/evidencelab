@@ -51,7 +51,7 @@ def add_images_to_chunk_elements(
 
 
 def calculate_text_bbox_ranges(
-    elements: List[Dict[str, Any]]
+    elements: List[Dict[str, Any]],
 ) -> Dict[int, Dict[str, float]]:
     """Calculate Y-coordinate bbox ranges from text elements by page."""
     text_bbox_ranges_by_page: Dict[int, Dict[str, float]] = {}
@@ -104,7 +104,7 @@ def should_include_image(
 
 
 def filter_images_before_text(
-    chunk_elements: List[Dict[str, Any]]
+    chunk_elements: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
     """Filter out images that appear before the first text element."""
     if not chunk_elements:
@@ -138,7 +138,7 @@ def filter_images_before_text(
 
 
 def filter_table_metadata_text(
-    chunk_elements: List[Dict[str, Any]]
+    chunk_elements: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
     """Filter out table extraction metadata text that shouldn't be displayed."""
     filtered = []

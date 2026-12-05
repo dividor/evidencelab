@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
 /*
@@ -46,7 +47,7 @@ test('no app code uses setInterval: repeat a request with pollOneAtATime, anythi
 });
 
 test('the check finds a fixed timer when there is one', () => {
-  const file = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'timers-')), 'Example.tsx');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'timers-')), 'Example.tsx');
   fs.writeFileSync(file, 'const a = 1;\nconst t = setInterval(load, 2000);\n');
   expect(fixedTimers(file)).toEqual([`${path.relative(SRC, file)}:2`]);
 });

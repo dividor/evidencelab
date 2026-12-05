@@ -1,14 +1,15 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import axios from 'axios';
 
 import LogsModal from '../components/LogsModal';
 
-jest.mock('axios');
+vi.mock('axios');
 
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+const mockedAxios = axios as Mocked<typeof axios>;
 
-jest.setTimeout(20000);
+vi.setConfig({ testTimeout: 20000 });
 
 describe('LogsModal', () => {
   beforeEach(() => {
@@ -21,7 +22,7 @@ describe('LogsModal', () => {
     render(
       <LogsModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         docId="doc-1"
         docTitle="Title"
         dataSource="uneg"
@@ -41,7 +42,7 @@ describe('LogsModal', () => {
     render(
       <LogsModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         docId="doc-2"
         docTitle="Title"
         dataSource="uneg"

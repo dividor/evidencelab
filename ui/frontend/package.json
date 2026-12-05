@@ -2,98 +2,56 @@
   "name": "humanitarian-search-ui",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
-    "@dnd-kit/sortable": "^8.0.0",
+    "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@fontsource/open-sans": "^5.3.0",
     "@fontsource/poppins": "^5.3.0",
-    "ajv": "^8.20.0",
-    "ajv-keywords": "^5.1.0",
-    "axios": "^1.21.1",
-    "docx": "^9.6.1",
+    "axios": "^1.22.0",
+    "docx": "^9.16.2",
     "file-saver": "^2.0.5",
     "html2canvas": "^1.4.1",
     "pdfjs-dist": "6.5.438",
-    "plotly.js": "^2.27.0",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "react-markdown": "^9.1.0",
-    "react-plotly.js": "^2.6.0",
-    "react-scripts": "^5.0.1",
+    "plotly.js": "^4.3.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "react-plotly.js": "^4.1.0",
     "remark-gfm": "^4.0.1",
-    "typescript": "^4.9.5",
-    "xlsx-js-style": "^1.2.0",
-    "yaml": "^2.9.1"
+    "xlsx-js-style": "^1.2.0"
   },
   "scripts": {
     "copy-docs": "node scripts/copy-docs.js",
     "copy-pdfjs": "node scripts/copy-pdfjs.js",
     "prestart": "npm run copy-docs",
-    "start": "react-scripts start",
+    "start": "vite",
     "prebuild": "npm run copy-docs",
-    "build": "react-scripts build",
-    "postbuild": "npm run copy-pdfjs",
-    "test": "react-scripts test",
-    "eject": "react-scripts eject"
-  },
-  "eslintConfig": {
-    "extends": [
-      "react-app",
-      "plugin:security/recommended-legacy",
-      "plugin:sonarjs/recommended"
-    ],
-    "plugins": [
-      "security",
-      "sonarjs"
-    ],
-    "rules": {
-      "security/detect-object-injection": "warn",
-      "security/detect-non-literal-fs-filename": "warn",
-      "security/detect-eval-with-expression": "error",
-      "sonarjs/cognitive-complexity": [
-        "error",
-        20
-      ]
-    }
-  },
-  "browserslist": {
-    "production": [
-      ">0.2%",
-      "not dead",
-      "not op_mini all"
-    ],
-    "development": [
-      "last 1 chrome version",
-      "last 1 firefox version",
-      "last 1 safari version"
-    ]
+    "build": "tsc --noEmit && vite build",
+    "postbuild": "npm run copy-pdfjs && node scripts/check-build.js",
+    "lint": "eslint",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
     "@testing-library/dom": "^10.4.2",
-    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@types/file-saver": "^2.0.7",
-    "@types/node": "^25.9.9",
-    "@types/react": "^19.2.7",
-    "@types/react-dom": "^19.2.3",
-    "@typescript-eslint/parser": "^8.73.0",
-    "eslint": "^8.57.0",
-    "eslint-plugin-security": "^2.1.0",
-    "eslint-plugin-sonarjs": "^0.25.1",
-    "http-proxy-middleware": "^2.0.12"
-  },
-  "jest": {
-    "transformIgnorePatterns": [
-      "node_modules/(?!(axios|react-markdown|remark-.*|unified|bail|is-plain-obj|trough|vfile.*|unist-.*|mdast-.*|micromark.*|decode-named-character-reference|character-entities.*|character-reference-invalid|property-information|hast-util-.*|space-separated-tokens|comma-separated-tokens|ccount|escape-string-regexp|markdown-table|devlop|trim-lines|estree-util-.*|html-url-attributes|is-alphabetical|is-alphanumerical|is-decimal|is-hexadecimal|longest-streak|parse-entities|stringify-entities|zwitch|@ungap)/)"
-    ],
-    "moduleNameMapper": {
-      "^react-plotly\\.js$": "<rootDir>/src/testMocks/reactPlotly.tsx",
-      "^unist-util-visit-parents/do-not-use-color$": "unist-util-visit-parents/lib/color.node.js",
-      "^#minpath$": "<rootDir>/node_modules/vfile/lib/minpath.js",
-      "^#minproc$": "<rootDir>/node_modules/vfile/lib/minproc.js",
-      "^#minurl$": "<rootDir>/node_modules/vfile/lib/minurl.js"
-    }
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-security": "^4.2.1",
+    "eslint-plugin-sonarjs": "^4.2.3",
+    "globals": "^17.15.0",
+    "jsdom": "^31.0.1",
+    "jszip": "^3.10.2",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

@@ -41,6 +41,7 @@ import { BriefGeneratingPanel, BriefSeed } from './BriefSeed';
 import { DEFAULT_BRIEF_TITLE } from './briefTypes';
 import { useBrief, UseBriefReturn } from './useBrief';
 import { useBriefCentral } from './useBriefCentral';
+import { briefUserAccess } from './briefUserAccess';
 import './brief.css';
 import { SourceSelection } from './briefSources';
 import type { BriefSearchSettingsValues } from './briefTypes';
@@ -394,13 +395,11 @@ export const BriefTab: React.FC<BriefTabProps> = ({
   searchPageSettings,
 }) => {
   const auth = useAuth();
-  // Logged-in users get their own saved-briefs bucket; anonymous users share one.
-  const userKey = USER_MODULE && auth.user ? String(auth.user.id) : null;
-  const loggedIn = userKey != null;
-  // Logged-in users get Brief Central: server-side briefs, sharing, templates
-  // and voice & tone profiles. Anonymous users keep the localStorage flow.
+  // Logged-in users get their own saved-briefs bucket and Brief Central:
+  // server-side briefs, sharing, templates and voice & tone profiles.
+  // Anonymous users share one bucket and keep the localStorage flow.
   // Administrators (superusers) also get the All Briefs tab.
-  const isAdmin = loggedIn && !!auth.user?.is_superuser;
+  const { userKey, loggedIn, isAdmin } = briefUserAccess(USER_MODULE, auth.user);
   const central = useBriefCentral(loggedIn, isAdmin);
   const brief = useBrief({
     apiBaseUrl: API_BASE_URL,
@@ -590,7 +589,17 @@ export const BriefTab: React.FC<BriefTabProps> = ({
           instructions={brief.instructions}
           targetWords={brief.targetWords}
           hasSectionVoices={brief.sections.some((s) => !!s.voiceId)}
-          onSubmit={({ instructions, voiceId, targetWords, applyVoiceToAllSections }) => {
+          sourcesDataSource={brief.remote ? brief.sourcesDataSource : null}
+          sourceFilters={brief.sourceFilters}
+          sourceFilterInfo={brief.sourceFilterInfo}
+          onSubmit={({
+            instructions,
+            voiceId,
+            targetWords,
+            applyVoiceToAllSections,
+            sourceFilters,
+            searchSettings,
+          }) => {
             if (applyVoiceToAllSections) {
               brief.sections.forEach((s) => {
                 if (s.voiceId) brief.setSectionVoiceId(s.id, null);
@@ -599,7 +608,15 @@ export const BriefTab: React.FC<BriefTabProps> = ({
             setWorkspaceModal(null);
             // Passed explicitly: the research loop reads refs, which React
             // would not have updated from the setters by the time it starts.
-            void brief.startResearch({ instructions, voiceId, targetWords });
+            // Changed filters and settings are saved with the brief before
+            // the first section is researched: the API reads them from there.
+            void brief.startResearch({
+              instructions,
+              voiceId,
+              targetWords,
+              sourceFilters,
+              briefSettings: searchSettings,
+            });
           }}
           onClose={() => setWorkspaceModal(null)}
         />

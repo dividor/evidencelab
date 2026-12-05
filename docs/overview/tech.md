@@ -19,6 +19,7 @@ Uses [Docling](https://github.com/DS4SD/docling) for advanced document understan
 * **Post-Processing**:
   * **Hierarchy Inference**: Uses the [docling-hierarchical-pdf](https://github.com/krrome/docling-hierarchical-pdf) post-processor to reconstruct proper heading hierarchy (e.g., ensuring "1.1" is nested under "1.0") using font size and numbering heuristics.
   * **PyMuPDF TOC Fallback**: If Docling's TOC looks low quality or empty, the parser falls back to the PDF outline (bookmarks) via PyMuPDF.
+  * **Word documents**: The table of contents is built from the document's own heading styles, and each heading keeps the level its style gives it. A Word file has no pages, so every entry, like every chunk, is on page 1. Only a document with no heading styles gets a TOC built from numbered lines in its text.
   * **Superscript Identification**: Uses geometric analysis to identify unlinked superscripts (footnotes).
   * **Caption Classification**: Reclassifies headers that are actually captions to associate them correctly with images.
   * **Encoding Cleanup**: Fixes common encoding artifacts (e.g., ligatures, Unicode replacement characters).
@@ -31,6 +32,7 @@ Transforms raw parsed text into excerpts/chunks.
 * **Footnote Integration**:
   * **Detection**: Identifies inline citation markers (e.g., `^12`, `[12]`).
   * **Resolution**: Scans the entire document for the corresponding footnote definition and dynamically appends the footnote text to the chunk where it is cited. This ensures that chunks containing "See Reference 12" also contain the actual text of Reference 12 for searchability.
+  * **Nothing is lost**: A footnote that no chunk is found to cite stays in the chunk it was parsed into, so it can still be found. When a page's last footnotes end up in a short chunk of their own, that chunk is kept until they are placed, then removed once they have been copied to the chunk citing them, so the same footnote is not in search twice.
 * **Visual Enrichment**:
   * **Image Association**: Uses bounding box geometry to spatially associate extracted images with the text chunks that physically surround or reference them (e.g., a chunk containing "Figure 1" gets the actual image of Figure 1 attached).
   * **Captions**: Ensures captions are bundled with their respective images and chunks.
@@ -216,7 +218,7 @@ The authentication module is opt-in and built on [fastapi-users](https://fastapi
 * **Account lockout** — after a configurable number of consecutive failed login attempts (default 5), the account is locked for a configurable period (default 15 minutes).
 * **Rate limiting** — login, registration, and password-reset endpoints are rate-limited per IP address to mitigate brute-force and credential-stuffing attacks.
 * **Audit logging** — all security-relevant events (login success/failure, registration, password reset, account deletion) are recorded in an append-only audit log with timestamp, user, and IP address.
-* **Domain restriction** — registration can optionally be restricted to approved email domains via `AUTH_ALLOWED_EMAIL_DOMAINS`.
+* **Domain restriction** — accounts can optionally be limited to approved email domains via `AUTH_ALLOWED_EMAIL_DOMAINS`, for password registration and Google or Microsoft sign-in.
 
 ### Permissions
 

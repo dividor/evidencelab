@@ -90,6 +90,7 @@ def _session_token(secret: str = _JWT_SECRET, expires_in: int = 3600) -> str:
             "sub": "user-id",
             "aud": ["fastapi-users:auth"],
             "exp": int(time.time()) + expires_in,
+            "auth_time": int(time.time()),
         },
         secret,
         algorithm="HS256",
@@ -528,7 +529,11 @@ class TestActiveAuthMiddleware:
         from ui.backend.auth.active_auth import ActiveAuthMiddleware
 
         token = pyjwt.encode(
-            {"sub": "user-id", "aud": "fastapi-users:auth"},
+            {
+                "sub": "user-id",
+                "aud": "fastapi-users:auth",
+                "auth_time": int(time.time()),
+            },
             _JWT_SECRET,
             algorithm="HS256",
         )
@@ -586,7 +591,11 @@ class TestActiveAuthMiddleware:
         from ui.backend.auth.active_auth import ActiveAuthMiddleware
 
         token = pyjwt.encode(
-            {"sub": "user-id", "aud": "fastapi-users:auth"},
+            {
+                "sub": "user-id",
+                "aud": "fastapi-users:auth",
+                "auth_time": int(time.time()),
+            },
             _JWT_SECRET,
             algorithm="HS256",
         )
@@ -775,7 +784,12 @@ class TestBrowserKey:
             browser_key=self._BROWSER,
         )
         token = pyjwt.encode(
-            {"sub": "u", "aud": ["fastapi-users:auth"], "exp": int(time.time()) + 600},
+            {
+                "sub": "u",
+                "aud": ["fastapi-users:auth"],
+                "exp": int(time.time()) + 600,
+                "auth_time": int(time.time()),
+            },
             _JWT_SECRET,
             algorithm="HS256",
         )

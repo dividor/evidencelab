@@ -25,14 +25,14 @@ const makeResults = (n: number): SearchResult[] =>
 test('summary citations open the original passages even when reranker scores are negative', () => {
   const results = makeResults(2);
   results[0].score = -0.82;
-  const onResultClick = jest.fn();
+  const onResultClick = vi.fn();
   const { container } = render(
     <AiSummaryPanel
       enabled aiSummaryExpanded aiSummaryCollapsed={false} aiSummaryLoading={false}
       aiSummary="First finding [1]. Second finding [2]." results={results}
       aiPrompt="" showPromptModal={false} onResultClick={onResultClick}
-      onOpenPrompt={jest.fn()} onClosePrompt={jest.fn()}
-      onToggleExpanded={jest.fn()} onToggleCollapsed={jest.fn()}
+      onOpenPrompt={vi.fn()} onClosePrompt={vi.fn()}
+      onToggleExpanded={vi.fn()} onToggleCollapsed={vi.fn()}
     />,
   );
   const references = container.querySelectorAll('.ai-summary-ref-link');

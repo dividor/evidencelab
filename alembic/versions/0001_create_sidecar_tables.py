@@ -17,8 +17,7 @@ def upgrade() -> None:
     op.execute("CREATE EXTENSION IF NOT EXISTS vector")
 
     # Use raw SQL so we can use IF NOT EXISTS for idempotency
-    op.execute(
-        """
+    op.execute("""
         CREATE TABLE IF NOT EXISTS docs_uneg (
             doc_id TEXT PRIMARY KEY,
             src_doc_raw_metadata JSONB,
@@ -38,11 +37,9 @@ def upgrade() -> None:
             sys_data JSONB,
             sys_qdrant_legacy JSONB
         )
-        """
-    )
+        """)
 
-    op.execute(
-        """
+    op.execute("""
         CREATE TABLE IF NOT EXISTS chunks_uneg (
             chunk_id TEXT PRIMARY KEY,
             doc_id TEXT REFERENCES docs_uneg(doc_id) ON DELETE CASCADE,
@@ -53,8 +50,7 @@ def upgrade() -> None:
             sys_data JSONB,
             sys_qdrant_legacy JSONB
         )
-        """
-    )
+        """)
     op.execute(
         "CREATE INDEX IF NOT EXISTS ix_chunks_uneg_doc_id ON chunks_uneg (doc_id)"
     )

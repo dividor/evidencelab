@@ -20,6 +20,7 @@ Usage:
     # Actually delete
     python scripts/fixes/prune_orphaned_docs.py --source uneg --confirm
 """
+
 import argparse
 import os
 import sys
@@ -104,12 +105,10 @@ def prune_orphans(data_source: str, confirm: bool = False):
             cur.execute(f"SELECT COUNT(*) FROM {chunks_table}")
             total_chunks_before = cur.fetchone()[0]
 
-            cur.execute(
-                f"""
+            cur.execute(f"""
                 SELECT doc_id, map_title, sys_data->>'sys_filepath' as filepath
                 FROM {docs_table}
-            """
-            )
+            """)
             all_docs = cur.fetchall()
 
     print(f"  Total docs in DB:   {total_docs_before:,}")

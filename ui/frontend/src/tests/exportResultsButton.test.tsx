@@ -4,17 +4,17 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ExportResultsButton } from '../components/ExportResultsButton';
 import type { SearchResult } from '../types/api';
 
-const mockSaveAs = jest.fn();
-jest.mock('file-saver', () => ({
+const mockSaveAs = vi.fn();
+vi.mock('file-saver', () => ({
   __esModule: true,
   saveAs: (...args: unknown[]) => mockSaveAs(...args),
 }));
 
 // The docx generation itself is exercised by exportResultsToDocx.test.ts —
 // here we only care about the button's UX, so the util is mocked.
-const mockExport = jest.fn();
-const mockBuildName = jest.fn();
-jest.mock('../utils/exportResultsToDocx', () => ({
+const mockExport = vi.fn();
+const mockBuildName = vi.fn();
+vi.mock('../utils/exportResultsToDocx', () => ({
   __esModule: true,
   exportResultsToDocxBlob: (...args: unknown[]) => mockExport(...args),
   buildExportFilename: (...args: unknown[]) => mockBuildName(...args),
@@ -103,7 +103,7 @@ describe('ExportResultsButton', () => {
   });
 
   test('export_throws_then_shows_error_alert_and_re_enables_button', async () => {
-    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     mockExport.mockRejectedValue(new Error('boom'));
     render(<ExportResultsButton results={[makeResult()]} query="climate" />);
     fireEvent.click(screen.getByRole('button', { name: /export search results to word/i }));

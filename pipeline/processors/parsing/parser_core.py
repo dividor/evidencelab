@@ -4,6 +4,8 @@ import logging
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from pipeline.processors.parsing.word_footnotes import place_word_footnotes
+
 logger = logging.getLogger(__name__)
 
 
@@ -33,6 +35,8 @@ def parse_document_internal(
     assert parser._converter is not None
     result = parser._converter.convert(source=filepath)
     logger.info("  ✓ Conversion complete")
+    if file_ext == ".docx":
+        place_word_footnotes(result.document, filepath)
 
     logger.info("  Applying hierarchical postprocessor...")
     parser._apply_hierarchical_postprocessor(result, filepath)

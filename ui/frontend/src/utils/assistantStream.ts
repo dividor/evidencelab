@@ -18,6 +18,9 @@ export interface AssistantDoneData {
   threadId?: string;
   messageId?: string;
   sectionWritten?: boolean;
+  // Why a Brief section ended with no text, as a sentence from the API; unset
+  // when the section was written or the API doesn't know why.
+  sectionUnwrittenReason?: string;
   // The agent run behind this turn (the Brief stores it with a section's
   // original output, for tracing).
   runId?: string;
@@ -88,7 +91,8 @@ export interface BriefSectionPrompt {
   draft?: string;
   instruction?: string;
   published_after?: string;
-  voice_instructions?: string;
+  // The voice & tone profile; the API looks it up and refuses one the user cannot use.
+  voice_profile_id?: string;
 }
 
 // The survey run before a brief's outline; the API writes its prompt.
@@ -231,6 +235,7 @@ const handleStreamedData = (
         briefSourceFilters: streamedData.briefSourceFilters,
         briefSearchSettings: streamedData.briefSearchSettings,
         sectionWritten: streamedData.section_written,
+        sectionUnwrittenReason: streamedData.section_unwritten_reason,
         trace_url: streamedData.trace_url,
         usage: streamedData.usage,
       });

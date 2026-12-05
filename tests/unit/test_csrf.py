@@ -1,5 +1,6 @@
 """Unit tests for CSRF double-submit cookie middleware."""
 
+import secrets
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -8,6 +9,7 @@ import pytest
 from ui.backend.auth.csrf import (
     CSRF_COOKIE_NAME,
     CSRF_HEADER_NAME,
+    SESSION_COOKIE_NAME,
     CSRFMiddleware,
     _ensure_csrf_cookie,
 )
@@ -92,6 +94,42 @@ class TestCSRFMiddlewareStateMethods:
         app = _make_app()
         async with _client(app) as client:
             response = await client.post("/post-endpoint")
+        assert response.status_code == 200
+
+    @pytest.mark.asyncio
+    async def test_post_when_session_cookie_but_no_csrf_cookie_then_refused(self):
+        """A signed-in browser without the CSRF cookie is refused, so a
+        missing CSRF cookie cannot be used to skip the check."""
+        app = _make_app()
+        async with _client(app) as client:
+            client.cookies.set(SESSION_COOKIE_NAME, secrets.token_urlsafe(16))
+            response = await client.post("/post-endpoint")
+        assert response.status_code == 403
+        assert "CSRF" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_post_when_session_cookie_and_header_without_cookie_then_refused(
+        self,
+    ):
+        """A header alone is not enough: it must match a CSRF cookie."""
+        app = _make_app()
+        async with _client(app) as client:
+            client.cookies.set(SESSION_COOKIE_NAME, secrets.token_urlsafe(16))
+            response = await client.post(
+                "/post-endpoint", headers={CSRF_HEADER_NAME: secrets.token_hex(8)}
+            )
+        assert response.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_post_when_session_and_matching_csrf_then_allowed(self):
+        app = _make_app()
+        token = secrets.token_hex(16)
+        async with _client(app) as client:
+            client.cookies.set(SESSION_COOKIE_NAME, secrets.token_urlsafe(16))
+            client.cookies.set(CSRF_COOKIE_NAME, token)
+            response = await client.post(
+                "/post-endpoint", headers={CSRF_HEADER_NAME: token}
+            )
         assert response.status_code == 200
 
     @pytest.mark.asyncio

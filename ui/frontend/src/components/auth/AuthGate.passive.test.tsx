@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import axios from 'axios';
@@ -6,9 +7,9 @@ import { SIGN_IN_FAILED_MESSAGE } from './LoginModal';
 import { AuthContext } from '../../hooks/useAuth';
 import type { AuthContextValue } from '../../types/auth';
 
-// babel-jest hoists these above the imports.
-jest.mock('axios');
-jest.mock('../../config', () => ({
+// Vitest moves these above the imports.
+vi.mock('axios');
+vi.mock('../../config', () => ({
   __esModule: true,
   default: '/api',
   API_KEY: '',
@@ -16,22 +17,22 @@ jest.mock('../../config', () => ({
   USER_MODULE_MODE: 'on_passive',
 }));
 
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+const mockedAxios = axios as Mocked<typeof axios>;
 
 const signedOut: AuthContextValue = {
   user: null,
   token: null,
   isLoading: false,
   isAuthenticated: false,
-  login: jest.fn(),
-  register: jest.fn(),
-  logout: jest.fn(),
-  refreshUser: jest.fn(),
+  login: vi.fn(),
+  register: vi.fn(),
+  logout: vi.fn(),
+  refreshUser: vi.fn(),
   sessionExpired: false,
   verificationMessage: null,
-  clearVerificationMessage: jest.fn(),
+  clearVerificationMessage: vi.fn(),
   resetPasswordToken: null,
-  clearResetPasswordToken: jest.fn(),
+  clearResetPasswordToken: vi.fn(),
 };
 
 const renderGate = () =>
@@ -53,7 +54,7 @@ describe('AuthGate where signing in is optional', () => {
         microsoft_oauth_enabled: true,
       },
     });
-    global.fetch = jest.fn() as unknown as typeof fetch;
+    global.fetch = vi.fn() as unknown as typeof fetch;
   });
 
   afterEach(() => window.history.replaceState(null, '', '/'));

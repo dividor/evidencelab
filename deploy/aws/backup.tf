@@ -6,6 +6,11 @@
 #
 # The vault belongs to the deployment: removing the deployment deletes it and
 # its backups. RDS's final snapshot (unless db_skip_final_snapshot) is kept.
+#
+# With deletion_protection, the vault is not deleted while it holds backups,
+# and a governance-mode lock stops anyone deleting a backup before
+# backup_retention_days have passed. An administrator with the
+# backup:DeleteBackupVaultLockConfiguration permission can remove the lock.
 
 locals {
   backup_resources = concat(
@@ -17,7 +22,15 @@ locals {
 resource "aws_backup_vault" "main" {
   count         = var.backups_enabled ? 1 : 0
   name          = var.name
-  force_destroy = true
+  force_destroy = !var.deletion_protection
+}
+
+# Governance mode: no changeable_for_days, which would turn it into a
+# compliance-mode lock that nobody, not even AWS, can ever remove.
+resource "aws_backup_vault_lock_configuration" "main" {
+  count              = var.backups_enabled && var.deletion_protection ? 1 : 0
+  backup_vault_name  = aws_backup_vault.main[0].name
+  min_retention_days = var.backup_retention_days
 }
 
 resource "aws_backup_plan" "main" {

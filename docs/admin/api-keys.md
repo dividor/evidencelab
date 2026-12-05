@@ -33,20 +33,6 @@ openssl rand -hex 32
 
 If `API_SECRET_KEY` is not set, the API starts with a warning and all unauthenticated requests are rejected.
 
-#### Encryption Key for Admin-Managed Keys
-
-Admin-generated API keys are stored encrypted in the database. Set `KEY_ENCRYPTION_KEY` in `.env`:
-
-```bash
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-```
-
-```env
-KEY_ENCRYPTION_KEY=<output from command above>
-```
-
-This key must remain stable — rotating it requires re-encrypting existing key values in the database. If it is missing, the admin panel cannot display existing keys (they will show as unavailable).
-
 #### Admin-Generated API Key
 
 Administrators can generate an API key from the admin panel:
@@ -54,7 +40,7 @@ Administrators can generate an API key from the admin panel:
 1. Open the **Admin** panel and select the **API Keys** tab.
 2. Click **Generate** to create a new key.
 3. The full key is displayed once — click **Copy** to copy it to your clipboard.
-4. The key cannot be retrieved after leaving the page.
+4. The key cannot be retrieved after leaving the page. Evidence Lab keeps only a fingerprint of the key (its SHA-256 hash), which is enough to check a key but not to show it again. If the key is lost, regenerate it.
 
 To regenerate a key, click **Regenerate**. This revokes the current key and creates a new one. Any applications using the old key will immediately lose access.
 
@@ -103,6 +89,8 @@ When a request fails on the server, the response gives a fixed message. The deta
 | `500` | `Internal server error` | The request failed on the server. The API log has the cause. |
 | `503` | `The service is busy. Please try again in a moment.` | The request waited too long for a database connection. Try again after a short pause. [Performance & Scaling](performance-and-scaling.md#connection-pools) explains the wait and how to size the pool. |
 
+An answer that streams back piece by piece, such as an AI summary or the Research Assistant, can fail after it has started. It then ends with an error message instead of a status code. That message is either one written for you (for example, the day's AI spending limit has been reached), the busy message above, or `The answer could not be finished. Please try again.`; the cause is in the API log.
+
 ---
 
 ### Security Details
@@ -110,11 +98,10 @@ When a request fails on the server, the response gives a fixed message. The deta
 | Aspect | Implementation |
 |--------|---------------|
 | Key format | `el_` prefix + 32 bytes of `secrets.token_urlsafe` |
-| Storage | SHA-256 hash for authentication lookups; full key encrypted at rest with Fernet (AES-128-CBC + HMAC-SHA256) so admins can retrieve it from the panel |
-| Encryption key | `KEY_ENCRYPTION_KEY` env var (Fernet key) — required for admin panel to display keys. Generate with: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| Storage | Only the SHA-256 hash is stored. The full key is shown once, when it is made, and cannot be read back from the database or the admin panel. Earlier versions also stored keys encrypted so administrators could copy them later; upgrading deletes those copies, and the keys keep working. |
 | Lookup | In-memory cache of active hashes, invalidated on create/revoke |
 | Access control | Superuser-only (admin panel) |
-| Audit logging | Key creation and revocation events are logged |
+| Audit logging | Making a key (`api_key_created`) and deleting one (`api_key_deleted`) are written to the audit log, with the administrator, the address the request came from, the key's label and its displayed prefix. The key itself is never logged |
 | Cookie auth | Logged-in UI users authenticate via session cookies — no API key needed for browser use |
 
 ---

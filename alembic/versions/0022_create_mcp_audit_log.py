@@ -16,9 +16,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute(
-        text(
-            """
+    op.execute(text("""
         CREATE TABLE IF NOT EXISTS mcp_audit_log (
             id              BIGSERIAL PRIMARY KEY,
             created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -43,9 +41,7 @@ def upgrade() -> None:
         CREATE INDEX IF NOT EXISTS idx_mcp_audit_log_user_id
             ON mcp_audit_log (user_id)
             WHERE user_id IS NOT NULL;
-        """
-        )
-    )
+        """))
 
 
 def downgrade() -> None:

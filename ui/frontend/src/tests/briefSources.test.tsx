@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
@@ -11,7 +12,7 @@ import {
   toSourceFilters,
   withoutField,
 } from '../components/brief/briefSources';
-import { BriefNewModal } from '../components/brief/BriefCentralModals';
+import { BriefNewModal, BriefRegenAllModal } from '../components/brief/BriefCentralModals';
 import type { BriefSearchSettingsValues, BriefSourceFilterInfo } from '../components/brief/briefTypes';
 
 // What the dialog, its buttons and the Benin filter are called on screen.
@@ -21,11 +22,13 @@ const EDIT_FILTERS = 'Edit filters';
 const BENIN_LABEL = 'Country: Benin';
 const ALL_MATCH = '333 of 333 reports match';
 const SEARCH_TAB = 'Search settings';
+const YEAR_FIELD = 'Year Published';
+const RERANKER_ON = 'Reranker: on';
 
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
 }));
@@ -42,7 +45,7 @@ const facets = (matching: number) => ({
     ],
     title: [],
   },
-  filter_fields: { title: 'Document Title', published_year: 'Year Published', country: 'Country' },
+  filter_fields: { title: 'Document Title', published_year: YEAR_FIELD, country: 'Country' },
   range_fields: {},
   matching_documents: matching,
   total_documents: 333,
@@ -132,7 +135,7 @@ const info = (over: Partial<BriefSourceFilterInfo> = {}): BriefSourceFilterInfo 
   ...over,
 });
 
-const openDialog = (onApply = jest.fn(), onClose = jest.fn(), initial = EMPTY_SELECTION) =>
+const openDialog = (onApply = vi.fn(), onClose = vi.fn(), initial = EMPTY_SELECTION) =>
   render(
     <BriefSourcesDialog
       dataSource="wfp"
@@ -145,12 +148,12 @@ const openDialog = (onApply = jest.fn(), onClose = jest.fn(), initial = EMPTY_SE
 
 describe('brief filters dialog', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     serveFacets();
   });
 
   test('lists the library filters except the title search, and counts matching reports', async () => {
-    const onApply = jest.fn();
+    const onApply = vi.fn();
     openDialog(onApply);
     const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
     expect(await within(dialog).findByText(ALL_MATCH)).toBeInTheDocument();
@@ -163,7 +166,7 @@ describe('brief filters dialog', () => {
   });
 
   test('the settings tabs change the search and content settings that are applied', async () => {
-    const onApply = jest.fn();
+    const onApply = vi.fn();
     openDialog(onApply);
     expect(await screen.findByText(ALL_MATCH)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: SEARCH_TAB }));
@@ -180,8 +183,8 @@ describe('brief filters dialog', () => {
   });
 
   test('Escape closes the dialog without applying', async () => {
-    const onApply = jest.fn();
-    const onClose = jest.fn();
+    const onApply = vi.fn();
+    const onClose = vi.fn();
     openDialog(onApply, onClose);
     expect(await screen.findByText(ALL_MATCH)).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
@@ -190,8 +193,8 @@ describe('brief filters dialog', () => {
   });
 
   test('Clear all empties the choice, which saves as no filters', async () => {
-    const onApply = jest.fn();
-    openDialog(onApply, jest.fn(), toSelection(BENIN));
+    const onApply = vi.fn();
+    openDialog(onApply, vi.fn(), toSelection(BENIN));
     fireEvent.click(await screen.findByRole('button', { name: 'Clear all' }));
     // Clearing asks for the count again; wait for it before applying.
     expect(await screen.findByText(ALL_MATCH)).toBeInTheDocument();
@@ -200,15 +203,85 @@ describe('brief filters dialog', () => {
   });
 });
 
+describe('brief filters dialog: several values of one field', () => {
+  // The API narrows a field's values to what is ticked: with 2023 ticked it
+  // lists only 2023 under Year Published. This fake does the same.
+  const YEARS = [
+    { value: '2024', count: 42 },
+    { value: '2023', count: 50 },
+    { value: '2022', count: 30 },
+  ];
+  const narrowingFacets = (url: string) => {
+    const ticked = new URLSearchParams(url.split('?')[1]).get('published_year');
+    const years = ticked ? YEARS.filter((y) => ticked.split(',').includes(y.value)) : YEARS;
+    return {
+      ...facets(years.reduce((sum, y) => sum + y.count, 0)),
+      facets: { ...facets(0).facets, published_year: years },
+    };
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedAxios.get.mockImplementation(async (url: string) => ({ data: narrowingFacets(url) }));
+  });
+
+  test('every year stays listed after one is ticked, so several can be chosen, as on Search', async () => {
+    const onApply = vi.fn();
+    openDialog(onApply);
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    expect(await within(dialog).findByText('122 of 333 reports match')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByText(YEAR_FIELD));
+
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /2023/ }));
+    expect(await within(dialog).findByText('50 of 333 reports match')).toBeInTheDocument();
+    // The API's answer for 2023 lists only 2023; the other years must stay.
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /2022/ }));
+    expect(await within(dialog).findByText('80 of 333 reports match')).toBeInTheDocument();
+    expect(within(dialog).getByRole('checkbox', { name: /2024/ })).not.toBeChecked();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
+    expect(onApply).toHaveBeenCalledWith(
+      { version: 1, values: { published_year: ['2023', '2022'] }, ranges: {} },
+      ['Year Published: 2023, 2022'],
+      SETTINGS,
+    );
+  });
+
+  test('the lists come from one request with nothing ticked; each tick asks only for the count', async () => {
+    openDialog();
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    await within(dialog).findByText('122 of 333 reports match');
+    fireEvent.click(within(dialog).getByText(YEAR_FIELD));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /2024/ }));
+    await within(dialog).findByText('42 of 333 reports match');
+
+    const urls = mockedAxios.get.mock.calls.map(([url]) => url as string);
+    const unfiltered = urls.filter((url) => !url.includes('published_year='));
+    const ticked = urls.filter((url) => url.includes('published_year=2024'));
+    expect(unfiltered.length).toBeGreaterThanOrEqual(1);
+    expect(ticked).toHaveLength(1);
+  });
+
+  test('a library that cannot be loaded says so, and Apply stays off', async () => {
+    mockedAxios.get.mockRejectedValue(new Error('down'));
+    openDialog();
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Could not load the filters for this library.',
+    );
+    expect(within(dialog).getByRole('button', { name: APPLY })).toBeDisabled();
+  });
+});
+
 describe('brief filters on the brief page', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     serveFacets();
   });
 
   test('shows the filters and changed settings, and opens the dialog to edit them', async () => {
-    const onFiltersChange = jest.fn();
-    const onSettingsChange = jest.fn();
+    const onFiltersChange = vi.fn();
+    const onSettingsChange = vi.fn();
     render(
       <BriefSourcesLine
         dataSource="wfp"
@@ -233,7 +306,7 @@ describe('brief filters on the brief page', () => {
   });
 
   test('a field the library dropped is flagged and can be removed', () => {
-    const onFiltersChange = jest.fn();
+    const onFiltersChange = vi.fn();
     const filters = { version: 1 as const, values: { country: ['Benin'], region: ['West'] }, ranges: {} };
     render(
       <BriefSourcesLine
@@ -245,7 +318,7 @@ describe('brief filters on the brief page', () => {
         })}
         canEdit
         onFiltersChange={onFiltersChange}
-        onSettingsChange={jest.fn()}
+        onSettingsChange={vi.fn()}
       />,
     );
     expect(screen.getByRole('alert')).toHaveTextContent("Research can't run until it's fixed.");
@@ -260,8 +333,8 @@ describe('brief filters on the brief page', () => {
         filters={null}
         info={info()}
         canEdit={false}
-        onFiltersChange={jest.fn()}
-        onSettingsChange={jest.fn()}
+        onFiltersChange={vi.fn()}
+        onSettingsChange={vi.fn()}
       />,
     );
     expect(screen.getByText('All reports')).toBeInTheDocument();
@@ -275,8 +348,8 @@ describe('brief filters on the brief page', () => {
         filters={null}
         info={info({ searchSettings: null })}
         canEdit
-        onFiltersChange={jest.fn()}
-        onSettingsChange={jest.fn()}
+        onFiltersChange={vi.fn()}
+        onSettingsChange={vi.fn()}
       />,
     );
     expect(screen.queryByRole('button', { name: EDIT_FILTERS })).not.toBeInTheDocument();
@@ -285,15 +358,15 @@ describe('brief filters on the brief page', () => {
 
 describe('new brief: filters and settings', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     serveFacets();
     mockedAxios.post.mockImplementation(async (_url: string, body: unknown) => {
       const { search_settings: settings } = body as { search_settings: BriefSearchSettingsValues };
-      return { data: { labels: settings.rerank ? ['Reranker: on'] : [] } };
+      return { data: { labels: settings.rerank ? [RERANKER_ON] : [] } };
     });
   });
 
-  const openNewBrief = (onSubmit = jest.fn()) =>
+  const openNewBrief = (onSubmit = vi.fn()) =>
     render(
       <BriefNewModal
         templates={[]}
@@ -302,12 +375,12 @@ describe('new brief: filters and settings', () => {
         searchSelection={{ selected: { country: ['Benin'] }, ranges: {} }}
         searchPageSettings={SETTINGS}
         onSubmit={onSubmit}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
       />,
     );
 
   test('the field starts from the Search page and the choice goes with the new brief', async () => {
-    const onSubmit = jest.fn();
+    const onSubmit = vi.fn();
     openNewBrief(onSubmit);
     const picker = screen.getByRole('button', { name: EDIT_FILTERS });
     expect(picker).toHaveTextContent('All reports');
@@ -334,7 +407,7 @@ describe('new brief: filters and settings', () => {
     fireEvent.click(within(dialog).getByRole('checkbox', { name: /Enable Reranker/ }));
     fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent('Reranker: on'),
+      expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent(RERANKER_ON),
     );
     const [url, body] = mockedAxios.post.mock.calls[mockedAxios.post.mock.calls.length - 1];
     expect(url).toBe('/api/briefs/search-settings/describe');
@@ -348,7 +421,122 @@ describe('new brief: filters and settings', () => {
   });
 
   test('without a library (a brief kept in this browser) the field is not offered', () => {
-    render(<BriefNewModal templates={[]} voices={[]} onSubmit={jest.fn()} onClose={jest.fn()} />);
+    render(<BriefNewModal templates={[]} voices={[]} onSubmit={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: EDIT_FILTERS })).not.toBeInTheDocument();
+  });
+});
+
+describe('regenerate all sections: filters and settings', () => {
+  const REGENERATE = /Regenerate all sections/;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    serveFacets();
+    mockedAxios.post.mockImplementation(async (_url: string, body: unknown) => {
+      const { search_settings: settings } = body as { search_settings: BriefSearchSettingsValues };
+      return { data: { labels: settings.rerank ? [RERANKER_ON] : [] } };
+    });
+  });
+
+  const openRegenerate = (onSubmit = vi.fn(), over: Partial<React.ComponentProps<typeof BriefRegenAllModal>> = {}) =>
+    render(
+      <BriefRegenAllModal
+        voices={[]}
+        briefVoiceId={null}
+        instructions=""
+        targetWords={null}
+        hasSectionVoices={false}
+        sourcesDataSource="wfp"
+        sourceFilters={BENIN}
+        sourceFilterInfo={info({ labels: [BENIN_LABEL] })}
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+        {...over}
+      />,
+    );
+
+  test('the dialog shows the brief’s current filters', async () => {
+    openRegenerate();
+    const picker = screen.getByRole('button', { name: EDIT_FILTERS });
+    expect(picker).toHaveTextContent(BENIN_LABEL);
+    // Its ids are its own, so the field under the brief’s title keeps its ids.
+    expect(picker.getAttribute('aria-describedby')).toBe('bc-regen-filters-label bc-regen-filters-value');
+    await waitFor(() => expect(mockedAxios.post).toHaveBeenCalled());
+  });
+
+  test('filters changed in the dialog go with the run', async () => {
+    const onSubmit = vi.fn();
+    openRegenerate(onSubmit);
+    fireEvent.click(screen.getByRole('button', { name: EDIT_FILTERS }));
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /Benin/ })).toBeChecked());
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Benin/ }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Niger/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
+    expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent('Country: Niger');
+
+    fireEvent.click(screen.getByRole('button', { name: REGENERATE }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceFilters: { version: 1, values: { country: ['Niger'] }, ranges: {} },
+        searchSettings: { version: 1, ...SETTINGS },
+      }),
+    );
+  });
+
+  test('changed settings go with the run and show in the field in the API words', async () => {
+    const onSubmit = vi.fn();
+    openRegenerate(onSubmit);
+    fireEvent.click(screen.getByRole('button', { name: EDIT_FILTERS }));
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: APPLY })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole('tab', { name: SEARCH_TAB }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Enable Reranker/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: APPLY }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent(RERANKER_ON),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: REGENERATE }));
+    expect(onSubmit.mock.calls[0][0].searchSettings).toEqual({ version: 1, ...SETTINGS, rerank: true });
+    expect(onSubmit.mock.calls[0][0].sourceFilters).toEqual(BENIN);
+  });
+
+  test('a run that leaves the filters alone sends none, so the brief’s stay as they are', () => {
+    const onSubmit = vi.fn();
+    openRegenerate(onSubmit);
+    fireEvent.click(screen.getByRole('button', { name: REGENERATE }));
+    const submitted = onSubmit.mock.calls[0][0];
+    expect(submitted).not.toHaveProperty('sourceFilters');
+    expect(submitted).not.toHaveProperty('searchSettings');
+  });
+
+  test('closing the filters dialog without applying changes nothing', async () => {
+    const onSubmit = vi.fn();
+    openRegenerate(onSubmit);
+    fireEvent.click(screen.getByRole('button', { name: EDIT_FILTERS }));
+    const dialog = await screen.findByRole('dialog', { name: FILTERS_DIALOG });
+    await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /Benin/ })).toBeChecked());
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Benin/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: EDIT_FILTERS })).toHaveTextContent(BENIN_LABEL);
+    fireEvent.click(screen.getByRole('button', { name: REGENERATE }));
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty('sourceFilters');
+  });
+
+  test('the buttons sit in the dialog’s fixed footer, so the longer form never pushes them off a phone screen', () => {
+    openRegenerate();
+    const run = screen.getByRole('button', { name: REGENERATE });
+    expect(run.closest('.bc-modal-footer')).not.toBeNull();
+    expect(run.closest('.bc-modal-body')).toBeNull();
+    expect(run.closest('.bc-modal-pinned')).not.toBeNull();
+  });
+
+  test('a brief kept in this browser, or one whose settings the API has not sent, gets no field', () => {
+    const { unmount } = openRegenerate(vi.fn(), { sourcesDataSource: null });
+    expect(screen.queryByRole('button', { name: EDIT_FILTERS })).not.toBeInTheDocument();
+    unmount();
+    openRegenerate(vi.fn(), { sourceFilterInfo: info({ searchSettings: null }) });
     expect(screen.queryByRole('button', { name: EDIT_FILTERS })).not.toBeInTheDocument();
   });
 });

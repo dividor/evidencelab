@@ -24,16 +24,21 @@ Email/password registration works out of the box once you enable the user module
 
 ```env
 REACT_APP_USER_MODULE=on_active
-FIRST_SUPERUSER_EMAIL=admin@example.com    # Auto-creates the first admin account
-FIRST_SUPERUSER_PASSWORD=your-secure-password
+FIRST_SUPERUSER_EMAIL=admin@example.com    # This account becomes the first administrator
 ```
+
+`FIRST_SUPERUSER_EMAIL` doesn't create an account. Register that address (or sign in with Google or Microsoft as it), verify the address, and restart the API: the account is then made an administrator. An account that hasn't verified its address is not, so someone else who registers the address first can't become the administrator.
 
 **Password requirements:** minimum 8 characters, at least 1 letter and 1 digit. Passwords are hashed with bcrypt.
 
-**Domain restriction:** Optionally limit who can register:
+**Domain restriction:** Optionally limit who can have an account to people whose email address is at one of these domains:
 ```env
 AUTH_ALLOWED_EMAIL_DOMAINS=yourdomain.com,partner.org
 ```
+
+It applies to registering with a password and to every Google or Microsoft sign-in. Someone whose account is at another domain is sent back to the sign-in screen, which says their account isn't from an approved organisation; no account is made for them. The domain must match exactly: `yourdomain.com` doesn't let in `team.yourdomain.com`. Accounts made before you set it are checked too, the next time they sign in with Google or Microsoft. Leave it empty to let anyone sign up.
+
+On Microsoft, a guest in your organisation's directory signs in with their own address (for example `someone@partner.org`), so this setting refuses guests unless their domain is listed. To control exactly which people in your directory can sign in, also turn on **Assignment required** for the app in Microsoft Entra and assign the people or groups allowed.
 
 #### 2. Setting Up Google OAuth
 
@@ -59,7 +64,7 @@ OAUTH_CALLBACK_BASE_URL=https://yourdomain.com/api
 
    The redirect URI registered in Google must match: `{OAUTH_CALLBACK_BASE_URL}/auth/google/callback`. For local development the default (`http://localhost:8000`) is used when this variable is unset.
 
-Evidence Lab requests the `openid`, `email`, and `profile` scopes. If a user registers with email/password first and then signs in with Google using the same email, the accounts are automatically linked.
+Evidence Lab requests the `openid`, `email`, and `profile` scopes. If a user registers with email/password first and then signs in with Google using the same email, the accounts are automatically linked. If that account never verified its email address, its password is replaced with a random one at that sign-in, so only Google (or Microsoft) sign-in opens it from then on: whoever registered the address may not have owned it.
 
 #### 3. Setting Up Microsoft / Azure OAuth
 
@@ -167,12 +172,32 @@ docker compose up -d api
 |---------|-------------|---------------|
 | **Account lockout** | Locks accounts after repeated failed logins | `AUTH_MAX_LOGIN_ATTEMPTS=5`, `AUTH_LOCKOUT_DURATION=900` (15 min) |
 | **Rate limiting** | Throttles login, registration, and reset endpoints per IP | Built-in, no configuration needed |
-| **Audit logging** | Records all security events (login, logout, password changes) in an append-only log | Automatic |
+| **Audit logging** | Records sign-ins, failed sign-ins, registrations and password resets, and what administrators change or download (below), in the `audit_log` database table | Automatic |
 | **CSRF protection** | Double-submit cookie pattern prevents cross-site request forgery | Automatic |
 | **Cookie-based sessions** | httpOnly, secure, SameSite cookies — no tokens in localStorage | Automatic |
+| **Session limit** | Signs the person out this long after they signed in, however active they are, so a session can't be kept alive for ever. They sign in again, which with Google or Microsoft is usually one click. `0` turns the limit off. When a site starts using the limit, everyone signs in once more | `AUTH_SESSION_MAX_AGE=43200` (12 hours) |
+| **Switching an account off** | Ends that person's sessions at once: their next request is refused, in the web app, MCP and A2A, and the web app shows the sign-in screen | Admin > Users |
 | **Inactivity timeout** | Signs the person out after this long without activity in any of the browser's Evidence Lab tabs, so a tab left in the background never signs out a tab in use. A sign-out or timeout in one tab signs out every tab at once. To share activity, the tabs keep only times in the browser's localStorage, nothing about the person | `AUTH_IDLE_TIMEOUT=3600` (1 hour) |
 
 ---
+
+### What the audit log records about administrators
+
+Each entry names the administrator, the address their request came from, the time, and what changed. The table has no screen in the app; read it in the database (`audit_log`).
+
+| Event | When |
+|-------|------|
+| `user_flags_changed` | An administrator switches an account on or off, makes or stops someone being an administrator, or marks an account verified. The entry lists each flag that changed, from and to |
+| `admin_user_deleted` | An administrator deletes someone's account |
+| `group_created`, `group_deleted` | A group is created or deleted |
+| `group_updated` | A group's name, description, prompt or Group Settings change. The entry names the settings that changed, not their new values |
+| `group_member_added`, `group_member_removed` | Someone is added to or removed from a group |
+| `group_datasources_set` | A group's data-source access changes. The entry lists the data sources before and after |
+| `document_edited`, `document_toc_edited` | A document's approval or its table of contents is edited |
+| `document_reprocess_started`, `document_toc_reprocess_started` | A document, or only its table of contents, is sent back through the pipeline |
+| `activity_exported`, `ratings_exported`, `llm_usage_exported`, `brief_check_exported` | An administrator downloads the activity log, the ratings, the LLM usage report or a Brief check's workbook |
+
+Summary edits, hidden documents, API keys and administrators' copies of templates and voice profiles have their own events, described with those features.
 
 ### Managing Users
 
@@ -204,6 +229,16 @@ Superusers can edit, regenerate and bulk-regenerate document summaries on the Do
 
 Superusers get an **All Briefs (Admin)** tab in Brief Central listing every user's briefs, searchable by brief name or owner. They can open any brief read-only and copy any brief into their own Saved Briefs; they cannot edit, share or delete someone else's. When a superuser opens or copies a brief they neither own nor were sent, the audit log records a `brief_admin_viewed` or `brief_admin_copied` event with the brief, its owner, the superuser and their IP address. See [Brief](../using-evidence-lab/brief.md).
 
+### Viewing Every Template and Voice & Tone Profile
+
+Superusers also get **All Templates (Admin)** and **All Voice & Tone (Admin)** tabs in Brief Central. Each lists every user's templates or voice & tone profiles with the owner's name and email, searchable by name or owner. A superuser can copy any of them into their own library; they cannot edit, share or delete someone else's.
+
+- A template's list card shows its headings and whether each has a prompt. The headings' text and prompts are not sent to the list.
+- Copying a template also copies the voice & tone profiles it names that the superuser cannot use, so the copy works.
+- When a superuser copies a template or profile they neither own nor were given, the audit log records a `brief_template_admin_copied` or `voice_profile_admin_copied` event with the item, its owner, the superuser and their IP address.
+
+See [Brief](../using-evidence-lab/brief.md).
+
 ### Managing Groups
 
 The **Groups** tab lets you create and manage user groups. Groups control which datasets users can access and provide default search settings.
@@ -221,6 +256,16 @@ The panel has two sections:
 - **Members** — table of current members. Add members from the dropdown picker, or remove existing members.
 
 > New users are automatically added to the default group on registration.
+
+A signed-in user can use only the datasets that at least one of their groups has under **Dataset Access**. Every part of Evidence Lab applies this: search and filters, documents with their images and PDFs, statistics, the Research Assistant, Brief, and the MCP and A2A tools. Asking for any other dataset gets the message "You don't have access to this data source" (HTTP status 403). This also applies when a request names no dataset and the site falls back to its only one. A user whose groups have no datasets can't use any.
+
+These users are not limited by groups:
+
+- superusers, who can use every dataset;
+- visitors who haven't signed in, on a site where signing in is optional (`USER_MODULE=on_passive`);
+- programs that call the API with an API key and no signed-in session.
+
+A change to a group's datasets or members applies from the user's next request.
 
 ---
 
@@ -387,6 +432,6 @@ If someone belongs to several groups, the first group in alphabetical order with
 
 Users have access to a **Profile** modal (click avatar → Profile) where they can:
 
-- **Edit their name** (first name, last name)
+- **Edit their name** (first name, last name). The email address can't be changed, because it is the address the account signs in with. A password is changed with **Forgot password** on the sign-in screen, which emails a link to the account's address
 - **View their group memberships** (read-only)
 - **Delete their account** — requires typing "DELETE" to confirm. Permanently removes the account, group memberships, OAuth links, ratings, and activity logs.

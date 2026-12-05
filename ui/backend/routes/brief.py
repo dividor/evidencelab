@@ -29,6 +29,7 @@ from ui.backend.schemas import (
 from ui.backend.services import llm_service as llm_service_module
 from ui.backend.services.ai_daily_limit import require_ai_allowance
 from ui.backend.services.brief_section_prompt import brief_section_prompt_for_groups
+from ui.backend.services.brief_voices import voice_for_writing
 from ui.backend.services.data_source_access import settle_data_source
 from ui.backend.services.group_settings import user_groups
 from ui.backend.services.llm_choice import BRIEF, user_group_choice
@@ -203,6 +204,9 @@ async def revise_section(
         raise HTTPException(status_code=400, detail="instruction is too long")
     body.data_source = await settle_data_source(body.data_source, user, session)
     _validate_data_source(body.data_source)
+    voice = await voice_for_writing(
+        session, user, body.voice_profile_id, page_text=body.voice_instructions
+    )
 
     model_key = await _brief_model_key(body.model, body.data_source, user, session)
     if not model_key:
@@ -225,7 +229,7 @@ async def revise_section(
             content=content,
             instruction=instruction,
             model_key=model_key,
-            voice_instructions=(body.voice_instructions or "").strip() or None,
+            voice_instructions=(voice or "").strip() or None,
             introduces_sub_sections=body.introduces_sub_sections,
         )
         _record_brief_usage(usage, instruction, body, user)

@@ -1,9 +1,10 @@
+import type { Mocked } from 'vitest';
 import axios from 'axios';
 import { withDocumentYears } from '../utils/briefExportYears';
 import type { SearchResult } from '../types/api';
 
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
 const result = (over: Partial<SearchResult>): SearchResult =>
   ({
@@ -54,7 +55,7 @@ describe('withDocumentYears', () => {
   });
 
   test('a failed lookup leaves that document without a year, warns, and keeps the others', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     mockedAxios.get.mockImplementation(async (url: string) => {
       if (url.endsWith('/document/d9')) throw new Error('Request failed with status code 500');
       return { data: { published_year: '2020' } };

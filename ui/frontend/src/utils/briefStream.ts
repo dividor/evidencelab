@@ -124,7 +124,7 @@ export const requestBriefRevise = async ({
   content,
   instruction,
   model,
-  voiceInstructions,
+  voiceProfileId,
   documentInstructions,
   sectionInstructions,
   targetWords,
@@ -140,7 +140,8 @@ export const requestBriefRevise = async ({
   documentInstructions?: string | null;
   sectionInstructions?: string | null;
   targetWords?: number | null;
-  voiceInstructions?: string | null;
+  // The voice & tone profile; the API looks it up and refuses one the user cannot use.
+  voiceProfileId?: string | null;
   // Sub-headings the section introduces; keeps a revision an introduction.
   introducesSubSections?: string[] | null;
   // Usage-recording context (see RequestOutlineOptions).
@@ -159,7 +160,7 @@ export const requestBriefRevise = async ({
       document_instructions: documentInstructions || undefined,
       section_instructions: sectionInstructions || undefined,
       target_words: targetWords ?? undefined,
-      voice_instructions: voiceInstructions ?? null,
+      voice_profile_id: voiceProfileId ?? null,
       introduces_sub_sections: introducesSubSections?.length ? introducesSubSections : null,
       activity_id: activityId ?? null,
       session_id: getSessionId(),
@@ -326,7 +327,10 @@ export const runDeepResearch = async ({
       },
       onDone: (data) => {
         if (data.sectionWritten === false) {
-          handlers.onError('Research did not produce a verified section.');
+          // The API says which step left the section empty, when it knows.
+          handlers.onError(
+            data.sectionUnwrittenReason || 'Research did not produce a verified section.',
+          );
           return;
         }
         handlers.onProgress(100);
@@ -372,8 +376,8 @@ export interface ResearchSectionOptions {
   existingContent?: string | null;
   instruction?: string | null;
   publishedAfterIso?: string | null;
-  // Voice & tone profile instructions applied to the section's writing.
-  voiceInstructions?: string | null;
+  // The voice & tone profile the section is written with (its id).
+  voiceProfileId?: string | null;
   // Usage-recording context (see RunDeepResearchOptions).
   activityId?: string | null;
   // Target length of the section in words (see briefLength.ts).
@@ -423,7 +427,7 @@ export const sectionPromptParts = ({
   existingContent,
   instruction,
   publishedAfterIso,
-  voiceInstructions,
+  voiceProfileId,
 }: {
   outline: BriefOutlineSection[];
   currentIndex: number;
@@ -434,7 +438,7 @@ export const sectionPromptParts = ({
   existingContent?: string | null;
   instruction?: string | null;
   publishedAfterIso?: string | null;
-  voiceInstructions?: string | null;
+  voiceProfileId?: string | null;
 }): BriefSectionPrompt => ({
   outline,
   current: currentIndex,
@@ -445,7 +449,7 @@ export const sectionPromptParts = ({
   draft: mode === 'update' ? existingContent || undefined : undefined,
   instruction: instruction || undefined,
   published_after: publishedAfterIso || undefined,
-  voice_instructions: voiceInstructions || undefined,
+  voice_profile_id: voiceProfileId || undefined,
 });
 
 /**
@@ -471,7 +475,7 @@ export const researchBriefSection = ({
   existingContent,
   instruction,
   publishedAfterIso,
-  voiceInstructions,
+  voiceProfileId,
   activityId,
   targetWords,
   introducesSubSections = null,
@@ -494,7 +498,7 @@ export const researchBriefSection = ({
       existingContent,
       instruction,
       publishedAfterIso,
-      voiceInstructions,
+      voiceProfileId,
     }),
     modelCombo,
     assistantModelConfig,

@@ -63,6 +63,7 @@ from ui.backend.services.brief_rules import (
     applying_brief_rules,
     brief_rule_on,
 )
+from ui.backend.services.brief_section_outcome import SectionWriting
 from ui.backend.services.brief_section_prompt import (
     BRIEF_SECTION_SCOPE,
     BriefSectionScope,
@@ -141,6 +142,8 @@ class ResearchState(TypedDict, total=False):
     verified_draft: str
     answer_evidence: dict[int, Passage]
     brief_focus: str | None
+    # Why a Brief section ended with no text, as the page shows it.
+    unwritten_reason: str
 
 
 _Plan = TypeVar("_Plan")
@@ -181,6 +184,8 @@ class ResearchWorkflow:
         check_citations: bool,
         citation_llm,
         brief_rules: BriefRules = ALL_ON,
+        force_tool_choice: bool = True,
+        citation_force_tool_choice: bool = True,
     ):
         if limits.searches < 1 or limits.searches_per_stream < 1:
             raise ValueError("Assistant search budgets must be at least one")
@@ -198,8 +203,13 @@ class ResearchWorkflow:
         )
         self.check_citations = check_citations
         self.brief_rules = brief_rules
+        # Whether each model may be told which tool to call: see
+        # ``supports_forced_tool_choice`` in config.json.
+        self.force_tool_choice = force_tool_choice
+        self.citation_llm = citation_llm
+        self.citation_force_tool_choice = citation_force_tool_choice
         self.citation_request: ReviewRequest = partial(
-            self._request_json, llm=citation_llm
+            self._request_json, reviewer=True
         )
         self.writer = writer
         self.limits = limits
@@ -479,16 +489,22 @@ class ResearchWorkflow:
         config: RunnableConfig,
         schema: TypeAdapter[_Plan],
         *,
-        llm=None,
+        reviewer: bool = False,
     ) -> _Plan:
+        """Ask the writing model, or with ``reviewer`` the model that checks
+        citations. A workflow without a checking model asks the writing one."""
+        reviewing = reviewer and self.citation_llm is not None
         return await request_structured_response(
-            self.llm if llm is None else llm,
+            self.citation_llm if reviewing else self.llm,
             system,
             prompt,
             history,
             config,
             schema,
             self.request,
+            force_tool_choice=(
+                self.citation_force_tool_choice if reviewing else self.force_tool_choice
+            ),
         )
 
     async def draft_answer(
@@ -505,13 +521,21 @@ class ResearchWorkflow:
                 for f in findings
                 for p in reversed(f["leading_passages"])
             }
+            writing = SectionWriting()
             section = await self._write_brief_section(
                 state,
                 config,
                 {**leading, **evidence},
                 self.brief_section,
+                writing,
             )
-            return {"draft": section or _NO_EVIDENCE, "structured_brief": True}
+            if section:
+                return {"draft": section, "structured_brief": True}
+            return {
+                "draft": _NO_EVIDENCE,
+                "structured_brief": True,
+                "unwritten_reason": writing.unwritten_reason(),
+            }
         draft = (
             await self._write(
                 state,
@@ -530,6 +554,7 @@ class ResearchWorkflow:
         config: RunnableConfig,
         evidence: dict[int, Passage],
         section: BriefSectionPrompt,
+        writing: SectionWriting,
     ) -> str:
         target = state.get("brief_target_words")
         write = partial(
@@ -543,6 +568,7 @@ class ResearchWorkflow:
             section=section,
             review_scope=self._request_json,
             target_words=target,
+            writing=writing,
         )
         prose_issues = partial(
             review_brief_prose,
@@ -578,6 +604,18 @@ class ResearchWorkflow:
             len(strip_citation_markers(result).split()),
             ", ".join(sorted(self.brief_rules.off)) or "none",
         )
+        if not result:
+            # No text of the brief is logged: the heading and the counts say
+            # which step to look at.
+            logger.warning(
+                "Brief section not written (%s): passages found=%d, kept=%d, "
+                "drafts=%d. %s",
+                section.outline[section.current].title,
+                len(writing.offered),
+                len(writing.picked),
+                writing.drafts,
+                writing.unwritten_reason(),
+            )
         return result
 
     async def _reviewed_brief_draft(
@@ -684,7 +722,12 @@ class ResearchWorkflow:
         if answer == _NO_EVIDENCE and state.get("verified_draft"):
             answer = state["verified_draft"]
         if self.brief_section is not None and answer == _NO_EVIDENCE:
-            get_stream_writer()({"type": "brief_section_unwritten"})
+            get_stream_writer()(
+                {
+                    "type": "brief_section_unwritten",
+                    "reason": state.get("unwritten_reason"),
+                }
+            )
         else:
             get_stream_writer()({"type": "token", "token": answer})
         return {"answer": answer}
@@ -760,6 +803,8 @@ def build_research_workflow(
     check_citations: bool = True,
     citation_llm=None,
     brief_rules: BriefRules = ALL_ON,
+    force_tool_choice: bool = True,
+    citation_force_tool_choice: bool = True,
 ):
     workflow = ResearchWorkflow(
         llm,
@@ -773,6 +818,8 @@ def build_research_workflow(
         check_citations,
         citation_llm,
         brief_rules,
+        force_tool_choice,
+        citation_force_tool_choice,
     )
     graph = StateGraph(ResearchState)
     graph.add_node("start", workflow.start)

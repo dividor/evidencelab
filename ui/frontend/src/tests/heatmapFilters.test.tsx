@@ -1,3 +1,4 @@
+import type { MockInstance } from 'vitest';
 import React from 'react';
 import axios from 'axios';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -8,7 +9,7 @@ import { splitFilterValues } from '../utils/filterValues';
 
 // The real FiltersPanel is rendered here: these tests exercise the side
 // filters (checkboxes, "Clear filters") that feed the heatmap's cell requests.
-jest.mock('../components/SearchResultsList', () => ({
+vi.mock('../components/SearchResultsList', () => ({
   SearchResultsList: () => <div>Search Results</div>,
 }));
 
@@ -46,7 +47,7 @@ const baseProps = {
   facetsDataSource: 'wfp',
   filtersExpanded: true,
   onToggleFiltersExpanded: noop,
-  onClearFilters: jest.fn(),
+  onClearFilters: vi.fn(),
   facets: buildFacets(),
   filters: {},
   selectedFilters: {},
@@ -114,7 +115,7 @@ const baseProps = {
   onLanguageChange: noop,
 };
 
-const cellRequestParams = (getSpy: jest.SpyInstance) =>
+const cellRequestParams = (getSpy: MockInstance) =>
   getSpy.mock.calls
     .map(([url]) => String(url))
     .filter((url) => /\/(doc)?search\?/.test(url))
@@ -150,14 +151,16 @@ const resultsWithScores = (scores: number[]) => ({
   },
 });
 
+const GIRLS_EDUCATION = 'girls education';
+
 describe('Heatmap side filters', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/heatmap');
   });
 
   test('a side-panel selection is sent with every cell request and "Clear filters" removes it', async () => {
-    const getSpy = jest.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const getSpy = vi.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
@@ -197,12 +200,12 @@ describe('Heatmap side filters', () => {
     // Run 2 (filter only): scores 0.5/0.4 → nothing above 0.74 → empty cells.
     // Run 3 (new query): same scores → cutoff recomputed (0.48) → one document.
     let scores = [0.9, 0.5, 0.1];
-    const getSpy = jest.spyOn(axios, 'get').mockImplementation((url) =>
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) =>
       /\/search\?/.test(String(url))
         ? Promise.resolve(resultsWithScores(scores))
         : Promise.resolve({ data: [] })
     );
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       const { container } = render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
@@ -229,12 +232,12 @@ describe('Heatmap side filters', () => {
   });
 
   test('the sensitivity moved by hand is kept for a filter-only re-run', async () => {
-    const getSpy = jest.spyOn(axios, 'get').mockImplementation((url) =>
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) =>
       /\/search\?/.test(String(url))
         ? Promise.resolve(resultsWithScores([0.9, 0.5, 0.1]))
         : Promise.resolve({ data: [] })
     );
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       const { container } = render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
@@ -263,8 +266,8 @@ describe('Heatmap side filters', () => {
     // Regression: the modal listed SDGs by their clean name while the axis and
     // the selection used the raw "sdg1 - SDG1 - …" value, so ticking a goal
     // appended a name that never matched and every column stayed.
-    const getSpy = jest.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const getSpy = vi.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
@@ -310,7 +313,7 @@ describe('Heatmap cell request failures', () => {
   test('a rate-limited cell is retried after Retry-After and loads without an error', async () => {
     // One 429 per cell (two cells), then success: the grid completes cleanly.
     const limitedUrls = new Set<string>();
-    const getSpy = jest.spyOn(axios, 'get').mockImplementation((url) => {
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) => {
       const key = String(url);
       if (!/\/(doc)?search\?/.test(key)) return Promise.resolve({ data: [] });
       if (!limitedUrls.has(key)) {
@@ -319,7 +322,7 @@ describe('Heatmap cell request failures', () => {
       }
       return Promise.resolve(resultsWithScores([0.9, 0.5]));
     });
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       const { container } = render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
@@ -337,13 +340,13 @@ describe('Heatmap cell request failures', () => {
   });
 
   test('a server error is not retried and the message says how many cells failed', async () => {
-    const getSpy = jest.spyOn(axios, 'get').mockImplementation((url) =>
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) =>
       /\/(doc)?search\?/.test(String(url))
         ? Promise.reject(axiosFailure(500))
         : Promise.resolve({ data: [] })
     );
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
-    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
@@ -360,13 +363,13 @@ describe('Heatmap cell request failures', () => {
   });
 
   test('cells that stay rate limited report the rate limit', async () => {
-    const getSpy = jest.spyOn(axios, 'get').mockImplementation((url) =>
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) =>
       /\/(doc)?search\?/.test(String(url))
         ? Promise.reject(axiosFailure(429, { 'retry-after': '0' }))
         : Promise.resolve({ data: [] })
     );
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
-    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());

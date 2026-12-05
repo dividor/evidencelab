@@ -5,7 +5,7 @@ import { SearchableSelect } from '../components/SearchableSelect';
 
 describe('SearchableSelect', () => {
   test('filters options and toggles selections', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     render(
       <SearchableSelect
         label="Organizations"
@@ -30,7 +30,7 @@ describe('SearchableSelect', () => {
   });
 
   test('removes and clears selected values', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     render(
       <SearchableSelect
         label="Years"

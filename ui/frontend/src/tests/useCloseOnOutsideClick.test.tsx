@@ -28,7 +28,7 @@ const Harness = ({ initiallyOpen = true, onClose }: HarnessProps) => {
 
 describe('useCloseOnOutsideClick', () => {
   it('closes on mouse-down outside the container', () => {
-    const onClose = jest.fn();
+    const onClose = vi.fn();
     render(<Harness onClose={onClose} />);
     fireEvent.mouseDown(screen.getByText('outside'));
     expect(screen.queryByText('inside')).not.toBeInTheDocument();
@@ -36,7 +36,7 @@ describe('useCloseOnOutsideClick', () => {
   });
 
   it('stays open on mouse-down inside the container', () => {
-    const onClose = jest.fn();
+    const onClose = vi.fn();
     render(<Harness onClose={onClose} />);
     fireEvent.mouseDown(screen.getByText('inside'));
     fireEvent.mouseDown(screen.getByText('trigger'));
@@ -63,7 +63,7 @@ describe('useCloseOnOutsideClick', () => {
   });
 
   it('does not listen while closed', () => {
-    const onClose = jest.fn();
+    const onClose = vi.fn();
     render(<Harness initiallyOpen={false} onClose={onClose} />);
     fireEvent.mouseDown(document.body);
     fireEvent.keyDown(document, { key: 'Escape' });
@@ -71,7 +71,7 @@ describe('useCloseOnOutsideClick', () => {
   });
 
   it('removes its listeners on unmount', () => {
-    const removeSpy = jest.spyOn(document, 'removeEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
     const { unmount } = render(<Harness />);
     unmount();
     const removed = removeSpy.mock.calls.map(([type]) => type);

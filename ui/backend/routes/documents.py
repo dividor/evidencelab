@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import unquote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from qdrant_client.http import models as qmodels
@@ -19,7 +19,9 @@ from pipeline.utilities.text_cleaning import clean_text
 from ui.backend.auth.optional_user import resolve_optional_user
 from ui.backend.schemas import DocumentMetadataUpdate, TocUpdate
 from ui.backend.services import translation_service
+from ui.backend.services.admin_audit import record_admin_change
 from ui.backend.services.ai_daily_limit import AiDailyLimitReached
+from ui.backend.services.data_source_grants import check_request_grant
 from ui.backend.services.translation_providers import (
     TranslationConfigError,
     TranslationDisabledError,
@@ -516,13 +518,16 @@ def get_document_logs(
         return {"logs": "", "error": f"Error getting logs: {str(e)}"}
 
 
-@router.put("/document/{doc_id}/toc", dependencies=_ADMIN_ONLY)
+@router.put("/document/{doc_id}/toc")
 def update_document_toc(
     doc_id: str,
     toc_update: TocUpdate,
+    request: Request,
+    background: BackgroundTasks,
     data_source: Optional[str] = Query(
         None, description="Data source (e.g., 'uneg', 'gcf')"
     ),
+    admin: Any = Depends(require_document_admin),
 ):
     """Update the toc_classified field for a document"""
     # Declared sync on purpose: the body uses the synchronous Postgres and
@@ -538,6 +543,14 @@ def update_document_toc(
         doc["sys_toc_classified"] = toc_update.toc_classified
         doc["sys_user_edited_section_types"] = True
         db.update_document(doc_id, doc)
+        background.add_task(
+            record_admin_change,
+            "document_toc_edited",
+            admin,
+            request,
+            doc_id=doc_id,
+            data_source=data_source,
+        )
 
         logger.info(f"Updated TOC for document {doc_id} (user edited)")
         return {"success": True, "message": "TOC updated successfully"}
@@ -545,13 +558,16 @@ def update_document_toc(
         raise server_error(e, "TOC update error", logger) from e
 
 
-@router.patch("/documents/{doc_id}", dependencies=_ADMIN_ONLY)
+@router.patch("/documents/{doc_id}")
 def update_document_metadata(
     doc_id: str,
     update: DocumentMetadataUpdate,
+    request: Request,
+    background: BackgroundTasks,
     data_source: Optional[str] = Query(
         None, description="Data source (e.g., 'uneg', 'gcf')"
     ),
+    admin: Any = Depends(require_document_admin),
 ):
     """
     Update arbitrary document metadata fields.
@@ -582,6 +598,15 @@ def update_document_metadata(
                     sys_fields={"sys_toc_approved": update.toc_approved},
                 )
             doc = normalize_document_payload(doc)
+            background.add_task(
+                record_admin_change,
+                "document_edited",
+                admin,
+                request,
+                doc_id=doc_id,
+                data_source=data_source,
+                changes=update.model_dump(exclude_unset=True),
+            )
             logger.info(
                 f"Updated metadata for document {doc_id}: {update.dict(exclude_unset=True)}"
             )
@@ -702,12 +727,14 @@ def _document_chunks_sync(
     return formatted_chunks, needs_translation
 
 
-@router.post("/documents/{doc_id}/reprocess-toc", dependencies=_ADMIN_ONLY)
+@router.post("/documents/{doc_id}/reprocess-toc")
 async def reprocess_document_toc(
     doc_id: str,
+    request: Request,
     data_source: Optional[str] = Query(
         None, description="Data source (e.g., 'uneg', 'gcf')"
     ),
+    admin: Any = Depends(require_document_admin),
 ):
     """Reprocess TOC classification for a document and update chunk tags.
 
@@ -723,6 +750,14 @@ async def reprocess_document_toc(
         )
         logger.info(
             f"Triggered background TOC reprocess for doc {doc_id}, task_id={task.id}"
+        )
+        await record_admin_change(
+            "document_toc_reprocess_started",
+            admin,
+            request,
+            doc_id=doc_id,
+            data_source=resolved_source,
+            task_id=task.id,
         )
 
         return {
@@ -764,12 +799,53 @@ async def get_queue_status():
         return {"error": str(e), "active": {}, "reserved": {}, "scheduled": {}}
 
 
-@router.post("/documents/{doc_id}/reprocess", dependencies=_ADMIN_ONLY)
+QUEUE_UNAVAILABLE = (
+    "The processing queue can't be reached, so the document was not queued. "
+    "Nothing about it has changed. Try again later."
+)
+
+
+def _queue_reprocess(
+    db: Any,
+    stored: Dict[str, Any],
+    doc_id: str,
+    filepath: str,
+    source: str,
+    replace_summary: bool,
+) -> Any:
+    """Mark the document queued and hand it to the pipeline worker.
+
+    Its passages stay as they are: the indexer deletes them itself just
+    before it writes the new ones, so the document stays searchable while it
+    waits, and keeps them if the job never runs or fails before indexing. If
+    the job can't be queued, the document gets back the status it had and the
+    caller gets 503.
+    """
+    reset: Dict[str, Any] = {"sys_status": "queued", "sys_error_message": None}
+    if replace_summary:
+        reset[SUMMARY_USER_SET_FIELD] = False
+    previous = {key: stored.get(key) for key in reset}
+    db.update_document(doc_id, reset)
+
+    # The Celery worker runs in the pipeline container.
+    task_module = sys.modules.get("pipeline.utilities.tasks", pipeline_tasks)
+    try:
+        return task_module.reprocess_document.delay(doc_id, filepath, source)
+    except Exception as exc:
+        db.update_document(doc_id, previous)
+        logger.exception("Reprocessing %s could not be queued", doc_id)
+        raise HTTPException(status_code=503, detail=QUEUE_UNAVAILABLE) from exc
+
+
+@router.post("/documents/{doc_id}/reprocess")
 def reprocess_document(
     doc_id: str,
+    request: Request,
+    background: BackgroundTasks,
     data_source: Optional[str] = Query(
         None, description="Data source (e.g., 'uneg', 'gcf')"
     ),
+    admin: Any = Depends(require_document_admin),
     replace_summary: bool = Query(
         False,
         description=(
@@ -781,32 +857,34 @@ def reprocess_document(
     """
     Reprocess a document through the full pipeline (parse, summarize, tag, index).
 
-    Resets status, deletes chunks, and enqueues task for pipeline worker.
+    Marks the document queued and hands it to the pipeline worker. Its
+    passages are not touched here (see _queue_reprocess).
     """
     # Declared sync on purpose: the body uses the synchronous Postgres and
     # Qdrant clients, so FastAPI runs it in the threadpool instead of
     # holding the event loop and stalling every other request.
     source = resolve_data_source(data_source)
     db = get_db_for_source(source)
-    doc = db.get_document(doc_id)
-    doc = normalize_document_payload(doc) if doc else doc
-    if not doc:
+    stored = db.get_document(doc_id)
+    if not stored:
         raise HTTPException(status_code=404, detail="Document not found")
+    doc = normalize_document_payload(stored)
 
     filepath = doc.get("filepath")
     if not filepath:
         raise HTTPException(status_code=400, detail="Document has no filepath")
 
-    # Prepare document for reprocessing
-    db.delete_document_chunks(doc_id)
-    reset: Dict[str, Any] = {"sys_status": "queued", "sys_error_message": None}
-    if replace_summary:
-        reset[SUMMARY_USER_SET_FIELD] = False
-    db.update_document(doc_id, reset)
-
-    # Enqueue task for Celery worker (runs in pipeline container)
-    task_module = sys.modules.get("pipeline.utilities.tasks", pipeline_tasks)
-    task = task_module.reprocess_document.delay(doc_id, filepath, source)
+    task = _queue_reprocess(db, stored, doc_id, filepath, source, replace_summary)
+    background.add_task(
+        record_admin_change,
+        "document_reprocess_started",
+        admin,
+        request,
+        doc_id=doc_id,
+        data_source=source,
+        replace_summary=replace_summary,
+        task_id=task.id,
+    )
 
     return {
         "success": True,
@@ -927,13 +1005,17 @@ async def serve_file(file_path: str):
         # Verify the resolved path is under the allowed base directory
         allowed_base = (app_root / "data").resolve()
         try:
-            full_path.relative_to(allowed_base)
+            relative = full_path.relative_to(allowed_base)
         except ValueError:
             # Path is not under the allowed base directory
             logger.warning(
                 f"Path traversal attempt blocked (outside data dir): {file_path}"
             )
             raise HTTPException(status_code=403, detail="Access denied")
+
+        # The first folder under data/ is the data source's storage name
+        # (data_subdir): a signed-in user sees only their groups' images.
+        check_request_grant(relative.parts[0] if relative.parts else "")
 
         # Verify file extension is allowed
         if full_path.suffix.lower() not in ALLOWED_FILE_EXTENSIONS:

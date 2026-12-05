@@ -45,6 +45,37 @@ logger = logging.getLogger(__name__)
 
 # Configuration
 PAGE_HEIGHT = 842  # Standard PDF page height in points
+# A table cell holding only a number, year, percentage or date: "2021",
+# "0,465", "45%", "2021/2", "(12)".
+_NUMBER_ONLY = re.compile(r"[\d\s.,/%()+-]+")
+# A short chunk holding one of these is kept: it is structure, not noise.
+STRUCTURAL_LABELS = {"list_item", "section_header", "caption", "table_caption"}
+# Marks a chunk kept for its footnotes: small, or made only of footnotes.
+KEPT_FOR_FOOTNOTES = "_kept_for_footnotes"
+
+
+# Item labels that hold no running text of their own.
+_NON_TEXT_LABELS = {
+    "table",
+    "picture",
+    "chart",
+    "document_index",
+    "form",
+    "key_value_region",
+}
+
+
+def _text_without_geometry(item: Any) -> bool:
+    """A text item with no bounding box, so no chunk element is built for it.
+
+    Every paragraph of a Word file is one: Word has no pages. A chunk holding
+    one can't have its text rebuilt from its elements without losing it. The
+    chunker hands its items over as plain DocItems without their text, so the
+    label says whether an item is text.
+    """
+    if str(getattr(item, "label", "")) in _NON_TEXT_LABELS:
+        return False
+    return not any(getattr(prov, "bbox", None) for prov in getattr(item, "prov", []))
 
 
 class Chunker:
@@ -150,32 +181,14 @@ class Chunker:
                     images_by_page,
                     table_images_meta,
                 )
-                if chunk_dict:
-                    # Filter out non-substantive chunks (noise)
-                    # Exclude ListItems and Headers from filtering to preserve structure
-
-                    # Check for structural content (lists, headers)
-                    has_structural_content = any(
-                        e.get("label")
-                        in ["list_item", "section_header", "caption", "table_caption"]
-                        for e in chunk_dict.get("chunk_elements", [])
-                    )
-
-                    if (
-                        len(chunk_dict["text"].strip()) < self.min_substantive_size
-                        and not has_structural_content
-                    ):
-                        logger.debug(
-                            "Skipping small chunk %s: %s chars",
-                            chunk_idx,
-                            len(chunk_dict["text"]),
-                        )
-                        continue
-
+                if chunk_dict and self._keep_until_footnotes_placed(
+                    chunk_dict, chunk_idx
+                ):
                     processed_chunks.append(chunk_dict)
 
             # Step 6: Post-process chunks to detect inline references
             processed_chunks = post_process_chunks(doc, processed_chunks)
+            processed_chunks = self._drop_emptied_footnote_chunks(processed_chunks)
 
             # Step 7: Deduplicate chunks that ended up with identical text
             # post_process_chunks can produce duplicates when footnotes are
@@ -204,6 +217,65 @@ class Chunker:
         except Exception as e:
             logger.error("Error chunking document %s: %s", json_path, e, exc_info=True)
             return []
+
+    def _is_small(self, chunk_dict: Dict[str, Any]) -> bool:
+        """A chunk is noise when it is short and holds no list, heading or caption."""
+        has_structural_content = any(
+            e.get("label") in STRUCTURAL_LABELS
+            for e in chunk_dict.get("chunk_elements", [])
+        )
+        return (
+            len(chunk_dict["text"].strip()) < self.min_substantive_size
+            and not has_structural_content
+        )
+
+    def _keep_until_footnotes_placed(
+        self, chunk_dict: Dict[str, Any], chunk_idx: int
+    ) -> bool:
+        """Drop a small chunk, unless it holds footnotes.
+
+        The chunker sometimes puts a page's last footnotes in a chunk of their
+        own, often shorter than min_substantive_size. Dropping it before
+        post_process_chunks took those footnotes out of every chunk, even
+        though the chunk that cites them would have received a copy. Such a
+        chunk is kept until the footnotes are placed. A chunk made only of
+        footnotes is marked too, whatever its size, and
+        _drop_emptied_footnote_chunks decides about both afterwards.
+        """
+        elements = chunk_dict.get("chunk_elements", [])
+        holds_footnotes = any(e.get("is_reference") for e in elements)
+        footnotes_only = bool(elements) and all(e.get("is_reference") for e in elements)
+        small = self._is_small(chunk_dict)
+        if footnotes_only or (small and holds_footnotes):
+            chunk_dict[KEPT_FOR_FOOTNOTES] = True
+            return True
+        if small:
+            logger.debug(
+                "Skipping small chunk %s: %s chars", chunk_idx, len(chunk_dict["text"])
+            )
+            return False
+        return True
+
+    def _drop_emptied_footnote_chunks(
+        self, chunks: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """Drop the marked chunks once none of their footnotes remain in them.
+
+        post_process_chunks moves a footnote into the chunk that cites it. A
+        marked chunk left without footnotes would only repeat them: its text
+        is not rebuilt from an empty element list, so it keeps the footnotes'
+        old wording. One still holding footnotes keeps them: no chunk cites
+        them, and this is the only place they are searchable.
+        """
+        kept = []
+        for chunk in chunks:
+            if chunk.pop(KEPT_FOR_FOOTNOTES, False) and not any(
+                e.get("is_reference") for e in chunk.get("chunk_elements", [])
+            ):
+                logger.debug("Dropping a chunk whose footnotes moved elsewhere")
+                continue
+            kept.append(chunk)
+        return kept
 
     def _load_document_and_metadata(self, path: Path) -> Dict[str, Any]:
         """
@@ -436,7 +508,7 @@ class Chunker:
         headings = [self._clean_text(h) for h in headings]
 
         # Assemble final chunk dictionary
-        return self._assemble_chunk_data(
+        chunk_data = self._assemble_chunk_data(
             chunk_text,
             page_nums,
             chunk_elements,
@@ -447,6 +519,8 @@ class Chunker:
             elements,
             images_by_page,
         )
+        chunk_data["elements_cover_text"] = metadata["elements_cover_text"]
+        return chunk_data
 
     def _clean_element_texts(self, elements: List[Dict[str, Any]]) -> None:
         for element in elements:
@@ -562,11 +636,14 @@ class Chunker:
         tables_list: List[Dict[str, Any]] = []
         # Track table items with their self_refs for image linking
         table_items_with_refs: List[Tuple[Any, str]] = []
+        elements_cover_text = True
 
         if hasattr(chunk, "meta") and hasattr(chunk.meta, "doc_items"):
             for item in chunk.meta.doc_items:
                 item_type = type(item).__name__
                 item_types.add(item_type)
+                if _text_without_geometry(item):
+                    elements_cover_text = False
 
                 table_dict = self._extract_table_item(item_type, item)
                 if table_dict:
@@ -592,6 +669,7 @@ class Chunker:
             "item_types": item_types,
             "tables_list": tables_list,
             "table_items_with_refs": table_items_with_refs,
+            "elements_cover_text": elements_cover_text,
         }
 
     def _extract_table_item(
@@ -770,21 +848,31 @@ class Chunker:
         return None
 
     def _table_matches_chunk(self, table_item: Any, chunk_text: str) -> bool:
+        """True when the chunk's text holds the table: at least two of the
+        table's distinctive cells, and at least half of them.
+
+        Counting any two cells, a year found in two cells or two acronyms from
+        a long list was enough, and one report's indicators table was copied
+        into 70 of its chunks.
+        """
         if not (hasattr(table_item, "data") and hasattr(table_item.data, "grid")):
             return False
-        matches = self._count_table_matches(table_item.data.grid, chunk_text)
-        return matches >= 2
+        cells = self._distinctive_cells(table_item.data.grid)
+        present = sum(1 for text in cells if text in chunk_text)
+        return present >= 2 and present * 2 >= len(cells)
 
-    def _count_table_matches(self, grid: Any, chunk_text: str) -> int:
-        matches = 0
-        for row in grid[:5]:
-            for cell in row[:3]:
-                if hasattr(cell, "text") and cell.text and len(cell.text) > 3:
-                    if cell.text in chunk_text:
-                        matches += 1
-                        if matches >= 2:
-                            return matches
-        return matches
+    def _distinctive_cells(self, grid: Any) -> Set[str]:
+        """The texts of the cells in the table's first 5 rows and 3 columns
+        that could identify it: longer than 3 characters and not just a number,
+        year or percentage. A text repeated in several cells counts once."""
+        return {
+            cell.text
+            for row in grid[:5]
+            for cell in row[:3]
+            if getattr(cell, "text", None)
+            and len(cell.text) > 3
+            and not _NUMBER_ONLY.fullmatch(cell.text)
+        }
 
     def _decorate_table_data(
         self,

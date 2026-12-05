@@ -155,6 +155,48 @@ const normalizeMatrix = (matrix: MatrixValue, caseList: Pick<TestCase, 'id'>[], 
   return { columns: matrix.columns, cases };
 };
 
+/**
+ * What the editor's fields start with: the experiment's own values when
+ * editing one, or else an empty form on the given dataset.
+ */
+export const initialEditorState = (
+  experiment?: TestExperiment | null,
+  initialDatasetId?: string | null,
+): { name: string; datasetId: string; config: ConfigDraft; matrix: MatrixValue } => ({
+  name: experiment?.name || '',
+  datasetId: experiment?.dataset_id || initialDatasetId || '',
+  config: configToDraft(experiment?.config),
+  matrix: toMatrix(experiment?.case_expectations),
+});
+
+/**
+ * Why the experiment can't be saved yet, as the message to show, or null when
+ * it can: it needs a name and a dataset, and a Brief experiment needs at least
+ * one template, each with at least one expectation.
+ */
+export const experimentDraftProblem = ({
+  name,
+  datasetId,
+  brief,
+  cases,
+  matrix,
+}: {
+  name: string;
+  datasetId: string;
+  brief: boolean;
+  cases: Array<Pick<TestCase, 'id'>>;
+  matrix: MatrixValue;
+}): string | null => {
+  if (!name.trim()) return 'Experiment name is required';
+  if (!datasetId) return 'Please select a dataset';
+  if (!brief) return null;
+  if (!cases.some(c => matrix.cases[c.id]?.active)) return 'Select at least one Brief template.';
+  if (cases.some(c => matrix.cases[c.id]?.active && !matrix.cases[c.id]?.cols.some(Boolean))) {
+    return 'Select at least one expectation for every selected Brief template.';
+  }
+  return null;
+};
+
 /* ------------------------------------------------------------------ */
 /*  Main editor                                                       */
 /* ------------------------------------------------------------------ */
@@ -168,14 +210,11 @@ const ExperimentEditor: React.FC<ExperimentEditorProps> = ({
   const isEdit = Boolean(experiment);
 
   const [datasets, setDatasets] = useState<TestDataset[]>([]);
-  const [name, setName] = useState(experiment?.name || '');
-  const [datasetId, setDatasetId] = useState<string>(
-    experiment?.dataset_id || initialDatasetId || '',
-  );
-  const [config, setConfig] = useState<ConfigDraft>(configToDraft(experiment?.config));
-  const [matrix, setMatrix] = useState<MatrixValue>(
-    toMatrix(experiment?.case_expectations),
-  );
+  const [initial] = useState(() => initialEditorState(experiment, initialDatasetId));
+  const [name, setName] = useState(initial.name);
+  const [datasetId, setDatasetId] = useState<string>(initial.datasetId);
+  const [config, setConfig] = useState<ConfigDraft>(initial.config);
+  const [matrix, setMatrix] = useState<MatrixValue>(initial.matrix);
 
   const [cases, setCases] = useState<Pick<TestCase, 'id' | 'input'>[]>([]);
   const [modelCombos, setModelCombos] = useState<string[]>([]);
@@ -299,20 +338,9 @@ const ExperimentEditor: React.FC<ExperimentEditorProps> = ({
 
   // Save the draft (POST for new, PUT for existing). Returns the experiment id.
   const save = async (): Promise<string | null> => {
-    if (!name.trim()) {
-      setError('Experiment name is required');
-      return null;
-    }
-    if (!datasetId) {
-      setError('Please select a dataset');
-      return null;
-    }
-    if (brief && !cases.some(c => matrix.cases[c.id]?.active)) {
-      setError('Select at least one Brief template.');
-      return null;
-    }
-    if (brief && cases.some(c => matrix.cases[c.id]?.active && !matrix.cases[c.id]?.cols.some(Boolean))) {
-      setError('Select at least one expectation for every selected Brief template.');
+    const problem = experimentDraftProblem({ name, datasetId, brief, cases, matrix });
+    if (problem) {
+      setError(problem);
       return null;
     }
     setSaving(true);

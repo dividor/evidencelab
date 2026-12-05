@@ -47,6 +47,15 @@ x-config-mount: &config-mount
   bind:
     create_host_path: false
 
+# The browser sends REACT_APP_API_KEY on every API call, so anyone who can open
+# the page can read it. Give it its own value, not API_SECRET_KEY: the API
+# accepts it, MCP and A2A refuse it. Leave it empty when sign-in is required.
+# It reaches the ui build as a build secret (secrets: at the end of this file),
+# which can't require a setting, so this line does: the compose file stops
+# until REACT_APP_API_KEY is set in .env, even if empty, so the choice is
+# deliberate.
+x-web-key-required: ${REACT_APP_API_KEY?Set REACT_APP_API_KEY in .env, empty when sign-in is required (see docs/admin/docker-images.md)}
+
 services:
   qdrant:
     image: qdrant/qdrant:v1.18.3
@@ -195,12 +204,13 @@ services:
       additional_contexts:
         customize: ${CUSTOMIZE_ASSETS:-./customize}
         config: ${CONFIG_SRC:-.}
+      # REACT_APP_API_KEY goes in as a build secret (see x-web-key-required),
+      # and Docker doesn't look at secrets when it reuses cached steps, so the
+      # web app is always built afresh: a cached page could keep an old key.
+      no_cache: true
+      secrets:
+        - react_app_api_key
       args:
-        # The browser sends this key on every API call, so anyone who can open
-        # the page can read it. Give it its own value, not API_SECRET_KEY: the
-        # API accepts it, MCP and A2A refuse it. Leave it empty when sign-in is
-        # required. Required (may be empty) so the choice is deliberate.
-        - REACT_APP_API_KEY=${REACT_APP_API_KEY?Set REACT_APP_API_KEY in .env (see docs/admin/docker-images.md)}
         - REACT_APP_USER_MODULE=${REACT_APP_USER_MODULE:-off}
         - REACT_APP_API_BASE_URL=/api
         - REACT_APP_BASE_PATH=${REACT_APP_BASE_PATH:-}
@@ -242,3 +252,10 @@ volumes:
 networks:
   app-network:
     driver: bridge
+
+# The web interface's API key reaches the ui build as a build secret, not a
+# build argument, so it is not kept in the image's history (see
+# ui/frontend/Dockerfile.prod).
+secrets:
+  react_app_api_key:
+    environment: REACT_APP_API_KEY
