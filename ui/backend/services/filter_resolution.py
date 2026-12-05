@@ -15,6 +15,7 @@ from ui.backend.utils.facet_helpers import doc_ids_from_pg_field, doc_ids_from_p
 from ui.backend.utils.filter_helpers import (
     expand_multivalue_filters,
     normalize_language_filter,
+    parse_filter_values,
 )
 
 # Sentinel doc_id that matches no document. Used when a document-level filter
@@ -33,8 +34,7 @@ def intersect_doc_id_filter(core_filters: Dict[str, Any], doc_ids: List[str]) ->
     new_ids = {str(d) for d in doc_ids if d}
     existing = core_filters.get("doc_id")
     if existing is not None:
-        existing_ids = {d for d in str(existing).split(",") if d}
-        new_ids &= existing_ids
+        new_ids &= {str(d) for d in parse_filter_values(existing)}
     core_filters["doc_id"] = ",".join(sorted(new_ids)) if new_ids else NO_MATCH_DOC_ID
 
 
@@ -49,10 +49,10 @@ def convert_language_to_doc_ids(core_filters: Dict[str, Any], pg) -> None:
     lang = core_filters.pop("language", None)
     if not lang:
         return
-    lang_code = normalize_language_filter(lang)
-    if not lang_code:
+    lang_codes = normalize_language_filter(lang)
+    if not lang_codes:
         return
-    doc_ids = pg.fetch_doc_ids_by_language(lang_code.split(","))
+    doc_ids = pg.fetch_doc_ids_by_language(lang_codes)
     intersect_doc_id_filter(core_filters, doc_ids)
 
 
@@ -65,11 +65,10 @@ def convert_region_to_doc_ids(core_filters: Dict[str, Any], pg) -> None:
     filter (e.g. from a language filter) so document-level filters combine
     with AND.
     """
-    region = core_filters.pop("region", None)
-    if not region:
+    region_names = parse_filter_values(core_filters.pop("region", None))
+    if not region_names:
         return
-    selection = ",".join(region) if isinstance(region, list) else region
-    doc_ids = pg.fetch_doc_ids_by_region(selection)
+    doc_ids = pg.fetch_doc_ids_by_region(region_names)
     intersect_doc_id_filter(core_filters, doc_ids)
 
 
@@ -84,9 +83,8 @@ def resolve_pg_filter_fields(core_filters: Dict[str, Any], pg, source: str) -> N
     payload returns wrong/zero counts, so resolve each to its matching doc_ids
     here — the same source the facet counts come from — and AND them together.
     ``region`` is resolved the same way as in chunk search: its payload value is
-    a ``"; "``-joined string and region names contain commas, so only the
-    PostgreSQL containment lookup handles multi-region documents and
-    multi-select correctly. Qdrant-resident fields (document_type,
+    a ``"; "``-joined string, so the PostgreSQL lookup matches each document's
+    individual region names against the selected ones. Qdrant-resident fields (document_type,
     published_year, organization, country, …) are left in ``core_filters`` as
     payload filters.
     """
@@ -94,7 +92,7 @@ def resolve_pg_filter_fields(core_filters: Dict[str, Any], pg, source: str) -> N
     if language:
         intersect_doc_id_filter(
             core_filters,
-            doc_ids_from_pg_field(pg, "sys_language", str(language).split(",")),
+            doc_ids_from_pg_field(pg, "sys_language", parse_filter_values(language)),
         )
 
     convert_region_to_doc_ids(core_filters, pg)
@@ -147,12 +145,7 @@ def convert_src_fields_to_doc_ids(
         raw_key = src_field_mapping.get(core_field)
         if not raw_key:
             continue
-        selection = core_filters.pop(core_field)
-        values = (
-            selection
-            if isinstance(selection, list)
-            else [v.strip() for v in selection.split(",") if v.strip()]
-        )
+        values = parse_filter_values(core_filters.pop(core_field))
         intersect_doc_id_filter(
             core_filters, doc_ids_from_pg_jsonb(pg, raw_key, values)
         )

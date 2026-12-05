@@ -59,7 +59,7 @@ Please read our [Code of Conduct](CODE_OF_CONDUCT.md) before contributing to ens
 
 ### Prerequisites
 
-- Python 3.11 or higher
+- Python 3.12 or higher
 - Git
 - A GitHub account
 
@@ -92,7 +92,7 @@ As with most recent repositories, the code in the repo was developed with AI-ass
 
 ```bash
 # One time
-python3.11 -m venv .venv
+python3.12 -m venv .venv
 
 # Activate your virtual environment first
 source .venv/bin/activate  # On macOS/Linux

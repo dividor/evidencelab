@@ -14,6 +14,7 @@ from jinja2 import Environment, FileSystemLoader
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from ui.backend.services.agent_passages import passage_for_agent
 from utils.llm_factory import get_llm, message_text, resolve_effective_model_key
 from utils.tracing import get_trace_recorder
 
@@ -81,6 +82,22 @@ def default_summary_prompt() -> str:
     return _system_template.render()
 
 
+def _prompt_results(
+    results: List[Dict[str, Any]], max_results: int
+) -> List[Dict[str, Any]]:
+    """The top ``max_results`` results as the summary model reads them.
+
+    Each passage loses the report's own paragraph numbers ("118. "), footnote
+    markers ("[^5]") and bracketed references ("[12]"), which models cite as if
+    they were result numbers. The results passed in are not changed, so the
+    page, the References list and exports keep the report's own text.
+    """
+    return [
+        {**result, "text": passage_for_agent(result["text"])}
+        for result in results[:max_results]
+    ]
+
+
 def render_prompt(
     query: str,
     results: List[Dict[str, Any]],
@@ -99,8 +116,8 @@ def render_prompt(
     Returns:
         The fully rendered prompt text with system and user messages
     """
-    # Limit to top N results
-    top_results = results[:max_results]
+    # Limit to top N results, as the model reads them
+    top_results = _prompt_results(results, max_results)
 
     # Render prompts from templates (use override if provided)
     system_prompt = system_prompt_override or default_summary_prompt()
@@ -136,8 +153,8 @@ async def stream_ai_summary(
         ``trace_url`` when LLM tracing is active.
     """
     try:
-        # Limit to top N results
-        top_results = results[:max_results]
+        # Limit to top N results, as the model reads them
+        top_results = _prompt_results(results, max_results)
 
         # Render prompts from templates (use override if provided)
         system_prompt = system_prompt_override or default_summary_prompt()
@@ -250,8 +267,8 @@ async def generate_ai_summary_with_usage(
     when the provider reports usage.
     """
     try:
-        # Limit to top N results
-        top_results = results[:max_results]
+        # Limit to top N results, as the model reads them
+        top_results = _prompt_results(results, max_results)
 
         # Render prompts from templates (use override if provided)
         system_prompt = system_prompt_override or default_summary_prompt()

@@ -20,6 +20,8 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Search and Assistant
 
+- The AI summary on the Search page no longer cites results that don't exist. It now removes the report's own paragraph numbers, footnote markers and bibliography numbers from the passages it sends to the model, as the Assistant already does, because some models cited those numbers as result numbers. The page, the References list and exports still show the report's own text (#696).
+- The language picker on each search result and on the AI summary is at least 24 px tall, so it is easier to tap on a phone (it was 20 to 21 px) (#808).
 - The AI summary's reference list is readable on every screen. Citation numbers are at least 12 px (they came to 11.7 px), and a reference such as "9 p.28" no longer splits across two lines, where it lay under the next reference and couldn't be clicked (#802).
 - Administrators can choose the search embedding model per group in Group Settings → LLMs (#743). Cohere's Embed v4 and v3 models were added for Amazon Bedrock, with a way to add a model's vectors to an existing index in place (#741).
 - The Search AI Summary prompt can be edited and reset inline in Group Settings (#736).
@@ -28,6 +30,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - Summary citations open the right passage when the reranker gives a passage a negative score (#723).
 - Models that refuse a forced tool call, such as Sonnet 5.5 and Opus 5.5, work for the Assistant and the Brief writer (#765). The Assistant and Brief work again with the Hugging Face combo's model, whose provider had refused the reply format (#770).
 - Gemini 3.1 Flash-Lite, Gemini 4 Argon, and Haiku 4.5, Haiku 5.5 and Opus 5.5 fast on Microsoft Foundry were added to the stock `config.json` (#756).
+- Filter values that contain a comma, such as "SDG16 - Peace, Justice and Strong Institutions" or "Congo, Dem. Rep.", now filter correctly in Search, the Heatmapper and the Documents tab. Before, the value was cut in two at the comma and matched nothing, so their Heatmapper rows and columns were all zeros. When several values are sent in one filter string, a comma inside a value is written `\,` and a backslash `\\` (#677).
 
 ### Document processing
 
@@ -53,7 +56,9 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - The audit log records what administrators do: switching accounts on or off, making someone an administrator, deleting accounts, creating, editing and deleting groups, changing a group's members or Dataset Access, editing or reprocessing documents, and downloading the Activity, Ratings, LLM Usage and Brief check Excel files. Each entry names the administrator, the address the request came from and what changed (#781). The User Administration guide lists every entry under "What the audit log records about administrators".
 - Making or deleting an API key in Admin → API Keys is audited with the address the request came from, like the other administrator actions. Before, these two entries named the administrator but not the address (#800).
 - A data source can be named in API requests by the name people see (its key in `config.json`) as well as by its `data_subdir`. Both now reach the same documents; before, the display name failed with "Internal server error". A data source that doesn't exist now gets a 400 error that names it, not a 500 "Internal server error" (#796).
+- A new script, `scripts/fixes/fix_multivalue_array_literals.py`, repairs fields with several values that were stored as `{"Food systems",Gender}` by documents processed before 17 March 2026. Those values showed up combined in the filter list, and filtering on one of them missed the document. The script rewrites them as `Food systems; Gender` in the database and the search index. It only reports what it would change unless you add `--apply` (#667).
 - Reprocessing a document keeps its passages searchable until the new ones are written. Before, they were deleted the moment Reprocess was clicked, so a document whose job never ran, for example on a deployment without a pipeline worker, was left with nothing to search. If the processing queue can't be reached, the document keeps its status and the page says so (#797).
+- The estimated energy, emissions and water of AI calls on the LLM Usage tab are worked out with EcoLogits 0.12.0, through its `text_impacts` function. The function used before is deprecated in EcoLogits 0.12. EcoLogits also updated its figures for how fast five models write: Haiku 4.5, Sonnet 4.6, Sonnet 5.5, GPT-4.1 mini and Gemini 3.8 Flash. For a call that writes 1,000 output tokens, with EcoLogits' default electricity zone, their estimates change by less than 3%. Amazon Nova's ranges, which rest on some of those models, move with them. Estimates for Gemini 2.5 Flash, Gemini 2.5 Pro and the Llama models are unchanged (#810).
 
 ### AWS deployment
 
@@ -66,9 +71,10 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - CI also runs the security scans on `main` every Monday, so new advisories show up even when nothing merges (#661).
 - The web image installs Alpine's fixed openssl and BusyBox packages before its base image has them (#769, #773). Demo E2E's Azure job is reliable again (#771).
 - The README has a walkthrough and a feature gallery (#732, #748, #753).
-- Dependencies: mcp 1.30 (#698), setproctitle 1.3.8 (#699), docling-ibm-models 3.15.0 (#700), langchain-openai 1.8.5 (#701), qdrant-client 1.18 (#741), @typescript-eslint/parser 8.74.0 (#763), @types/node 25.9.12 (#764).
+- Dependencies: mcp 1.30 (#698), setproctitle 1.3.8 (#699), docling-ibm-models 3.15.0 (#700), langchain-openai 1.8.5 (#701), qdrant-client 1.18 (#741), @typescript-eslint/parser 8.74.0 (#763), @types/node 25.9.12 (#764), ecologits 0.12 (#790), python-dotenv 1.2.4 (#791), langchain-aws 1.10 (#794), numpy 2.5.5 (#697), openai 3.62.2 for the notebooks (#807), the actions setup-node 7.2.0 (#803) and code-action 1.0.292 (#804).
 - CI fails a pull request when the Python dependency scan (pip-audit), the Dockerfile check (Hadolint) or the API image scan (Trivy) finds a problem. Every current finding is fixed, and the base images are pinned to exact versions (#784).
 - The web app builds with Vite and runs its tests with Vitest, replacing Create React App, which is no longer maintained. Every web app package is up to date, its npm audit finds nothing at any severity, and CI now fails a pull request on a high or critical web app advisory. The web image builds on Node 22. CI also lints the web app and checks that the production build has no inline script, source map, inline font or `eval`, which the pages' Content-Security-Policy would block. The charts load only the chart types the app draws, which halves the page's JavaScript. On AWS, CloudFront caches and compresses the web app's built files under their new `/assets/` folder (it looked for `/static/`, where Create React App put them) (#802).
+- Evidence Lab runs on Python 3.12, up from 3.11. The image, CI and the pre-commit hooks all use it (#808).
 - The load test `scripts/performance/test_user_concurrent.py` has no built-in accounts or password. Name the test accounts with `--users` and the data source with `--data-source`, and set their shared password in the environment variable `EVIDENCELAB_TEST_PASSWORD` (#788). Use accounts made for testing, never real people's.
 
 ### Upgrade Notes
@@ -80,6 +86,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - **`AUTH_ALLOWED_EMAIL_DOMAINS` now applies to Google and Microsoft sign-in.** People whose email address is outside the listed domains can no longer sign in that way, including people who already have an account (#775).
 - **`FIRST_SUPERUSER_EMAIL` only promotes an account whose email address is verified,** and no longer marks it verified itself (#779).
 - **API clients:** `PATCH /users/me` refuses a request that includes an email address or a password, with a 422. The web app only sends names, so it isn't affected (#779).
+- **Running the pipeline on your own machine needs Python 3.12.** `scripts/pipeline/run_pipeline_host.sh` stops if its environment at `~/.venvs/evidencelab-ai` was made with an older Python. Delete that folder and run the script again to rebuild it. The pre-commit hooks also need `python3.12` (#808).
 - **AWS:** a `db_instance_class` with less than 2 GB of memory (the micro and nano classes) is refused at plan. Choose `db.t4g.small` or larger before upgrading. Resizing takes the database offline for a while (#750).
 - **AWS:** the first deploy stops and starts the Qdrant instance once, so search is down for a few minutes. It also replaces the ui and embedding tasks, so the site can fail for a minute or two. Afterwards, run the one command that makes the Redis password required. Use `deploy.sh` for this upgrade, not `terraform apply` alone. The steps are under Upgrading in the cloud deployment guide, `docs/admin/cloud-deployment.md` (#780).
 - **AWS:** after the first deploy, restart the database once, so it uses its new parameter group. The command is under Database size, settings and alerts in `docs/admin/cloud-deployment.md` (#750).
@@ -87,6 +94,9 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - **If you build the web image yourself:** it now takes the API key as a build secret, not a build argument, so the key no longer stays in the image's history. A build that still passes `--build-arg REACT_APP_API_KEY` gets a page with no key, and its requests are refused with a 401. Pass `--secret id=react_app_api_key,env=REACT_APP_API_KEY` with `REACT_APP_API_KEY` set in the environment. `docker-compose.prod.yml`, `docker-compose.hub.yml` and the three cloud `build-ui-image.sh` scripts already do this. Deployments where sign-in is required build without a key and aren't affected (#784).
 - **Admin-made API keys can't be read back.** Migration `0051_drop_stored_api_key_values` deletes the stored copies of these keys and keeps only their fingerprints. The keys keep working. Before you upgrade, make sure everyone who uses a key has its value, because Admin → API Keys can't show it afterwards. This can't be undone (#782).
 - **API clients:** `GET /api-keys/legacy`, which showed administrators the server's `API_SECRET_KEY`, is removed. A program that signs in with the session cookie, not an API key, must send the `evidencelab_csrf` cookie and a matching `X-CSRF-Token` header with every POST, PUT, PATCH and DELETE; before, it could leave both out. `/docsearch` refuses a `limit` below 1 or above `DOCSEARCH_MAX_RESULTS` (50,000 by default) with a 422 (#782).
+- **MCP and A2A agents:** a filter given as one string is now one value, even if it contains commas. Before, `"Kenya,Uganda"` meant two countries. To filter on several values, give a list, such as `["Kenya", "Uganda"]` (#677).
+- **API clients:** in a filter string with several values, `\,` is now a comma inside a value and `\\` a backslash. A client that sends a backslash inside a value must write it twice. Values without a comma or backslash are read as before (#677).
+- **If your `config.json` uses the `ecologits` setting,** check that the model it names is still in EcoLogits' list. EcoLogits 0.12.0 removed 46 older models: 40 from OpenAI, among them GPT-3.5 Turbo, GPT-4, GPT-4 Turbo, GPT-4.1 nano, o1, o3-mini and o4-mini, and 6 from Mistral. A setting that names a removed model stops the API at start-up, with a message that names the model. Choose another model for it before you upgrade. The stock `config.json` doesn't use this setting, and no model in Evidence Lab's built-in table was removed (#810).
 
 **Other changes you may notice**
 
@@ -100,6 +110,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - The web page is rebuilt from scratch on every image build, so that a changed key always reaches it. The dependency install is still cached (#784). `Dockerfile.base` and `ui/backend/Dockerfile`, which nothing built, are removed.
 - The production web build has no source maps, so the browser's developer tools show the built JavaScript, not the original source files (#782).
 - **Developing the web app:** it needs Node 22, as CI and the images use. Run the tests with `npm test`, not `npm test -- --watchAll=false`; `npx vitest` watches for changes. `npm start` runs Vite's development server on port 3000, as before, and `index.html` has moved from `public/` to `ui/frontend/`. Run `npm ci` again after pulling this change (#802).
+- Footprint estimates for AI calls made after the upgrade differ slightly from earlier ones for five models and for Amazon Nova. For a call that writes 1,000 output tokens, the change is under 3% with EcoLogits' default electricity zone. It is larger for calls that write only a few tokens, and for emissions on a very low-carbon grid (7% for Haiku 4.5 in Sweden). Calls already recorded keep their figures (#810).
 
 **Migrations, settings and dependencies**
 
@@ -109,6 +120,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - New AWS Terraform variables, listed above. Every new feature setting is off by default.
 - Python packages: docling 2.156, transformers 5, sentence-transformers 6, and newer fastembed, rapidocr, black and pytest. pillow, lxml, soupsieve, setuptools and python-docx are pinned. deep-translator is removed; the Google translation provider makes its one web call itself (#784).
 - Migration `0051_drop_stored_api_key_values` (#782). New setting `DOCSEARCH_MAX_RESULTS` (default 50000). The API no longer uses `KEY_ENCRYPTION_KEY`. Leave it set for now: the demo script, CI and the cloud templates still pass it, and a later change removes it (#782).
+- Python package: ecologits 0.12.0, up from 0.11.3 (#790). Evidence Lab now calls the functions EcoLogits 0.12 recommends (#810).
 
 ## [1.6.12] - 2026-11-27
 
