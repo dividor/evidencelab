@@ -5831,6 +5831,12 @@ li.ai-fact-active::before {
   line-height: 1.5;
 }
 
+/* The language picker on result cards and the AI summary is small text, but
+   it is still something to tap: at least 24 px tall (it was 20-21 px). */
+.result-language-selector select {
+  min-height: 24px;
+}
+
 .see-more-link {
   background: none;
   border: none;
