@@ -20,6 +20,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Search and Assistant
 
+- The AI summary on the Search page no longer cites results that don't exist. It now removes the report's own paragraph numbers, footnote markers and bibliography numbers from the passages it sends to the model, as the Assistant already does, because some models cited those numbers as result numbers. The page, the References list and exports still show the report's own text (#696).
 - The language picker on each search result and on the AI summary is at least 24 px tall, so it is easier to tap on a phone (it was 20 to 21 px) (#808).
 - The AI summary's reference list is readable on every screen. Citation numbers are at least 12 px (they came to 11.7 px), and a reference such as "9 p.28" no longer splits across two lines, where it lay under the next reference and couldn't be clicked (#802).
 - Administrators can choose the search embedding model per group in Group Settings → LLMs (#743). Cohere's Embed v4 and v3 models were added for Amazon Bedrock, with a way to add a model's vectors to an existing index in place (#741).
