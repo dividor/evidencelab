@@ -169,4 +169,19 @@ describe('Reprocessing a document whose summary was set in the app', () => {
       '/api/documents/d1/reprocess?data_source=wfp',
     ]);
   });
+
+  test('a refused reprocess shows the API message and clears the busy state', async () => {
+    const detail = "The processing queue can't be reached, so the document was not queued.";
+    (axios.post as jest.Mock).mockRejectedValue({ response: { status: 503, data: { detail } } });
+    const alert = jest.spyOn(window, 'alert').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const setReprocessingDocId = jest.fn();
+    const onRefresh = jest.fn();
+
+    await reprocessDocument({ doc: { id: 'd1' }, dataSource: 'wfp', reprocessingDocId: null, setReprocessingDocId, onRefresh });
+
+    expect(alert).toHaveBeenCalledWith(detail);
+    expect(onRefresh).not.toHaveBeenCalled();
+    expect(setReprocessingDocId.mock.calls).toEqual([['d1'], [null]]);
+  });
 });
