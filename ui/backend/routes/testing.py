@@ -77,7 +77,11 @@ from ui.backend.services.brief_template_evaluation import (
     brief_expectation_matrix,
     read_selected_templates,
 )
-from ui.backend.services.citation_check_runner import build_review_workbook
+from ui.backend.services.citation_check_runner import (
+    build_review_workbook,
+    fail_stale_checks,
+)
+from ui.backend.services.experiment_liveness import fail_stale_runs
 from ui.backend.services.test_runner import run_experiment
 from ui.backend.utils.app_limits import get_rate_limits, limiter
 
@@ -452,6 +456,10 @@ async def run_experiment_endpoint(
     if experiment.status == EXPERIMENT_RUNNING:
         raise HTTPException(status_code=409, detail="Experiment is already running")
     experiment.status = EXPERIMENT_PENDING
+    # The moment the run was asked for: until its run row exists, this is the
+    # experiment's heartbeat for the orphan sweep (``fail_stale_runs``); the
+    # run overwrites it with its own start.
+    experiment.started_at = func.now()
     await session.commit()
     await session.refresh(experiment)
     # Capture the triggering admin's id here — the request context is gone by
@@ -506,6 +514,9 @@ async def list_experiments(
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ) -> List[TestExperiment]:
+    # A run whose api copy stopped would otherwise show as running until
+    # some api copy restarts.
+    await fail_stale_runs(session)
     stmt = select(TestExperiment).order_by(TestExperiment.created_at.desc())
     if dataset_id is not None:
         stmt = stmt.where(TestExperiment.dataset_id == dataset_id)
@@ -524,6 +535,7 @@ async def get_experiment(
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ) -> TestExperimentDetail:
+    await fail_stale_runs(session)
     # Eager-load runs + their results so Pydantic's from_attributes
     # serialization does not trigger an async lazy-load outside the greenlet
     # (MissingGreenlet).
@@ -657,6 +669,9 @@ async def list_checkable_briefs(
 ) -> List[BriefCheckCandidate]:
     """Briefs the current user can check: their own, those shared with them
     and, as an admin, every other user's."""
+    # A check whose runner is gone (its api copy stopped) would otherwise
+    # show as running until some api copy restarts.
+    await fail_stale_checks(session)
     pairs = await _accessible_briefs(session, admin)
     ids = [b.id for b, _ in pairs]
     latest = await _latest_checks(session, ids)
@@ -778,8 +793,11 @@ async def get_brief_check_progress(
     """A check's status and how far it has got, without its results.
 
     The page asks for this while a check runs, and for the results
-    (``get_brief_check``) only when another section has finished.
+    (``get_brief_check``) only when another section has finished. A check
+    whose runner is gone (its api copy stopped) would otherwise show as
+    running until some api copy restarts, so the poll also fails stale ones.
     """
+    await fail_stale_checks(session)
     check = await _get_check(session, check_id, admin)
     current = await _current_version(session, check.brief_id)
     return _check_read(check, current)
