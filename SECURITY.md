@@ -80,19 +80,19 @@ The GitHub Actions workflow includes dedicated security jobs:
 | Hadolint in `security-scan`, every Dockerfile, every level down to info | Yes |
 | npm audit of the web app in `security-scan`, high and critical, dev dependencies included | Yes |
 | npm audit of the Heatmapper app in `security-scan`, high and critical | Yes |
-| Trivy on the API image in `container-scan`, high and critical that have a fixed version | Yes, when the pull request changes what goes into the image; every release and the weekly scan always scan it |
+| Trivy on the API image in `container-scan`, high and critical that have a fixed version | Yes, when the pull request changes what goes into the image; every release and the daily scan always scan it |
 
 The web app's npm audit fails on a high or critical advisory, dev dependencies included, the same level as the other scanners. It finds nothing at any severity today. It only reported until December 2026: Create React App (`react-scripts`), the build tool then, is no longer maintained and had advisories with no fixed version. The web app now builds with Vite and tests with Vitest.
 
-The API image scan skips findings that Debian has not fixed yet, because nothing in this repository can clear them. The log still lists them, and the weekly run fails as soon as a fix is published.
+The API image scan skips findings that Debian has not fixed yet, because nothing in this repository can clear them. The log still lists them, and the daily run fails as soon as a fix is published.
 
 Bandit skips no check and no file. The pre-commit hook also ignores `# nosec` comments, so a finding must be fixed in the code or the build fails. Until December 2026 Bandit skipped four checks, left out `tests/` and `alembic/`, and failed CI only on high severity. The medium findings sat in a report that nobody had to read.
 
 `tests/unit/test_ci_scanners_block.py` fails if a scanner that blocks goes back to only reporting (`|| true`, `continue-on-error`, `--exit-zero` or an exit code of 0), or if a Dockerfile is added that Hadolint doesn't check. Until December 2026 pip-audit, Hadolint, the API image scan and the web app's npm audit only reported, and their findings built up unread for months.
 
-#### Weekly scan of `main`
+#### Daily scan of `main`
 
-Otherwise the scanners run only for a pull request or a release, so a new advisory against code that hasn't changed would wait for the next one. Every Monday at 05:00 UTC CI runs again on `main` with only the security jobs: `code-quality`, `security-scan` and `container-scan`, which scans both images in full. The base images are pulled again, so their new advisories are found too. A check that would block a merge fails the run. The `scan-issue` job then opens an issue labelled `security-scan` and assigns it to the repository's owner, or adds the run to the issue already open. The next passing scan closes it. Start the same run by hand from Actions → CI → Run workflow. The unit, UI, integration and Terraform tests don't run on a schedule.
+Otherwise the scanners run only for a pull request or a release, so a new advisory against code that hasn't changed would wait for the next one. Every day at 05:00 UTC CI runs again on `main` with only the security jobs: `code-quality`, `security-scan` and `container-scan`, which scans both images in full. The base images are pulled again, so their new advisories are found too. A check that would block a merge fails the run. The `scan-issue` job then opens an issue labelled `security-scan` and assigns it to the repository's owner, or adds the run to the issue already open. The next passing scan closes it. Start the same run by hand from Actions → CI → Run workflow. The unit, UI, integration and Terraform tests don't run on a schedule.
 
 New advisories in dependencies are what Dependabot alerts are for (below). GitHub turns off a public repository's scheduled workflows after 60 days without activity, so a quiet repository needs the schedule turned on again under Actions.
 
@@ -115,7 +115,7 @@ When each image is scanned:
 
 - **Every pull request** builds and scans the web image. It takes about two minutes, and it is the only pull-request build of the production web image.
 - **The API image** takes about 13 minutes to build and scan. A pull request scans it only when it changes a file that decides what goes into the image: `Dockerfile`, `.dockerignore`, the requirements files, the Heatmapper app's packages or `.github/workflows/ci.yml`. `scripts/ci/image_inputs.py` holds that list, and a unit test fails if the Dockerfile installs a requirements file the list leaves out.
-- **Every release** (a `vX.Y.Z-rc.N` tag or a push to a `release-X.Y` branch) and the weekly scan of `main` scan both images in full.
+- **Every release** (a `vX.Y.Z-rc.N` tag or a push to a `release-X.Y` branch) and the daily scan of `main` scan both images in full.
 - **A merge to `main`** doesn't run it, because its pull request already did.
 
 #### `sbom` Job
@@ -135,7 +135,7 @@ Security jobs run in a strict dependency chain, so the quick checks pass before 
 
 `code-quality` → `security-scan` → `container-scan` → `tests` + `ui-tests` → `integration-tests`, with `sbom` after `security-scan`
 
-`integration-tests` and `sbom` run only for a release. On the weekly schedule and runs started by hand, only `code-quality`, `security-scan` and `container-scan` run.
+`integration-tests` and `sbom` run only for a release. On the daily schedule and runs started by hand, only `code-quality`, `security-scan` and `container-scan` run.
 
 Pre-commit hooks (Bandit, Gitleaks, Hadolint, detect-secrets) also run as part of the `code-quality` job, ensuring the same checks that run locally are enforced in CI.
 
@@ -159,7 +159,7 @@ Dependabot's version updates (`.github/dependabot.yml`) open PRs for newer versi
 - **Docker**: the base images in `Dockerfile` and `ui/frontend/Dockerfile*`
 - **GitHub Actions**: the pinned actions
 
-Version updates don't react to new advisories. Two repository settings do, as soon as an advisory is published, without waiting for the weekly run or a merge: **Dependabot alerts**, which flag a vulnerable pinned dependency and email the maintainers, and **Dependabot security updates**, which open the PR that fixes it. Both are under Settings → Code security and are free for public repositories. Alerts are on for this repository since 3 December 2026, and security updates since 5 December 2026.
+Version updates don't react to new advisories. Two repository settings do, as soon as an advisory is published, without waiting for the daily run or a merge: **Dependabot alerts**, which flag a vulnerable pinned dependency and email the maintainers, and **Dependabot security updates**, which open the PR that fixes it. Both are under Settings → Code security and are free for public repositories. Alerts are on for this repository since 3 December 2026, and security updates since 5 December 2026.
 
 Dependabot's pull requests run only the quick checks, like any other pull request, so they need no Dependabot secrets. The integration tests and Demo E2E, which need the API keys, run for the next release.
 

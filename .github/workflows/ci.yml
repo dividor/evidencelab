@@ -10,7 +10,7 @@ name: CI
 #   branch, runs everything above plus the release jobs: integration-tests,
 #   the full container-scan and sbom. Demo E2E (demo-e2e.yml) runs then too.
 #   Publish images adds the release's names only once these have passed.
-# - Every Monday, and by hand (Actions, CI, Run workflow): code-quality,
+# - Every day at 05:00 UTC, and by hand (Actions, CI, Run workflow): code-quality,
 #   security-scan and the full container-scan on main, with the same rules
 #   that block a pull request. A new advisory against code that hasn't changed
 #   then fails a run, and the scan-issue job opens an issue assigned to the
@@ -22,7 +22,7 @@ on:
   pull_request:
     branches: [ main, 'release-*' ]
   schedule:
-    - cron: '0 5 * * 1'
+    - cron: '0 5 * * *'
   workflow_dispatch:
 
 permissions: {}
@@ -206,7 +206,7 @@ jobs:
   # Builds and scans the production images. On a pull request (Dependabot's
   # included) the web image always, and the API image only when the pull
   # request changes what goes into it (scripts/ci/image_inputs.py); building
-  # the API image is most of this job's 13 minutes. A release, the weekly scan
+  # the API image is most of this job's 13 minutes. A release, the daily scan
   # of main and a run by hand scan both. A merge to main skips the job: its
   # pull request ran it.
   container-scan:
@@ -282,7 +282,7 @@ jobs:
       # secrets (GHSA-69fq-xp46-6x23). Use an immutable release's commit.
       # A high or critical finding in the API image that has a fixed version
       # fails the build. Findings Debian has not fixed yet are listed in the
-      # log but cannot be acted on, so they do not fail it; the weekly run
+      # log but cannot be acted on, so they do not fail it; the daily run
       # picks them up as soon as a fix is published.
       - name: Run Trivy on API image
         if: steps.inputs.outputs.api == 'true'
@@ -305,7 +305,7 @@ jobs:
           severity: 'CRITICAL,HIGH'
           exit-code: '1'
 
-  # The weekly scan of main has no pull request to block, so its result
+  # The daily scan of main has no pull request to block, so its result
   # becomes an issue someone must close: a failure opens one (or adds the run
   # to the one already open), and a pass closes it. scripts/ci/scan_issue.py.
   scan-issue:

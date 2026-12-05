@@ -1,4 +1,4 @@
-"""Tests for scripts/ci/scan_issue.py: a failed weekly scan becomes an issue."""
+"""Tests for scripts/ci/scan_issue.py: a failed daily scan becomes an issue."""
 
 import json
 import subprocess

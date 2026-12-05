@@ -1,6 +1,6 @@
-"""Turn the weekly security scan of main into an issue someone has to close.
+"""Turn the daily security scan of main into an issue someone has to close.
 
-CI's security jobs scan main again every Monday (and when run by hand). A
+CI's security jobs scan main again every day (and when run by hand). A
 failure there means a new advisory against code nobody changed, so no pull
 request shows it. Before this script, the only sign was an email to whoever
 last edited the schedule. Now:
@@ -32,7 +32,7 @@ import sys
 from typing import Callable, Optional
 
 LABEL = "security-scan"
-TITLE = "The weekly security scan of main failed"
+TITLE = "The daily security scan of main failed"
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
