@@ -271,6 +271,12 @@ const SettingsPanel: React.FC<{
   </div>
 ) : null;
 
+/** The selected group, but only once its saved settings are in the form. */
+function groupWithLoadedSettings(groups: UserGroup[], selectedGroupId: string, loadedGroupId: string) {
+  if (loadedGroupId !== selectedGroupId) return undefined;
+  return groups.find((g) => g.id === selectedGroupId);
+}
+
 function useGroupLocation(groups: UserGroup[]) {
   const { group, settings } = useAdminLocation();
   const selectedGroupId = group ?? groups.find(item => item.is_default)?.id ?? '';
@@ -293,6 +299,10 @@ const GroupSettingsManager: React.FC<{ assistantModelConfig?: SummaryModelConfig
   const [overrides, setOverrides] = useState<Set<keyof SearchSettings>>(new Set());
   // Current values for all settings (overridden or system default)
   const [values, setValues] = useState<Required<SearchSettings>>({ ...SYSTEM_DEFAULTS });
+  // The group whose saved settings are in the form. The form is shown only once
+  // this matches the selected group, so it never shows (or takes edits on) the
+  // system defaults or the previous group's values before the group's own load.
+  const [loadedGroupId, setLoadedGroupId] = useState('');
 
   // Per-group feature-tab visibility/labels (stored under search_settings.tabs).
   // `tabsOverride` off => this group doesn't constrain tabs (contributes nothing
@@ -388,6 +398,7 @@ const GroupSettingsManager: React.FC<{ assistantModelConfig?: SummaryModelConfig
     setBriefSectionPrompt(settings.briefSectionPrompt);
     setBriefCitationCheck(settings.briefCitationCheck);
     setBriefRules(settings.briefRules ?? {});
+    setLoadedGroupId(selectedGroupId);
   }, [selectedGroupId, groups]);
 
   /** Update a value and mark it as overridden. */
@@ -471,7 +482,7 @@ const GroupSettingsManager: React.FC<{ assistantModelConfig?: SummaryModelConfig
     }
   };
 
-  const selectedGroup = groups.find((g) => g.id === selectedGroupId);
+  const selectedGroup = groupWithLoadedSettings(groups, selectedGroupId, loadedGroupId);
 
   if (loading) return <WanderingSpinner label="Loading groups" />;
 

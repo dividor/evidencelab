@@ -323,6 +323,29 @@ describe('GroupSettingsManager', () => {
     });
   });
 
+  test('the form first appears with the saved settings of the group, never the system defaults', async () => {
+    mockedAxios.get.mockResolvedValue({
+      data: [mockGroups[0], { ...mockGroups[1], search_settings: { wideSearch: true } }],
+    });
+    // Record the Wide Search box each time the page changes, so a moment when the
+    // form shows the system default (off) is caught even if it is put right later.
+    const seen: boolean[] = [];
+    const observer = new MutationObserver(() => {
+      const label = Array.from(document.querySelectorAll('span')).find(s => s.textContent === 'Wide Search');
+      const box = label?.parentElement?.querySelector(SEL_INPUT_TYPE_CHECKBOX) as HTMLInputElement | null;
+      if (box) seen.push(box.checked);
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+
+    render(<GroupSettingsManager />);
+    await screen.findByText(SEARCH_SETTINGS);
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
+    observer.disconnect();
+
+    expect(seen.every(Boolean)).toBe(true);
+    expect(screen.getByLabelText('Max results per document')).toBeInTheDocument();
+  });
+
   test('wide search and its fields are saved as group overrides', async () => {
     mockedAxios.patch.mockResolvedValue({ data: { ...mockGroups[1] } });
 
