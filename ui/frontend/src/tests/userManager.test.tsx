@@ -1,61 +1,67 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 
 // Mock config
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
 }));
 
 // Mock useAuth
-jest.mock('../hooks/useAuth', () => ({
+vi.mock('../hooks/useAuth', () => ({
   useAuth: () => ({
     user: { id: 'admin-1', email: 'admin@test.com', is_superuser: true },
   }),
 }));
 
-// Mock axios — note: `delete` is a JS keyword so jest.mock doesn't auto-mock it.
+// Mock axios — note: `delete` is a JS keyword so vi.mock doesn't auto-mock it.
 // We manually set it up.
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 // Ensure delete is a mock function
 if (!mockedAxios.delete) {
-  (mockedAxios as any).delete = jest.fn();
+  (mockedAxios as any).delete = vi.fn();
 }
 
 import UserManager from '../components/admin/UserManager';
 
+const ADMIN_TEST_COM = 'admin@test.com';
+const ALICE_TEST_COM = 'alice@test.com';
+const TEXT_2024_01_01 = '2024-01-01';
+const FAILED_TO_LOAD_USERS = 'Failed to load users';
+
 const mockUsers = [
   {
     id: 'user-1',
-    email: 'alice@test.com',
+    email: ALICE_TEST_COM,
     first_name: 'Alice',
     last_name: null,
     display_name: 'Alice',
     is_active: true,
     is_verified: true,
     is_superuser: false,
-    created_at: '2024-01-01',
-    updated_at: '2024-01-01',
+    created_at: TEXT_2024_01_01,
+    updated_at: TEXT_2024_01_01,
   },
   {
     id: 'admin-1',
-    email: 'admin@test.com',
+    email: ADMIN_TEST_COM,
     first_name: 'Admin',
     last_name: null,
     display_name: 'Admin',
     is_active: true,
     is_verified: true,
     is_superuser: true,
-    created_at: '2024-01-01',
-    updated_at: '2024-01-01',
+    created_at: TEXT_2024_01_01,
+    updated_at: TEXT_2024_01_01,
   },
 ];
 
 describe('UserManager', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     mockedAxios.get.mockResolvedValue({ data: mockUsers });
   });
 
@@ -69,9 +75,9 @@ describe('UserManager', () => {
   test('renders user list after loading', async () => {
     render(<UserManager />);
     await waitFor(() => {
-      expect(screen.getByText('alice@test.com')).toBeInTheDocument();
+      expect(screen.getByText(ALICE_TEST_COM)).toBeInTheDocument();
     });
-    expect(screen.getByText('admin@test.com')).toBeInTheDocument();
+    expect(screen.getByText(ADMIN_TEST_COM)).toBeInTheDocument();
   });
 
   test('displays user count', async () => {
@@ -91,7 +97,7 @@ describe('UserManager', () => {
   test('shows delete button for non-current users only', async () => {
     render(<UserManager />);
     await waitFor(() => {
-      expect(screen.getByText('alice@test.com')).toBeInTheDocument();
+      expect(screen.getByText(ALICE_TEST_COM)).toBeInTheDocument();
     });
     // Should have exactly one delete button (for alice, not for current admin)
     const deleteButtons = screen.getAllByText('Delete');
@@ -102,14 +108,14 @@ describe('UserManager', () => {
     mockedAxios.get.mockRejectedValue(new Error('Network error'));
     render(<UserManager />);
     await waitFor(() => {
-      expect(screen.getByText('Failed to load users')).toBeInTheDocument();
+      expect(screen.getByText(FAILED_TO_LOAD_USERS)).toBeInTheDocument();
     });
   });
 
   test('opens confirm modal on delete click', async () => {
     render(<UserManager />);
     await waitFor(() => {
-      expect(screen.getByText('alice@test.com')).toBeInTheDocument();
+      expect(screen.getByText(ALICE_TEST_COM)).toBeInTheDocument();
     });
     fireEvent.click(screen.getByText('Delete'));
     // The modal title appears in an h3, the confirm button also says "Delete User"
@@ -122,7 +128,7 @@ describe('UserManager', () => {
     mockedAxios.delete.mockResolvedValue({});
     render(<UserManager />);
     await waitFor(() => {
-      expect(screen.getByText('alice@test.com')).toBeInTheDocument();
+      expect(screen.getByText(ALICE_TEST_COM)).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByText('Delete'));
@@ -139,7 +145,7 @@ describe('UserManager', () => {
     mockedAxios.patch.mockResolvedValue({});
     render(<UserManager />);
     await waitFor(() => {
-      expect(screen.getByText('alice@test.com')).toBeInTheDocument();
+      expect(screen.getByText(ALICE_TEST_COM)).toBeInTheDocument();
     });
 
     const active = screen.getByRole('checkbox', { name: 'Active: alice@test.com' });
@@ -161,9 +167,9 @@ describe('UserManager', () => {
     mockedAxios.get.mockRejectedValue(new Error('fail'));
     render(<UserManager />);
     await waitFor(() => {
-      expect(screen.getByText('Failed to load users')).toBeInTheDocument();
+      expect(screen.getByText(FAILED_TO_LOAD_USERS)).toBeInTheDocument();
     });
     fireEvent.click(screen.getByText('×'));
-    expect(screen.queryByText('Failed to load users')).not.toBeInTheDocument();
+    expect(screen.queryByText(FAILED_TO_LOAD_USERS)).not.toBeInTheDocument();
   });
 });

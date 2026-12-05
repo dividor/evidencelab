@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { ResultsHeaderRow } from '../components/ResultsHeaderRow';
 import type { SearchResult } from '../types/api';
 
-jest.mock('../components/ExportResultsButton', () => ({
+vi.mock('../components/ExportResultsButton', () => ({
   ExportResultsButton: () => <button type="button">Export to Word</button>,
 }));
 
@@ -18,7 +18,7 @@ describe('ResultsHeaderRow group-by-document checkbox', () => {
   const CHECKBOX = 'Group by document';
 
   test('is shown in both modes, mirrors the setting, and reports a change', () => {
-    const onToggle = jest.fn();
+    const onToggle = vi.fn();
     const view = render(<ResultsHeaderRow results={RESULTS} query="q" groupByDocument={false} onGroupByDocumentToggle={onToggle} />);
     const box = screen.getByRole('checkbox', { name: CHECKBOX });
     expect(box).not.toBeChecked();
@@ -29,7 +29,7 @@ describe('ResultsHeaderRow group-by-document checkbox', () => {
   });
 
   test('reads Expand all, Sort by, Group by document, Export to Word from left to right', () => {
-    render(<ResultsHeaderRow results={RESULTS} query="q" groupByDocument onGroupByDocumentToggle={jest.fn()} onToggleAllGroups={jest.fn()} onGroupSortByChange={jest.fn()} />);
+    render(<ResultsHeaderRow results={RESULTS} query="q" groupByDocument onGroupByDocumentToggle={vi.fn()} onToggleAllGroups={vi.fn()} onGroupSortByChange={vi.fn()} />);
     const order = [
       screen.getByRole('button', { name: EXPAND_ALL }),
       screen.getByLabelText(SORT_LABEL),
@@ -51,7 +51,7 @@ describe('ResultsHeaderRow sort control', () => {
   });
 
   test('in group-by-document mode an expand-all button offers the opposite of the current state', () => {
-    const onToggle = jest.fn();
+    const onToggle = vi.fn();
     const view = render(<ResultsHeaderRow results={RESULTS} query="q" groupByDocument allGroupsExpanded={false} onToggleAllGroups={onToggle} />);
     fireEvent.click(screen.getByRole('button', { name: EXPAND_ALL }));
     expect(onToggle).toHaveBeenCalledWith(true);
@@ -61,7 +61,7 @@ describe('ResultsHeaderRow sort control', () => {
   });
 
   test('in group-by-document mode it sits before the export button with both options', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     render(<ResultsHeaderRow results={RESULTS} query="q" groupByDocument groupSortBy="relevance" onGroupSortByChange={onChange} />);
     const select = screen.getByLabelText(SORT_LABEL) as HTMLSelectElement;
     expect(select.value).toBe('relevance');

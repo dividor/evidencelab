@@ -17,17 +17,17 @@ const makeThread = (overrides?: Partial<ThreadListItem>): ThreadListItem => ({
 const defaultProps = {
   threads: [] as ThreadListItem[],
   activeThreadId: null as string | null,
-  onSelectThread: jest.fn(),
-  onNewChat: jest.fn(),
-  onDeleteThread: jest.fn(),
-  onRenameThread: jest.fn(),
+  onSelectThread: vi.fn(),
+  onNewChat: vi.fn(),
+  onDeleteThread: vi.fn(),
+  onRenameThread: vi.fn(),
   isOpen: true,
-  onToggle: jest.fn(),
+  onToggle: vi.fn(),
 };
 
 describe('ThreadSidebar', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
   });
 
   test('renders close button when open', () => {
@@ -88,7 +88,7 @@ describe('ThreadSidebar', () => {
   });
 
   test('calls onSelectThread when thread is clicked', () => {
-    const onSelectThread = jest.fn();
+    const onSelectThread = vi.fn();
     const threads = [makeThread({ id: 't1', title: 'Clickable Thread' })];
     render(
       <ThreadSidebar
@@ -103,7 +103,7 @@ describe('ThreadSidebar', () => {
   });
 
   test('calls onNewChat when New button is clicked', () => {
-    const onNewChat = jest.fn();
+    const onNewChat = vi.fn();
     render(<ThreadSidebar {...defaultProps} onNewChat={onNewChat} />);
 
     fireEvent.click(screen.getByText('New'));
@@ -111,7 +111,7 @@ describe('ThreadSidebar', () => {
   });
 
   test('calls onDeleteThread when delete button is clicked', () => {
-    const onDeleteThread = jest.fn();
+    const onDeleteThread = vi.fn();
     const threads = [makeThread({ id: 't1' })];
     render(
       <ThreadSidebar
@@ -127,8 +127,8 @@ describe('ThreadSidebar', () => {
   });
 
   test('delete click does not trigger thread selection', () => {
-    const onSelectThread = jest.fn();
-    const onDeleteThread = jest.fn();
+    const onSelectThread = vi.fn();
+    const onDeleteThread = vi.fn();
     const threads = [makeThread({ id: 't1' })];
     render(
       <ThreadSidebar
@@ -147,7 +147,7 @@ describe('ThreadSidebar', () => {
   });
 
   test('calls onToggle when close button is clicked', () => {
-    const onToggle = jest.fn();
+    const onToggle = vi.fn();
     render(<ThreadSidebar {...defaultProps} onToggle={onToggle} />);
 
     const closeBtn = screen.getByLabelText('Close');

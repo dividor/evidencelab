@@ -1,13 +1,14 @@
+import type { Mock, Mocked } from 'vitest';
 import React from 'react';
 import { render, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import { useGroupDefaults } from '../hooks/useGroupDefaults';
 import type { SearchSettings } from '../types/auth';
 
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
-jest.mock('../../src/config', () => ({
+vi.mock('../../src/config', () => ({
   __esModule: true,
   default: '/api',
 }));
@@ -20,9 +21,9 @@ const SETTING_KEYS: (keyof SearchSettings)[] = [
 ];
 
 const makeSetters = () =>
-  Object.fromEntries(SETTING_KEYS.map((k) => [k, jest.fn()])) as Record<keyof SearchSettings, jest.Mock>;
+  Object.fromEntries(SETTING_KEYS.map((k) => [k, vi.fn()])) as Record<keyof SearchSettings, Mock>;
 
-const Harness: React.FC<{ setters: Record<keyof SearchSettings, jest.Mock> }> = ({ setters }) => {
+const Harness: React.FC<{ setters: Record<keyof SearchSettings, Mock> }> = ({ setters }) => {
   useGroupDefaults(true, { isLoading: false, isAuthenticated: true, user: { id: 'u1' } }, setters);
   return null;
 };
@@ -31,7 +32,7 @@ describe('useGroupDefaults applies wide search team defaults', () => {
   const originalLocation = window.location;
   afterEach(() => {
     Object.defineProperty(window, 'location', { value: originalLocation, writable: true });
-    jest.clearAllMocks();
+    vi.clearAllMocks();
   });
   const setURL = (search: string) =>
     Object.defineProperty(window, 'location', { value: { ...originalLocation, search }, writable: true });

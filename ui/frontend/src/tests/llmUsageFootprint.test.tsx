@@ -4,15 +4,16 @@
  * tokens have no estimate. Each Basis badge opens a pop-up with the figure's
  * sources, assumptions and method.
  */
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
 import LlmUsageManager from '../components/admin/LlmUsageManager';
 
-jest.mock('axios');
-jest.mock('../config', () => ({ __esModule: true, default: '/api' }));
+vi.mock('axios');
+vi.mock('../config', () => ({ __esModule: true, default: '/api' }));
 
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+const mockedAxios = axios as Mocked<typeof axios>;
 
 const PRIYA = 'Priya Raman';
 const PIPELINE = '(pipeline)';
@@ -169,6 +170,8 @@ const RESPONSE = {
 const cellTexts = (row: HTMLElement): string[] =>
   within(row).getAllByRole('cell').map((cell) => cell.textContent ?? '');
 
+const HTTPS_ECOLOGITS_AI_LATEST = 'https://ecologits.ai/latest/';
+
 describe('Token Usage footprint columns', () => {
   beforeEach(() => {
     mockedAxios.get.mockResolvedValue({ data: RESPONSE });
@@ -197,7 +200,7 @@ describe('Token Usage footprint columns', () => {
     expect(cellTexts(total).slice(-4, -1)).toEqual(['0.05–0.13', '0.014–0.035', '0.076–0.29']);
     const note = document.querySelector('.llm-usage-footprint-note') as HTMLElement;
     expect(note.textContent).toContain('estimates from EcoLogits');
-    expect(within(note).getByRole('link', { name: 'EcoLogits' })).toHaveAttribute('href', 'https://ecologits.ai/latest/');
+    expect(within(note).getByRole('link', { name: 'EcoLogits' })).toHaveAttribute('href', HTTPS_ECOLOGITS_AI_LATEST);
     expect(note.textContent).toContain('300 of 800 output tokens have no estimate');
     expect(note.textContent).toContain('from models with no estimate, or from before estimates began');
     expect(note.textContent).not.toContain('Amazon Nova');
@@ -320,7 +323,7 @@ describe('Basis pop-up', () => {
       .map((a) => a.getAttribute('href'));
     expect(hrefs).toEqual(
       expect.arrayContaining([
-        'https://ecologits.ai/latest/',
+        HTTPS_ECOLOGITS_AI_LATEST,
         'https://ecologits.ai/latest/methodology/llm_inference/',
         'https://ecologits.ai/latest/methodology/proprietary_models/',
         'https://doi.org/10.21105/joss.07471',
@@ -331,7 +334,7 @@ describe('Basis pop-up', () => {
     // Every mention of EcoLogits in the pop-up's own text links to its site.
     const ecologits = within(dialog).getAllByRole('link', { name: 'EcoLogits' });
     expect(ecologits.length).toBeGreaterThan(1);
-    ecologits.forEach((a) => expect(a).toHaveAttribute('href', 'https://ecologits.ai/latest/'));
+    ecologits.forEach((a) => expect(a).toHaveAttribute('href', HTTPS_ECOLOGITS_AI_LATEST));
     expect(dialog.textContent?.match(/EcoLogits/g)).toHaveLength(
       within(dialog).getAllByRole('link', { name: /EcoLogits/ }).length,
     );

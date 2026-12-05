@@ -2,8 +2,9 @@
 
 From the first commit until December 2026, pip-audit, the Dockerfile linter
 and the API image scan only reported: `|| true`, `continue-on-error` or an exit
-code of 0 kept every finding from failing a run, and nobody read the logs. These
-tests fail if one of them goes back to reporting only.
+code of 0 kept every finding from failing a run, and nobody read the logs. The
+web app's npm audit only reported until the app moved from Create React App to
+Vite. These tests fail if one of them goes back to reporting only.
 """
 
 import re
@@ -24,6 +25,8 @@ STEPS = {
 }
 
 PIP_AUDIT = "Run pip-audit"
+WEB_APP_AUDIT = "Audit the web app dependencies"
+HEATMAPPER_AUDIT = "Audit the Heatmapper app dependencies"
 HADOLINT_STEPS = {
     "Run Hadolint on the Python image's Dockerfile": "Dockerfile",
     "Run Hadolint on the web image's Dockerfile": "ui/frontend/Dockerfile.prod",
@@ -51,6 +54,34 @@ def test_pip_audit_when_read_then_fails_the_build_on_an_advisory():
     _assert_step_can_fail(step)
     for requirements in ("requirements.txt", "ui/backend/requirements.txt"):
         assert f"-r {requirements}" in step["run"]
+
+
+def test_npm_audit_when_read_then_web_app_audit_fails_on_high_or_critical():
+    step = STEPS[WEB_APP_AUDIT]
+    _assert_step_can_fail(step)
+    assert step["working-directory"] == "ui/frontend"
+    # High and critical, dev dependencies included: no --omit or --production
+    # to leave the dev dependencies out.
+    assert step["run"].split() == ["npm", "audit", "--audit-level=high"]
+
+
+def test_npm_audit_when_read_then_heatmapper_audit_fails_on_high_or_critical():
+    step = STEPS[HEATMAPPER_AUDIT]
+    _assert_step_can_fail(step)
+    assert step["run"].split() == [
+        "npm",
+        "audit",
+        "--prefix",
+        "mcp_server/resources/heatmap",
+        "--audit-level=high",
+    ]
+
+
+def test_npm_audit_when_read_then_no_other_step_audits_only_to_report():
+    audits = [
+        name for name, step in STEPS.items() if "npm audit" in step.get("run", "")
+    ]
+    assert sorted(audits) == sorted([WEB_APP_AUDIT, HEATMAPPER_AUDIT])
 
 
 @pytest.mark.parametrize("name", sorted(HADOLINT_STEPS))

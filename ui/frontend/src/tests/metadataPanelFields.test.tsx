@@ -5,8 +5,8 @@ import {
   getConfiguredFieldKeys,
 } from '../components/documents/documentsModalUtils';
 
-jest.mock('react-markdown', () => {
-  const React = jest.requireActual('react');
+vi.mock('react-markdown', async () => {
+  const React = await vi.importActual<typeof import('react')>('react');
   return {
     __esModule: true,
     default: ({ children }: { children: React.ReactNode }) =>
@@ -16,12 +16,19 @@ jest.mock('react-markdown', () => {
 
 import { MetadataModal } from '../components/documents/MetadataModal';
 
+const TEST_REPORT = 'Test Report';
+const DOCUMENT_TITLE = 'Document Title';
+const TABLE_OF_CONTENTS = 'Table of Contents';
+const H1_CHAPTER_1 = '[H1] Chapter 1';
+const SYSTEM_INFORMATION = 'System Information';
+const CORE_FIELDS = 'Core Fields';
+
 // --- Unit tests for utility functions ---
 
 describe('resolveConfiguredFields', () => {
   const metadata = {
     map_organization: 'UNICEF',
-    map_title: 'Test Report',
+    map_title: TEST_REPORT,
     map_published_year: '2024',
     map_country: 'Nepal',
     src_geographic_scope: 'Regional',
@@ -31,7 +38,7 @@ describe('resolveConfiguredFields', () => {
   };
 
   it('resolves unprefixed config keys to map_ metadata keys', () => {
-    const panelFields = { organization: 'Organization', title: 'Document Title' };
+    const panelFields = { organization: 'Organization', title: DOCUMENT_TITLE };
     const items = resolveConfiguredFields(metadata, panelFields);
     expect(items).toHaveLength(2);
     expect(items[0]).toEqual({
@@ -40,7 +47,7 @@ describe('resolveConfiguredFields', () => {
     });
     expect(items[1]).toEqual({
       key: 'map_title', configKey: 'title',
-      displayKey: 'Document Title', value: 'Test Report',
+      displayKey: DOCUMENT_TITLE, value: TEST_REPORT,
     });
   });
 
@@ -55,7 +62,7 @@ describe('resolveConfiguredFields', () => {
   });
 
   it('resolves non-prefixed keys like full_summary via exact match', () => {
-    const panelFields = { full_summary: 'Summary', toc_classified: 'Table of Contents' };
+    const panelFields = { full_summary: 'Summary', toc_classified: TABLE_OF_CONTENTS };
     const items = resolveConfiguredFields(metadata, panelFields);
     expect(items).toHaveLength(2);
     expect(items[0].key).toBe('full_summary');
@@ -68,14 +75,14 @@ describe('resolveConfiguredFields', () => {
     // Simulates search result metadata where fields are sys_-prefixed
     const sysMetadata = {
       map_organization: 'FAO',
-      map_title: 'Test Report',
+      map_title: TEST_REPORT,
       sys_full_summary: 'A prefixed summary.',
-      sys_toc_classified: '[H1] Chapter 1',
+      sys_toc_classified: H1_CHAPTER_1,
     };
     const panelFields = {
       organization: 'Organization',
       full_summary: 'Summary',
-      toc_classified: 'Table of Contents',
+      toc_classified: TABLE_OF_CONTENTS,
     };
     const items = resolveConfiguredFields(sysMetadata, panelFields);
     expect(items).toHaveLength(3);
@@ -90,17 +97,17 @@ describe('resolveConfiguredFields', () => {
     expect(tocItem).toBeDefined();
     expect(tocItem!.key).toBe('sys_toc_classified');
     expect(tocItem!.configKey).toBe('toc_classified');
-    expect(tocItem!.value).toBe('[H1] Chapter 1');
+    expect(tocItem!.value).toBe(H1_CHAPTER_1);
   });
 
   it('preserves config order', () => {
     const panelFields = {
       country: 'Country',
       organization: 'Organization',
-      title: 'Document Title',
+      title: DOCUMENT_TITLE,
     };
     const items = resolveConfiguredFields(metadata, panelFields);
-    expect(items.map(i => i.displayKey)).toEqual(['Country', 'Organization', 'Document Title']);
+    expect(items.map(i => i.displayKey)).toEqual(['Country', 'Organization', DOCUMENT_TITLE]);
   });
 
   it('skips fields not found in metadata', () => {
@@ -137,7 +144,7 @@ describe('resolveConfiguredFields', () => {
 describe('getConfiguredFieldKeys', () => {
   const metadata = {
     map_organization: 'UNICEF',
-    map_title: 'Test Report',
+    map_title: TEST_REPORT,
     src_geographic_scope: 'Regional',
     full_summary: 'Summary text',
   };
@@ -170,7 +177,7 @@ describe('MetadataModal', () => {
   const baseMetadata = {
     doc_id: 'doc-123',
     map_organization: 'UNICEF',
-    map_title: 'Test Report',
+    map_title: TEST_REPORT,
     map_published_year: '2024',
     map_country: 'Nepal',
     src_geographic_scope: 'Regional',
@@ -180,7 +187,7 @@ describe('MetadataModal', () => {
 
   const panelFields = {
     organization: 'Organization',
-    title: 'Document Title',
+    title: DOCUMENT_TITLE,
     country: 'Country',
   };
 
@@ -188,14 +195,14 @@ describe('MetadataModal', () => {
     render(
       <MetadataModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         metadataDoc={baseMetadata}
         metadataPanelFields={panelFields}
       />
     );
     expect(screen.getByText('Organization')).toBeInTheDocument();
     expect(screen.getByText('UNICEF')).toBeInTheDocument();
-    expect(screen.getByText('Document Title')).toBeInTheDocument();
+    expect(screen.getByText(DOCUMENT_TITLE)).toBeInTheDocument();
     expect(screen.getByText('Country')).toBeInTheDocument();
   });
 
@@ -203,53 +210,53 @@ describe('MetadataModal', () => {
     render(
       <MetadataModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         metadataDoc={baseMetadata}
         metadataPanelFields={panelFields}
       />
     );
-    expect(screen.getByText('System Information')).toBeInTheDocument();
+    expect(screen.getByText(SYSTEM_INFORMATION)).toBeInTheDocument();
   });
 
   it('does not render System Information when no metadataPanelFields', () => {
     render(
       <MetadataModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         metadataDoc={baseMetadata}
       />
     );
-    expect(screen.queryByText('System Information')).not.toBeInTheDocument();
+    expect(screen.queryByText(SYSTEM_INFORMATION)).not.toBeInTheDocument();
   });
 
   it('expands System Information on click', () => {
     render(
       <MetadataModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         metadataDoc={baseMetadata}
         metadataPanelFields={panelFields}
       />
     );
     // System info collapsed by default - sub-section headers not visible
-    expect(screen.queryByText('Core Fields')).not.toBeInTheDocument();
+    expect(screen.queryByText(CORE_FIELDS)).not.toBeInTheDocument();
 
     // Click toggle
-    fireEvent.click(screen.getByText('System Information'));
+    fireEvent.click(screen.getByText(SYSTEM_INFORMATION));
 
     // Now sub-section headers should be visible
-    expect(screen.getByText('Core Fields')).toBeInTheDocument();
+    expect(screen.getByText(CORE_FIELDS)).toBeInTheDocument();
   });
 
   it('renders View Summary → button when onOpenSummary and full_summary configured', () => {
-    const onOpenSummary = jest.fn();
+    const onOpenSummary = vi.fn();
     const metaWithSummary = { ...baseMetadata, full_summary: 'Summary content here' };
     const fieldsWithSummary = { ...panelFields, full_summary: 'Summary' };
 
     render(
       <MetadataModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         metadataDoc={metaWithSummary}
         metadataPanelFields={fieldsWithSummary}
         onOpenSummary={onOpenSummary}
@@ -260,11 +267,11 @@ describe('MetadataModal', () => {
     expect(viewButton).toBeInTheDocument();
 
     fireEvent.click(viewButton);
-    expect(onOpenSummary).toHaveBeenCalledWith('Summary content here', 'Test Report', 'doc-123');
+    expect(onOpenSummary).toHaveBeenCalledWith('Summary content here', TEST_REPORT, 'doc-123');
   });
 
   it('renders View Summary → button when full_summary is sys_-prefixed', () => {
-    const onOpenSummary = jest.fn();
+    const onOpenSummary = vi.fn();
     // Simulate search result metadata where summary is sys_-prefixed
     const metaWithSysSummary = { ...baseMetadata, sys_full_summary: 'Prefixed summary content' };
     const fieldsWithSummary = { ...panelFields, full_summary: 'Summary' };
@@ -272,7 +279,7 @@ describe('MetadataModal', () => {
     render(
       <MetadataModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         metadataDoc={metaWithSysSummary}
         metadataPanelFields={fieldsWithSummary}
         onOpenSummary={onOpenSummary}
@@ -283,18 +290,18 @@ describe('MetadataModal', () => {
     expect(viewButton).toBeInTheDocument();
 
     fireEvent.click(viewButton);
-    expect(onOpenSummary).toHaveBeenCalledWith('Prefixed summary content', 'Test Report', 'doc-123');
+    expect(onOpenSummary).toHaveBeenCalledWith('Prefixed summary content', TEST_REPORT, 'doc-123');
   });
 
   it('renders View Contents → button when onOpenToc and toc_classified configured', () => {
-    const onOpenToc = jest.fn();
-    const metaWithToc = { ...baseMetadata, toc_classified: '[H1] Chapter 1' };
-    const fieldsWithToc = { ...panelFields, toc_classified: 'Table of Contents' };
+    const onOpenToc = vi.fn();
+    const metaWithToc = { ...baseMetadata, toc_classified: H1_CHAPTER_1 };
+    const fieldsWithToc = { ...panelFields, toc_classified: TABLE_OF_CONTENTS };
 
     render(
       <MetadataModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         metadataDoc={metaWithToc}
         metadataPanelFields={fieldsWithToc}
         onOpenToc={onOpenToc}
@@ -309,15 +316,15 @@ describe('MetadataModal', () => {
   });
 
   it('renders View Contents → button when toc_classified is sys_-prefixed', () => {
-    const onOpenToc = jest.fn();
+    const onOpenToc = vi.fn();
     // Simulate search result metadata where toc is sys_-prefixed
-    const metaWithSysToc = { ...baseMetadata, sys_toc_classified: '[H1] Chapter 1' };
-    const fieldsWithToc = { ...panelFields, toc_classified: 'Table of Contents' };
+    const metaWithSysToc = { ...baseMetadata, sys_toc_classified: H1_CHAPTER_1 };
+    const fieldsWithToc = { ...panelFields, toc_classified: TABLE_OF_CONTENTS };
 
     render(
       <MetadataModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         metadataDoc={metaWithSysToc}
         metadataPanelFields={fieldsWithToc}
         onOpenToc={onOpenToc}
@@ -335,7 +342,7 @@ describe('MetadataModal', () => {
     const { container } = render(
       <MetadataModal
         isOpen={false}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         metadataDoc={baseMetadata}
         metadataPanelFields={panelFields}
       />
@@ -347,13 +354,13 @@ describe('MetadataModal', () => {
     render(
       <MetadataModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         metadataDoc={baseMetadata}
         metadataPanelFields={{}}
       />
     );
     // Should show section headers directly (no System Information toggle)
-    expect(screen.queryByText('System Information')).not.toBeInTheDocument();
-    expect(screen.getByText('Core Fields')).toBeInTheDocument();
+    expect(screen.queryByText(SYSTEM_INFORMATION)).not.toBeInTheDocument();
+    expect(screen.getByText(CORE_FIELDS)).toBeInTheDocument();
   });
 });

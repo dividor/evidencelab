@@ -48,7 +48,7 @@ header or footer.
 - **Colors** — override the `--brand-*` tokens; every `--color-*` derives from
   them via `var()`, so the palette follows automatically.
 - **Fonts** — declare `@font-face`s (reference `fonts/` files **relatively**) and
-  point `--font-*` at them. Fonts are bundled to same-origin `/static/media/` —
+  point `--font-*` at them. Fonts are bundled to same-origin `/assets/` —
   CSP-safe, no external Google-Fonts request.
 - **Header / footer** — plain CSS: the header is the top bar (`.app-title` for
   the title), the footer is `.app-footer`.

@@ -1,10 +1,11 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api' }));
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('../config', () => ({ __esModule: true, default: '/api' }));
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
 import CaseEditor from '../components/admin/testing/CaseEditor';
 import type { TestCase } from '../types/testing';
@@ -35,7 +36,7 @@ const FACETS = {
 };
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   mockedAxios.get.mockImplementation((url: string) => {
     if (url.includes('/facets')) return Promise.resolve({ data: FACETS });
     return Promise.resolve({ data: {} });
@@ -48,7 +49,7 @@ const EXTRAS_LABEL = 'Other filters / params (read-only)';
 const EDIT_QUERY = 'school feeding';
 
 const renderEditor = (initialCase: TestCase | null = null) => {
-  const onSubmit = jest.fn();
+  const onSubmit = vi.fn();
   render(
     <CaseEditor
       initialCase={initialCase}
@@ -56,7 +57,7 @@ const renderEditor = (initialCase: TestCase | null = null) => {
       saving={false}
       submitLabel={SUBMIT}
       onSubmit={onSubmit}
-      onCancel={jest.fn()}
+      onCancel={vi.fn()}
     />,
   );
   return onSubmit;

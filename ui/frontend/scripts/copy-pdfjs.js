@@ -6,7 +6,7 @@
  *   (the `postbuild` script), so they ship with the static site. Nothing is
  *   written into public/ or src/: the files are third-party build output.
  * - The development server serves the same addresses straight from
- *   node_modules (src/setupProxy.js uses pdfjsRoutes below).
+ *   node_modules (scripts/dev-server.js uses pdfjsRoutes below).
  *
  * - The folder is named after the installed version, so a new version is a new
  *   address and the long cache on static files never serves a stale copy.
@@ -21,11 +21,12 @@
  * Fails, rather than skipping, if any file is missing: the preview cannot work
  * without them.
  */
-const fs = require('fs');
-const path = require('path');
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 
 // [file in the pdfjs-dist package, name it is served under]
-const FILES = [
+export const FILES = [
   ['build/pdf.min.mjs', 'pdf.min.js'],
   ['build/pdf.worker.min.mjs', 'pdf.worker.min.js'],
   ['wasm/openjpeg_nowasm_fallback.js', 'openjpeg_nowasm_fallback.js'],
@@ -33,8 +34,9 @@ const FILES = [
   ['LICENSE', 'LICENSE'],
 ];
 
-function installedPackageDir(frontendDir) {
-  return path.dirname(require.resolve('pdfjs-dist/package.json', { paths: [frontendDir] }));
+export function installedPackageDir(frontendDir) {
+  const require = createRequire(path.join(frontendDir, 'package.json'));
+  return path.dirname(require.resolve('pdfjs-dist/package.json'));
 }
 
 function packageVersion(packageDir) {
@@ -42,7 +44,7 @@ function packageVersion(packageDir) {
 }
 
 /** [address under the site root, absolute source file] for each file. */
-function pdfjsRoutes(packageDir) {
+export function pdfjsRoutes(packageDir) {
   const version = packageVersion(packageDir);
   return FILES.map(([source, target]) => {
     const file = path.join(packageDir, source);
@@ -54,7 +56,7 @@ function pdfjsRoutes(packageDir) {
 }
 
 /** Copy the files into <rootDir>/pdfjs/<version>/. */
-function copyPdfjs(packageDir, rootDir) {
+export function copyPdfjs(packageDir, rootDir) {
   const routes = pdfjsRoutes(packageDir);
   const version = packageVersion(packageDir);
   const targetDir = path.join(rootDir, 'pdfjs', version);
@@ -67,13 +69,12 @@ function copyPdfjs(packageDir, rootDir) {
   return { version, targetDir, files: FILES.map(([, target]) => target) };
 }
 
-module.exports = { copyPdfjs, pdfjsRoutes, installedPackageDir, FILES };
-
-if (require.main === module) {
-  const frontendDir = path.resolve(__dirname, '..');
+// Run as a script (`node scripts/copy-pdfjs.js`), not imported.
+if (path.resolve(process.argv[1]) === import.meta.filename) {
+  const frontendDir = path.resolve(import.meta.dirname, '..');
   const buildDir = path.join(frontendDir, 'build');
   if (!fs.existsSync(path.join(buildDir, 'index.html'))) {
-    throw new Error(`No build in ${buildDir}: run this after react-scripts build`);
+    throw new Error(`No build in ${buildDir}: run this after vite build`);
   }
   const { version, targetDir, files } = copyPdfjs(installedPackageDir(frontendDir), buildDir);
   console.log(`[copy-pdfjs] Copied PDF.js ${version} (${files.length} files) to ${targetDir}`);

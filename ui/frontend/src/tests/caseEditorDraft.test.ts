@@ -9,7 +9,7 @@ import {
 import type { Facets } from '../types/api';
 import type { TestCase } from '../types/testing';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api' }));
+vi.mock('../config', () => ({ __esModule: true, default: '/api' }));
 
 const REGION = 'Asia and the Pacific';
 const YEAR_LABEL = 'Year Published';

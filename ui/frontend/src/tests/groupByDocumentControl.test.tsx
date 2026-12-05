@@ -4,12 +4,12 @@ import { GroupByDocumentControl } from '../components/filters/SearchSettingsPane
 
 describe('GroupByDocumentControl', () => {
   test('renders the checkbox with its label and current value', () => {
-    render(<GroupByDocumentControl groupByDocument onGroupByDocumentToggle={jest.fn()} />);
+    render(<GroupByDocumentControl groupByDocument onGroupByDocumentToggle={vi.fn()} />);
     expect(screen.getByRole('checkbox', { name: /Group by document/ })).toBeChecked();
   });
 
   test('reports a change', () => {
-    const onToggle = jest.fn();
+    const onToggle = vi.fn();
     render(<GroupByDocumentControl groupByDocument={false} onGroupByDocumentToggle={onToggle} />);
     fireEvent.click(screen.getByRole('checkbox'));
     expect(onToggle).toHaveBeenCalledWith(true);

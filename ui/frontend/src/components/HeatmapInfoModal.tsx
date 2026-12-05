@@ -12,7 +12,7 @@ export const HeatmapInfoModal: React.FC<HeatmapInfoModalProps> = ({ isOpen, onCl
 
   useEffect(() => {
     if (isOpen && content === null) {
-      fetch(`${process.env.PUBLIC_URL}/docs/heatmapper.md`)
+      fetch('/docs/heatmapper.md')
         .then((res) => res.text())
         .then(setContent)
         .catch(() => setContent('Unable to load documentation.'));

@@ -46,12 +46,12 @@ const selectParagraph = () => {
   const p = screen.getByTestId('paragraph');
   const range = document.createRange();
   range.selectNodeContents(p);
-  jest.spyOn(window, 'getSelection').mockReturnValue({
+  vi.spyOn(window, 'getSelection').mockReturnValue({
     isCollapsed: false,
     rangeCount: 1,
     getRangeAt: () => range,
     toString: () => p.textContent || '',
-    removeAllRanges: jest.fn(),
+    removeAllRanges: vi.fn(),
   } as unknown as Selection);
   act(() => {
     document.dispatchEvent(new Event('selectionchange'));
@@ -63,7 +63,7 @@ describe('DigDeeperPopover', () => {
     render(
       <Harness
         text="A long enough sentence about cash based transfers to clear the threshold."
-        onDrilldown={jest.fn()}
+        onDrilldown={vi.fn()}
       />,
     );
     selectParagraph();
@@ -74,7 +74,7 @@ describe('DigDeeperPopover', () => {
   });
 
   test('sub-topic button fires onDrilldown with mode="subtopic"', () => {
-    const onDrilldown = jest.fn();
+    const onDrilldown = vi.fn();
     render(
       <Harness
         text="A long enough sentence about cash based transfers to clear the threshold."
@@ -88,7 +88,7 @@ describe('DigDeeperPopover', () => {
   });
 
   test('new-topic button fires onDrilldown with mode="newtopic"', () => {
-    const onDrilldown = jest.fn();
+    const onDrilldown = vi.fn();
     render(
       <Harness
         text="A long enough sentence about cash based transfers to clear the threshold."
@@ -102,7 +102,7 @@ describe('DigDeeperPopover', () => {
   });
 
   test('does not render when selection is below the minimum length', () => {
-    render(<Harness text="too short" onDrilldown={jest.fn()} />);
+    render(<Harness text="too short" onDrilldown={vi.fn()} />);
     selectParagraph();
     expect(screen.queryByRole('button', { name: /sub-topic/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /new topic/i })).toBeNull();
@@ -114,7 +114,7 @@ describe('DigDeeperPopover', () => {
       return (
         <div ref={ref}>
           <p data-testid="paragraph">A long enough sentence to clear the threshold.</p>
-          <DigDeeperPopover containerRef={ref} onDrilldown={jest.fn()} disabled />
+          <DigDeeperPopover containerRef={ref} onDrilldown={vi.fn()} disabled />
         </div>
       );
     };

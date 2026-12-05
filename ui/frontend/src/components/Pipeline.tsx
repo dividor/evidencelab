@@ -1,8 +1,7 @@
 import { WanderingSpinner } from './WanderingSpinner';
 import React, { useState, useEffect } from 'react';
 import { usePipelineData } from '../hooks/usePipelineData';
-// @ts-ignore
-import Plot from 'react-plotly.js';
+import Plot from './charts/Plot';
 
 interface StatsData {
   total_documents: number;
@@ -414,13 +413,13 @@ const PipelineThroughputChart = ({
       layout={{
         grid: { rows: 2, columns: 1, pattern: 'independent', roworder: 'top to bottom' },
         xaxis: {
-          title: '',
+          title: { text: '' },
           type: 'date',
           range: timeRangeWindow,
           anchor: 'y1',
         },
-        yaxis2: { title: 'Docs', domain: [0.55, 1], anchor: 'x' },
-        yaxis1: { title: 'Pages', domain: [0, 0.45], anchor: 'x' },
+        yaxis2: { title: { text: 'Docs' }, domain: [0.55, 1], anchor: 'x' },
+        yaxis1: { title: { text: 'Pages' }, domain: [0, 0.45], anchor: 'x' },
         height: 500,
         margin: { t: 30, b: 40, l: 80, r: 20 },
         paper_bgcolor: 'white',
@@ -480,11 +479,11 @@ const PipelinePhaseDistributionChart = ({
       ]}
       layout={{
         xaxis: {
-          title: '',
+          title: { text: '' },
           type: 'date',
           range: timeRangeWindow,
         },
-        yaxis: { title: 'Phase %', tickformat: ',.0%', automargin: true },
+        yaxis: { title: { text: 'Phase %' }, tickformat: ',.0%', automargin: true },
         height: 350,
         margin: { t: 20, b: 30, l: 80, r: 20 },
         paper_bgcolor: 'white',
@@ -535,11 +534,11 @@ const PipelineErrorChart = ({
       ]}
       layout={{
         xaxis: {
-          title: 'Time',
+          title: { text: 'Time' },
           type: 'date',
           range: timeRangeWindow,
         },
-        yaxis: { title: 'Errors', automargin: true },
+        yaxis: { title: { text: 'Errors' }, automargin: true },
         height: 350,
         margin: { t: 20, b: 50, l: 80, r: 20 },
         paper_bgcolor: 'white',

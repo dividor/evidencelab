@@ -3,9 +3,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 // html2canvas relies on browser APIs (canvas, document.fonts) that jsdom only
 // partially implements. Replace it with a deterministic stub.
-jest.mock('html2canvas', () => ({
+vi.mock('html2canvas', () => ({
   __esModule: true,
-  default: jest.fn(() =>
+  default: vi.fn(() =>
     Promise.resolve({
       toDataURL: () => 'data:image/jpeg;base64,STUB',
     }),
@@ -13,12 +13,12 @@ jest.mock('html2canvas', () => ({
 }));
 
 // Stub axios so the modal's submit doesn't try to hit the network.
-const mockAxiosPost = jest.fn(() => Promise.resolve({ data: {} }));
-jest.mock('axios', () => ({
+const mockAxiosPost = vi.fn(() => Promise.resolve({ data: {} }));
+vi.mock('axios', () => ({
   __esModule: true,
   default: {
     post: (...args: unknown[]) => mockAxiosPost(...args),
-    isAxiosError: jest.fn(() => false),
+    isAxiosError: vi.fn(() => false),
   },
 }));
 

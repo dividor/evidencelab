@@ -22,6 +22,13 @@ const getThumbnailUrl = (doc: any, dataSource: string): string | null => {
   return `${API_BASE_URL}/document/${docId}/thumbnail?data_source=${docDataSource}`;
 };
 
+/** A table cell's text: the value, or "-" when it is empty, zero or missing. */
+export const orDash = (value: unknown): React.ReactNode => (value || '-') as React.ReactNode;
+
+/** The data source's tag taxonomies, keyed by name; none when it has no tag stage. */
+export const getTaxonomies = (dataSourceConfig?: import('../../App').DataSourceConfigItem): Record<string, any> =>
+  dataSourceConfig?.pipeline?.tag?.taxonomies || {};
+
 const handleThumbnailError = (e: React.SyntheticEvent<HTMLImageElement>) => {
   const target = e.target as HTMLImageElement;
   target.style.display = 'none';
@@ -145,7 +152,7 @@ export const DocumentsTableRow: React.FC<{
     const lastUpdated = formatTimestamp(getLastUpdatedTimestamp(doc.stages || {}));
 
     // Get taxonomy configurations
-    const taxonomies = dataSourceConfig?.pipeline?.tag?.taxonomies || {};
+    const taxonomies = getTaxonomies(dataSourceConfig);
 
     const hasParsedStatus = hasSuccessfulParse(doc.status);
 
@@ -171,16 +178,16 @@ export const DocumentsTableRow: React.FC<{
           />
         </td>
         <DocumentMetadataCell doc={doc} onOpenToc={onOpenToc} onOpenMetadata={onOpenMetadata} />
-        <td>{doc.organization || '-'}</td>
+        <td>{orDash(doc.organization)}</td>
         <DocumentStatusCell
           doc={doc}
           onOpenTimeline={onOpenTimeline}
           onOpenLogs={onOpenLogs}
           canViewLogs={canModerate}
         />
-        <td>{doc.document_type || '-'}</td>
-        <td>{doc.published_year || '-'}</td>
-        <td>{doc.language || '-'}</td>
+        <td>{orDash(doc.document_type)}</td>
+        <td>{orDash(doc.published_year)}</td>
+        <td>{orDash(doc.language)}</td>
         {Object.keys(taxonomies).map((taxonomyKey) => (
           <TaxonomyCell
             key={taxonomyKey}
@@ -191,10 +198,10 @@ export const DocumentsTableRow: React.FC<{
           />
         ))}
         <DocumentFormatCell fileFormat={doc.file_format} />
-        <td>{doc.page_count || '-'}</td>
-        <td>{doc.file_size_mb || '-'}</td>
+        <td>{orDash(doc.page_count)}</td>
+        <td>{orDash(doc.file_size_mb)}</td>
         <DocumentErrorCell doc={doc} />
-        <td>{lastUpdated || '-'}</td>
+        <td>{orDash(lastUpdated)}</td>
         <td>{doc.ocr_applied ? 'Yes' : '-'}</td>
         <DocumentChunksCell doc={doc} onViewChunks={onViewChunks} />
         {USER_FEEDBACK && canModerate && (

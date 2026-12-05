@@ -13,7 +13,7 @@ import {
 } from '../utils/analytics';
 import { CookieConsent } from '../components/CookieConsent';
 
-jest.mock('../config', () => ({ GA_MEASUREMENT_ID: 'G-TEST123' }));
+vi.mock('../config', () => ({ GA_MEASUREMENT_ID: 'G-TEST123' }));
 
 const TEST_ID = 'G-TEST123';
 const CONSENT_KEY = 'ga-consent';

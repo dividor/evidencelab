@@ -24,6 +24,96 @@ function userInitials(user: AuthUser | null): string {
   return user?.email?.charAt(0).toUpperCase() || '?';
 }
 
+/** The signed-out button, which opens the sign-in dialog. */
+export function SignedOutMenu({
+  showLogin,
+  onOpenLogin,
+  onCloseLogin,
+  resetPasswordToken,
+}: {
+  showLogin: boolean;
+  onOpenLogin: () => void;
+  onCloseLogin: () => void;
+  resetPasswordToken: string | null;
+}) {
+  return (
+    <>
+      <button
+        className="user-menu-trigger user-menu-trigger-anonymous"
+        onClick={onOpenLogin}
+        title="Sign in"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+          <circle cx="12" cy="7" r="4" />
+        </svg>
+      </button>
+      {showLogin && (
+        <LoginModal
+          onClose={onCloseLogin}
+          resetToken={resetPasswordToken}
+          autoSignIn
+        />
+      )}
+    </>
+  );
+}
+
+/** The signed-in person's menu: their name, then the choices open to them. */
+export function UserMenuDropdown({
+  user,
+  showImpact,
+  showSavedResearch,
+  showAdmin,
+  onProfile,
+  onImpact,
+  onSavedResearch,
+  onAdmin,
+  onSignOut,
+}: {
+  user: AuthUser | null;
+  showImpact: boolean;
+  showSavedResearch: boolean;
+  showAdmin: boolean;
+  onProfile: () => void;
+  onImpact: () => void;
+  onSavedResearch: () => void;
+  onAdmin: () => void;
+  onSignOut: () => void;
+}) {
+  return (
+    <div className="dropdown-menu user-menu-dropdown">
+      <div className="user-menu-header">
+        <strong>{user?.display_name || user?.email}</strong>
+        {user?.display_name && (
+          <span className="user-menu-email">{user?.email}</span>
+        )}
+      </div>
+      <button className="dropdown-item" onClick={onProfile}>
+        Profile
+      </button>
+      {showImpact && (
+        <button className="dropdown-item" onClick={onImpact}>
+          Environmental impact
+        </button>
+      )}
+      {showSavedResearch && (
+        <button className="dropdown-item" onClick={onSavedResearch}>
+          Saved Research
+        </button>
+      )}
+      {showAdmin && (
+        <button className="dropdown-item" onClick={onAdmin}>
+          Admin
+        </button>
+      )}
+      <button className="dropdown-item user-menu-logout" onClick={onSignOut}>
+        Sign Out
+      </button>
+    </div>
+  );
+}
+
 const UserMenu: React.FC<UserMenuProps> = ({ onAdminClick, onLoadResearch, personalImpactEnabled }) => {
   const {
     user, isAuthenticated, isLoading, logout,
@@ -57,25 +147,12 @@ const UserMenu: React.FC<UserMenuProps> = ({ onAdminClick, onLoadResearch, perso
 
   if (!isAuthenticated) {
     return (
-      <>
-        <button
-          className="user-menu-trigger user-menu-trigger-anonymous"
-          onClick={() => setShowLogin(true)}
-          title="Sign in"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-            <circle cx="12" cy="7" r="4" />
-          </svg>
-        </button>
-        {showLogin && (
-          <LoginModal
-            onClose={() => { setShowLogin(false); clearResetPasswordToken(); }}
-            resetToken={resetPasswordToken}
-            autoSignIn
-          />
-        )}
-      </>
+      <SignedOutMenu
+        showLogin={showLogin}
+        onOpenLogin={() => setShowLogin(true)}
+        onCloseLogin={() => { setShowLogin(false); clearResetPasswordToken(); }}
+        resetPasswordToken={resetPasswordToken}
+      />
     );
   }
 
@@ -91,50 +168,17 @@ const UserMenu: React.FC<UserMenuProps> = ({ onAdminClick, onLoadResearch, perso
           {userInitials(user)}
         </button>
         {menuOpen && (
-          <div className="dropdown-menu user-menu-dropdown">
-            <div className="user-menu-header">
-              <strong>{user?.display_name || user?.email}</strong>
-              {user?.display_name && (
-                <span className="user-menu-email">{user?.email}</span>
-              )}
-            </div>
-            <button
-              className="dropdown-item"
-              onClick={() => { setShowProfile(true); setMenuOpen(false); }}
-            >
-              Profile
-            </button>
-            {personalImpactEnabled && user && (
-              <button
-                className="dropdown-item"
-                onClick={() => { setImpactUserId(user.id); closeMenu(); }}
-              >
-                Environmental impact
-              </button>
-            )}
-            {onLoadResearch && (
-              <button
-                className="dropdown-item"
-                onClick={() => { setShowSavedResearch(true); setMenuOpen(false); }}
-              >
-                Saved Research
-              </button>
-            )}
-            {user?.is_superuser && onAdminClick && (
-              <button
-                className="dropdown-item"
-                onClick={() => { onAdminClick(); setMenuOpen(false); }}
-              >
-                Admin
-              </button>
-            )}
-            <button
-              className="dropdown-item user-menu-logout"
-              onClick={() => { logout(); setMenuOpen(false); }}
-            >
-              Sign Out
-            </button>
-          </div>
+          <UserMenuDropdown
+            user={user}
+            showImpact={Boolean(personalImpactEnabled && user)}
+            showSavedResearch={Boolean(onLoadResearch)}
+            showAdmin={Boolean(user?.is_superuser && onAdminClick)}
+            onProfile={() => { setShowProfile(true); setMenuOpen(false); }}
+            onImpact={() => { if (user) setImpactUserId(user.id); closeMenu(); }}
+            onSavedResearch={() => { setShowSavedResearch(true); setMenuOpen(false); }}
+            onAdmin={() => { onAdminClick?.(); setMenuOpen(false); }}
+            onSignOut={() => { logout(); setMenuOpen(false); }}
+          />
         )}
       </div>
       {showProfile && (

@@ -30,7 +30,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -74,7 +74,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -111,11 +111,11 @@ jobs:
         working-directory: ui/frontend
         run: npm ci
 
-      - name: Run npm audit
+      # Fails on a high or critical advisory, dev dependencies included, the
+      # same level as the other scanners.
+      - name: Audit the web app dependencies
         working-directory: ui/frontend
-        run: |
-          npm audit --audit-level=high || true
-        continue-on-error: true
+        run: npm audit --audit-level=high
 
       - name: Audit the Heatmapper app dependencies
         run: npm audit --prefix mcp_server/resources/heatmap --audit-level=high
@@ -162,7 +162,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -735,7 +735,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -747,5 +747,15 @@ jobs:
         run: cp "${{ github.workspace }}/config.json" "${{ github.workspace }}/ui/frontend/src/config.json"
 
       - name: Run UI unit tests
-        run: npm test -- --watchAll=false
+        run: npm test
+        working-directory: ui/frontend
+
+      - name: Lint the web app
+        run: npm run lint
+        working-directory: ui/frontend
+
+      # Type check, production build, and the build's own checks (no inline
+      # script, source map, inline font or eval: scripts/check-build.js).
+      - name: Build the web app
+        run: npm run build
         working-directory: ui/frontend

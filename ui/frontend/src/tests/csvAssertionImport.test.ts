@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import axios from 'axios';
 import { parseQaCsv } from '../components/admin/testing/csv';
 import {
@@ -6,9 +7,9 @@ import {
   importDatasetWithExperiment,
 } from '../components/admin/testing/experimentImport';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api' }));
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('../config', () => ({ __esModule: true, default: '/api' }));
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
 const HEADER = 'query,tags,notes,filters,expectation';
 const NAME = 'My set';
@@ -110,7 +111,7 @@ describe('importDatasetWithExperiment', () => {
   ];
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
   });
 
   const wireSuccess = () => {

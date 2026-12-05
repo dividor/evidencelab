@@ -6,7 +6,7 @@ import type { SummaryStats, TestRun } from '../types/testing';
 // Capture the props Plotly is rendered with so we can assert on the plotted data
 // without depending on Plotly's DOM output.
 let lastPlotProps: { data?: Array<{ x?: number[]; y?: number[] }> } | null = null;
-jest.mock('react-plotly.js', () => ({
+vi.mock('../components/charts/Plot', () => ({
   __esModule: true,
   default: (props: { data?: Array<{ x?: number[]; y?: number[] }> }) => {
     lastPlotProps = props;

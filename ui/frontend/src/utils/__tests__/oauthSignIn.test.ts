@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import {
   accountPickRequested,
   acknowledgeSignInFailure,
@@ -50,7 +51,9 @@ describe('onlyOAuthProvider', () => {
 });
 
 describe('pauseAutoSignIn / pickAccountNextTime / resumeAutoSignIn', () => {
-  beforeEach(() => window.sessionStorage.clear());
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
 
   it('goes without asking in a fresh tab', () => {
     expect(autoSignInPaused()).toBe(false);
@@ -97,7 +100,7 @@ describe('pauseAutoSignIn / pickAccountNextTime / resumeAutoSignIn', () => {
 
 describe('whenPersonReturns', () => {
   let stop: () => void = () => {};
-  const back = jest.fn();
+  const back = vi.fn();
   const move = (x: number, y: number) =>
     window.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
 
@@ -153,7 +156,11 @@ describe('signInFailureHere / acknowledgeSignInFailure', () => {
   const openAt = (address: string) => window.history.replaceState(null, '', address);
   const address = () => window.location.pathname + window.location.search + window.location.hash;
 
-  beforeEach(() => window.sessionStorage.clear());
+  beforeEach(() => {
+
+    window.sessionStorage.clear();
+
+  });
   afterAll(() => openAt('/'));
 
   it('sees the mark the server adds when it gave up on a sign-in', () => {
@@ -231,11 +238,11 @@ describe('startOAuthSignIn', () => {
 
   afterEach(() => {
     (window as unknown as { location: Location }).location = originalLocation;
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
   });
 
   const mockFetch = (ok: boolean, httpStatus: number, body: object) => {
-    global.fetch = jest.fn().mockResolvedValue({
+    global.fetch = vi.fn().mockResolvedValue({
       ok,
       status: httpStatus,
       json: () => Promise.resolve(body),
@@ -247,7 +254,7 @@ describe('startOAuthSignIn', () => {
 
     await startOAuthSignIn('microsoft');
 
-    const calledUrl = (global.fetch as jest.Mock).mock.calls[0][0] as string;
+    const calledUrl = (global.fetch as Mock).mock.calls[0][0] as string;
     expect(calledUrl).toContain('/auth/microsoft/authorize');
     expect(calledUrl).toContain('return_to=' + encodeURIComponent('/search?q=school+meals'));
     expect(calledUrl).not.toContain('prompt=');
@@ -259,7 +266,7 @@ describe('startOAuthSignIn', () => {
 
     await startOAuthSignIn('microsoft', { pickAccount: true });
 
-    const calledUrl = (global.fetch as jest.Mock).mock.calls[0][0] as string;
+    const calledUrl = (global.fetch as Mock).mock.calls[0][0] as string;
     expect(calledUrl).toContain('/auth/microsoft/authorize?return_to=');
     expect(calledUrl).toContain('&prompt=select_account');
     expect(assignedHref).toBe(MICROSOFT_PAGE);

@@ -119,7 +119,6 @@ export function useGroupDefaults(
     if (appliedRef.current === fingerprint) return;
     applyGroupDefaults(groupDefaults, setters);
     appliedRef.current = fingerprint;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupDefaults]);
 
   return groupDefaults;

@@ -237,15 +237,8 @@ export const DocumentsTable: React.FC<DocumentsTableProps> = ({
   const setRef = React.useCallback(
     (node: HTMLDivElement | null) => {
       setTableContainer(node);
-      // Forward external ref
-      if (tableContainerRef) {
-        if (typeof tableContainerRef === 'function') {
-          // @ts-ignore
-          tableContainerRef(node);
-        } else {
-          (tableContainerRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
-        }
-      }
+      // Forward to the page's ref (a useRef object, never a callback ref).
+      tableContainerRef.current = node;
     },
     [tableContainerRef]
   );

@@ -18,7 +18,9 @@ const section: BriefSection = {
 };
 
 describe('Brief research failure status', () => {
-  beforeEach(() => sessionStorage.clear());
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
 
   test('stores the reason and previous version for failed sections in the same brief', () => {
     const researchFailure = { mode: 'generate' as const, message: 'The stream ended early.' };
