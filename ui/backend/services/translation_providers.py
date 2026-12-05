@@ -64,6 +64,16 @@ class TranslationConfigError(TranslationError):
     """The selected provider is missing a required setting."""
 
 
+class TranslationFailedError(TranslationError):
+    """The provider was asked to translate and did not return a translation.
+
+    Raised by ``translation_service.translate_text`` when the provider raises
+    or returns empty text. The API answers 502 with a short message, so a user
+    who asked for French never receives the English original as if it were
+    the translation.
+    """
+
+
 class TranslationProvider(ABC):
     """One translation backend.
 
@@ -124,7 +134,12 @@ class GoogleTranslateProvider(TranslationProvider):
         for css_class in self._RESULT_CLASSES:
             result = page.find("div", {"class": css_class})
             if result is not None:
-                return result.get_text(strip=True) or text
+                translated = result.get_text(strip=True)
+                if not translated:
+                    raise TranslationError(
+                        "Google Translate's page held an empty translation"
+                    )
+                return translated
         raise TranslationError("Google Translate's page held no translation")
 
 

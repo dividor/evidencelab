@@ -7,11 +7,15 @@ pieces that fit the provider's request cap, and reassembles the result. The
 provider that translates each piece comes from
 :mod:`ui.backend.services.translation_providers` and is chosen by the
 ``TRANSLATION_PROVIDER`` environment variable.
+
+Translation either succeeds for every piece or fails as a whole: when the
+provider raises or answers with empty text, ``translate_text`` raises
+:class:`TranslationFailedError`. It never hands back the original text in
+place of a translation.
 """
 
 from __future__ import annotations
 
-import logging
 import re
 from typing import List, Optional
 
@@ -22,13 +26,12 @@ from ui.backend.services.ai_daily_limit import check_ai_allowance
 from ui.backend.services.llm_service import summarize_usage_metadata
 from ui.backend.services.translation_providers import (
     LlmTranslationProvider,
+    TranslationFailedError,
     TranslationProvider,
     get_translation_provider,
 )
 from ui.backend.services.usage_recorder import schedule_llm_usage_recording
 from ui.backend.utils.language_codes import LANGUAGE_NAMES
-
-logger = logging.getLogger(__name__)
 
 # Language names (lower-cased) or ISO 639-1 codes accepted from the UI, mapped
 # to codes. Provider-specific spellings (Google's ``zh-CN``) are applied by
@@ -69,6 +72,25 @@ def _pack_units(units: List[str], limit: int, joiner: str) -> List[str]:
     return chunks
 
 
+def _translate_piece(
+    provider: TranslationProvider, source: str, target: str, piece: str
+) -> str:
+    """Translate one piece that fits the provider's request cap.
+
+    A blank piece (only spaces or marker padding) has nothing to translate
+    and is returned as it is. Any other piece must come back as non-empty
+    text, or the whole translation fails.
+    """
+    if not piece.strip():
+        return piece
+    translated = provider.translate(piece, source, target)
+    if not translated or not translated.strip():
+        raise TranslationFailedError(
+            f"Translation provider '{provider.name}' returned no text"
+        )
+    return translated
+
+
 def _translate_oversized_paragraph(
     provider: TranslationProvider, source: str, target: str, chunk: str
 ) -> str:
@@ -82,11 +104,11 @@ def _translate_oversized_paragraph(
     for sentence_chunk in _pack_units(re.split(r"(?<=[.!?])\s+", chunk), limit, " "):
         if len(sentence_chunk) > limit:
             word_chunks = _pack_units(sentence_chunk.split(" "), limit, " ")
-            out.extend(provider.translate(w, source, target) or w for w in word_chunks)
-        else:
-            out.append(
-                provider.translate(sentence_chunk, source, target) or sentence_chunk
+            out.extend(
+                _translate_piece(provider, source, target, w) for w in word_chunks
             )
+        else:
+            out.append(_translate_piece(provider, source, target, sentence_chunk))
     return " ".join(out)
 
 
@@ -102,13 +124,13 @@ def _translate_protected(
     """
     limit = provider.max_request_chars
     if len(protected) <= limit:
-        return provider.translate(protected, source, target)
+        return _translate_piece(provider, source, target, protected)
     para_chunks = _pack_units(protected.split(_PARA_MARKER), limit, _PARA_MARKER)
     return _PARA_MARKER.join(
         (
             _translate_oversized_paragraph(provider, source, target, chunk)
             if len(chunk) > limit
-            else provider.translate(chunk, source, target) or chunk
+            else _translate_piece(provider, source, target, chunk)
         )
         for chunk in para_chunks
     )
@@ -150,10 +172,9 @@ async def translate_text(
     Raises:
         TranslationDisabledError: when ``TRANSLATION_PROVIDER=off``.
         TranslationConfigError: when the configured provider is unusable.
-
-    A provider failure on an otherwise valid configuration is logged and the
-    original text is returned, so a flaky third-party endpoint degrades a
-    result to its source language rather than failing the whole request.
+        TranslationFailedError: when the provider fails or returns empty
+            text for any piece. The provider's own error is chained as the
+            cause, for the server log.
     """
     if not text:
         return ""
@@ -174,10 +195,15 @@ async def translate_text(
         translated = await run_in_threadpool(
             _translate_protected, active, source, target, protected
         )
-        return _restore(translated) if translated else text
+        return _restore(translated)
+    except TranslationFailedError:
+        raise
     except Exception as exc:
-        logger.error("Translation failed (%s): %s", active.name, exc)
-        return text
+        # Any provider error (HTTP refusal, timeout, LLM error) means the text
+        # was not translated. The caller turns this into an error response.
+        raise TranslationFailedError(
+            f"Translation provider '{active.name}' failed: {exc}"
+        ) from exc
     finally:
         if usage is not None and llm_call is not None:
             schedule_llm_usage_recording(
