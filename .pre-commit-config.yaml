@@ -78,10 +78,9 @@ repos:
         exclude: ^(tests/|alembic/|analysis/prototypes/|pipeline/integration/)
 
   # Dockerfile linting with Hadolint
-  # The same three ignored rules as CI's Hadolint steps (.github/workflows/ci.yml):
-  # - DL3008/DL3013: Pin versions in apt/pip (pip versions are pinned in
-  #   requirements.txt; apt takes Debian's current security fixes)
-  # - DL3042: Avoid cache dir (handled differently)
+  # The one rule CI's Hadolint step for the Python image also leaves off
+  # (.github/workflows/ci.yml explains why): DL3008, pin every Debian
+  # package version. Pinned versions would block Debian's security fixes.
   - repo: https://github.com/hadolint/hadolint
     rev: v2.15.1
     hooks:
@@ -91,7 +90,7 @@ repos:
         # Keep this the version CI's hadolint-action runs, so a commit that
         # passes here passes CI (tests/unit/test_ci_scanners_block.py).
         entry: ghcr.io/hadolint/hadolint:v2.15.1 hadolint
-        args: ['--ignore', 'DL3008', '--ignore', 'DL3013', '--ignore', 'DL3042']
+        args: ['--ignore', 'DL3008']
 
   # Secret scanning with detect-secrets
   - repo: https://github.com/Yelp/detect-secrets

@@ -8,8 +8,9 @@ on:
   # Every Monday, and by hand (Actions, CI, Run workflow), the security jobs
   # scan main again: code-quality, security-scan, sbom and container-scan, with
   # the same rules that block a pull request. A new advisory against code that
-  # hasn't changed then fails a run, and GitHub emails whoever last changed this
-  # schedule. The tests run only on pushes and pull requests.
+  # hasn't changed then fails a run, and the scan-issue job opens an issue
+  # assigned to the repository's owner; the next passing scan closes it. The
+  # tests run only on pushes and pull requests.
   schedule:
     - cron: '0 5 * * 1'
   workflow_dispatch:
@@ -83,10 +84,10 @@ jobs:
         run: pip install -r security-requirements.txt
 
       # Python dependency vulnerability scanning. Any known advisory against a
-      # package the requirements files install fails the build.
+      # package in any of the repository's requirements files fails the build.
       - name: Run pip-audit
         run: |
-          pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt --desc on
+          pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt -r notebooks/requirements.txt --desc on
 
       # Python SAST with Bandit. Any high-severity finding fails the build,
       # with every check on. (pre-commit also fails on medium findings, with
@@ -120,24 +121,31 @@ jobs:
       - name: Audit the Heatmapper app dependencies
         run: npm audit --prefix mcp_server/resources/heatmap --audit-level=high
 
-      # Dockerfile linting. Any warning fails the build.
+      - name: Audit the UX review tool's dependencies
+        run: npm audit --prefix .github/review/ux --audit-level=high
+
+      # Dockerfile linting. Any warning fails the build. One rule is off, and
+      # only for the Python image: DL3008 asks for every Debian package to be
+      # pinned to an exact version. Pinned versions would stop the image
+      # taking Debian's security fixes, and old versions vanish from Debian's
+      # servers, which breaks the build. Instead the base image is pinned by
+      # digest (Dependabot moves it), and Trivy below fails the build on any
+      # fixable high or critical advisory in the installed packages.
       - name: Run Hadolint on the Python image's Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: Dockerfile
-          ignore: DL3008,DL3013,DL3042
+          ignore: DL3008
 
       - name: Run Hadolint on the web image's Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: ui/frontend/Dockerfile.prod
-          ignore: DL3008,DL3013,DL3042
 
       - name: Run Hadolint on the development web Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: ui/frontend/Dockerfile
-          ignore: DL3008,DL3013,DL3042
 
       # Secret scanning with Gitleaks
       - name: Run Gitleaks
@@ -193,8 +201,9 @@ jobs:
             sbom-javascript.json
         if: always()
 
+  # Runs on every pull request, Dependabot's included: a dependency update
+  # changes what goes into the images, so it is scanned like any other change.
   container-scan:
-    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     needs: security-scan
     steps:
@@ -208,8 +217,10 @@ jobs:
           docker system prune -af
           df -h /
 
+      # Only for Docker Hub's pull rate limits. Dependabot and fork pull
+      # requests get no repository secrets, so they pull without logging in.
       - name: Log in to Docker Hub
-        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -267,6 +278,34 @@ jobs:
           severity: 'CRITICAL,HIGH'
           exit-code: '1'
 
+  # The weekly scan of main has no pull request to block, so its result
+  # becomes an issue someone must close: a failure opens one (or adds the run
+  # to the one already open), and a pass closes it. scripts/ci/scan_issue.py.
+  scan-issue:
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: [code-quality, security-scan, sbom, container-scan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Open, update or close the scan issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          failed=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")')
+          if [ -n "$failed" ]; then
+            FAILED_JOBS="$failed" python3 scripts/ci/scan_issue.py failed
+          else
+            python3 scripts/ci/scan_issue.py passed
+          fi
+
   tests:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -316,9 +355,12 @@ jobs:
           path: coverage.xml
 
   integration-tests:
-    # Fork PRs receive no repository or environment secrets, so the compose
-    # stack cannot start; maintainers run this suite on a same-repo branch.
-    if: github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    # Fork pull requests receive no secrets, so the stack's AI models cannot
+    # be reached; maintainers run this suite on a same-repo branch. Dependabot
+    # pull requests run it like any other: their model keys come from the
+    # repository's Dependabot secrets (Settings, Secrets and variables,
+    # Dependabot), and the first step fails if those are missing.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     needs: [tests, ui-tests]
     environment: ENV1
@@ -335,11 +377,6 @@ jobs:
     env:
       API_BASE_URL: ${{ vars.API_BASE_URL }}
       UI_BASE_URL: ${{ vars.UI_BASE_URL }}
-      API_SECRET_KEY: ${{ secrets.API_SECRET_KEY || 'ci-integration-test-key' }}
-      # The web interface's key is public, so it differs from API_SECRET_KEY:
-      # the MCP and A2A tests use API_SECRET_KEY, which MCP refuses when it is
-      # also the key built into the page.
-      REACT_APP_API_KEY: ${{ format('{0}-web', secrets.API_SECRET_KEY || 'ci-integration-test-key') }}
       DENSE_EMBEDDING_MODEL: ${{ vars.DENSE_EMBEDDING_MODEL }}
       QDRANT_HOST: ${{ vars.QDRANT_HOST }}
       CELERY_BROKER_URL: ${{ vars.CELERY_BROKER_URL }}
@@ -354,14 +391,46 @@ jobs:
       DATA_MOUNT_PATH: ${{ vars.DATA_MOUNT_PATH }}
       SHORT_QUERY_DENSE_WEIGHT: ${{ vars.SHORT_QUERY_DENSE_WEIGHT }}
       HUGGINGFACE_API_KEY: ${{ secrets.HUGGINGFACE_API_KEY }}
-      AUTH_SECRET_KEY: ${{ secrets.AUTH_SECRET_KEY }}
-      KEY_ENCRYPTION_KEY: ${{ secrets.KEY_ENCRYPTION_KEY }}
-      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
       # Translation in this stack uses the project's Azure Foundry model
       # (gpt-4.1-mini), not Google. The translation step below says why.
       TRANSLATION_PROVIDER: llm
       TRANSLATION_LLM_MODEL: gpt-4.1-mini
     steps:
+      - name: Check the model keys are set
+        run: |
+          missing=""
+          [ -n "$AZURE_FOUNDRY_KEY" ] || missing="$missing AZURE_FOUNDRY_KEY"
+          [ -n "$HUGGINGFACE_API_KEY" ] || missing="$missing HUGGINGFACE_API_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::These secrets are empty for this run:$missing. Add them under Settings, Secrets and variables, Actions (and Dependabot, for Dependabot's pull requests)."
+            exit 1
+          fi
+
+      # The test stack is thrown away after the run, so its own secrets are
+      # made fresh for each run rather than stored: the API key, the sign-in
+      # signing key, the key that encrypts stored keys (a Fernet key, 32
+      # random bytes in URL-safe base64) and the database password. The web
+      # interface's key is public, so it differs from API_SECRET_KEY: the MCP
+      # and A2A tests use API_SECRET_KEY, which MCP refuses when it is also
+      # the key built into the page.
+      - name: Make this run's test-stack secrets
+        run: |
+          api_key=$(openssl rand -hex 32)
+          web_key=$(openssl rand -hex 32)
+          auth_key=$(openssl rand -hex 32)
+          fernet_key=$(openssl rand -base64 32 | tr '+/' '-_')
+          db_password=$(openssl rand -hex 16)
+          for value in "$api_key" "$web_key" "$auth_key" "$fernet_key" "$db_password"; do
+            echo "::add-mask::$value"
+          done
+          {
+            echo "API_SECRET_KEY=$api_key"
+            echo "REACT_APP_API_KEY=$web_key"
+            echo "AUTH_SECRET_KEY=$auth_key"
+            echo "KEY_ENCRYPTION_KEY=$fernet_key"
+            echo "POSTGRES_PASSWORD=$db_password"
+          } >> "$GITHUB_ENV"
+
       # Two commits deep, so the UX review can see this pull request's change
       # (`git diff HEAD^1 HEAD` on the pull request merged into its base).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -420,8 +489,10 @@ jobs:
           test -f .env || touch .env
         working-directory: ${{ github.workspace }}
 
+      # Only for Docker Hub's pull rate limits. Dependabot and fork pull
+      # requests get no repository secrets, so they pull without logging in.
       - name: Log in to Docker Hub
-        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
