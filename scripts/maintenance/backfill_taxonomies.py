@@ -33,6 +33,9 @@ import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Optional
+
+from psycopg2 import sql
 
 # Add repo root to path
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
@@ -158,6 +161,39 @@ def process_doc_worker(doc_id, doc_data, data_source, wet_run):
         return False
 
 
+_SELECT_DOCS = """
+    SELECT doc_id, sys_full_summary, sys_stages, map_title, src_doc_raw_metadata
+    FROM {table}
+"""
+
+_INDEXED_WITH_SUMMARY = """
+    WHERE sys_status = 'indexed'
+      AND sys_full_summary IS NOT NULL
+    ORDER BY sys_last_updated DESC
+"""
+
+
+def select_docs_query(
+    docs_table: str,
+    target_doc_id: Optional[str] = None,
+    target_records: Optional[list] = None,
+) -> tuple[sql.Composed, Optional[tuple]]:
+    """The query that picks the documents to backfill, and its parameters.
+
+    One document when ``target_doc_id`` is set, the listed documents when
+    ``target_records`` is set, otherwise every indexed document with a
+    summary, most recently updated first.
+    """
+    select = sql.SQL(_SELECT_DOCS).format(table=sql.Identifier(docs_table))
+    if target_doc_id:
+        return select + sql.SQL("WHERE doc_id = %s"), (target_doc_id,)
+    if target_records:
+        placeholders = sql.SQL(",").join(sql.Placeholder() * len(target_records))
+        where = sql.SQL("WHERE doc_id IN ({})").format(placeholders)
+        return select + where, tuple(target_records)
+    return select + sql.SQL(_INDEXED_WITH_SUMMARY), None
+
+
 def backfill_taxonomies(
     data_source: str,
     dry_run: bool = True,
@@ -174,30 +210,7 @@ def backfill_taxonomies(
     # Query for documents to process
     logger.info("Querying for indexed documents with summaries...")
 
-    if target_doc_id:
-        query = f"""
-            SELECT doc_id, sys_full_summary, sys_stages, map_title, src_doc_raw_metadata
-            FROM docs_{data_source}
-            WHERE doc_id = %s
-        """
-        params = (target_doc_id,)
-    elif target_records:
-        placeholders = ",".join(["%s"] * len(target_records))
-        query = f"""
-            SELECT doc_id, sys_full_summary, sys_stages, map_title, src_doc_raw_metadata
-            FROM docs_{data_source}
-            WHERE doc_id IN ({placeholders})
-        """
-        params = tuple(target_records)
-    else:
-        query = f"""
-            SELECT doc_id, sys_full_summary, sys_stages, map_title, src_doc_raw_metadata
-            FROM docs_{data_source}
-            WHERE sys_status = 'indexed'
-              AND sys_full_summary IS NOT NULL
-            ORDER BY sys_last_updated DESC
-        """
-        params = None
+    query, params = select_docs_query(db.pg.docs_table, target_doc_id, target_records)
 
     all_docs = {}
     with db.pg._get_conn() as conn:

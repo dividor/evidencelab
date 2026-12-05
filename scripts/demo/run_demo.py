@@ -22,6 +22,7 @@ What it does:
 import argparse
 import base64
 import copy
+import http.client
 import json
 import os
 import re
@@ -31,6 +32,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -594,11 +596,36 @@ def run_pipeline_host(num_docs):
         sys.exit(1)
 
 
+def http_get_status(url, headers=None, timeout=3):
+    """Send a GET to an http or https URL and return the HTTP status code.
+
+    Uses http.client so the script needs nothing beyond the standard
+    library, and so only http and https URLs can be opened. Redirects are
+    not followed. Raises OSError or http.client.HTTPException when the
+    server can't be reached or answers with something that isn't HTTP.
+    """
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "http":
+        connection_class = http.client.HTTPConnection
+    elif parts.scheme == "https":
+        connection_class = http.client.HTTPSConnection
+    else:
+        raise ValueError(f"Only http and https URLs can be checked, got {url!r}")
+    path = parts.path or "/"
+    if parts.query:
+        path = f"{path}?{parts.query}"
+    connection = connection_class(parts.hostname, parts.port, timeout=timeout)
+    try:
+        connection.request("GET", path, headers=headers or {})
+        response = connection.getresponse()
+        response.read()
+        return response.status
+    finally:
+        connection.close()
+
+
 def start_services():
     """Start embedding server, API, and UI, then wait for the API to be ready."""
-    import urllib.error
-    import urllib.request
-
     # Ensure the Docker embedding server, API, and UI are running
     print("  Starting embedding-server, API, and UI...")
     subprocess.run(
@@ -621,15 +648,14 @@ def start_services():
         time.sleep(2)
         print(".", end="", flush=True)
         try:
-            req = urllib.request.Request(
+            status = http_get_status(
                 "http://localhost:8000/",
                 headers={"X-API-Key": api_key} if api_key else {},
             )
-            resp = urllib.request.urlopen(req, timeout=3)
-            if resp.status == 200:
+            if status == 200:
                 print(" ready!")
                 return
-        except (urllib.error.URLError, OSError):
+        except (http.client.HTTPException, OSError):
             pass
     print(" ready!")
 
@@ -951,18 +977,14 @@ def run_pipeline_hub(num_docs):
 
 def wait_for_hub_api(port, attempts=HUB_READY_ATTEMPTS, delay=2.0):
     """Wait until the API answers through the web interface; stop if it never does."""
-    import urllib.error
-    import urllib.request
-
     url = f"http://localhost:{port}/api/health"
     print(f"  Waiting for {url}", end="", flush=True)
     for _ in range(attempts):
         try:
-            with urllib.request.urlopen(url, timeout=3) as resp:
-                if resp.status == 200:
-                    print(" ready!")
-                    return
-        except (urllib.error.URLError, OSError):
+            if http_get_status(url) == 200:
+                print(" ready!")
+                return
+        except (http.client.HTTPException, OSError):
             pass
         print(".", end="", flush=True)
         time.sleep(delay)

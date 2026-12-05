@@ -123,3 +123,63 @@ class TestGroupDocIdsByValue:
         ]
         groups = bf.group_doc_ids_by_value(rows, "src_quality_rating")
         assert groups == {"Satisfactory or above": ["a", "b"]}
+
+
+# ---------------------------------------------------------------------------
+# fetch_doc_values: the SQL it sends
+# ---------------------------------------------------------------------------
+
+
+def _capturing_conn(rows):
+    """A connection whose cursor records each execute call and returns ``rows``."""
+    from unittest.mock import MagicMock
+
+    cur = MagicMock()
+    cur.fetchall.return_value = rows
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+    return conn, cur
+
+
+@pytest.mark.unit
+class TestFetchDocValuesSql:
+    def test_fetch_doc_values_when_column_and_jsonb_then_same_sql_as_before(
+        self, pg_render_conn
+    ):
+        from tests.support.sql_render import render
+
+        specs = bf.build_field_specs(
+            BLOCK, ["src_evaluation_category", "map_region", "src_quality_rating"]
+        )
+        conn, cur = _capturing_conn([("d1", "Policy", "Asia", "Good")])
+
+        records = bf.fetch_doc_values(conn, "docs_wfp", specs)
+
+        query, params = cur.execute.call_args.args
+        assert render(query, pg_render_conn) == (
+            "SELECT doc_id, src_doc_raw_metadata->>%s, "
+            '"map_region", src_doc_raw_metadata->>%s FROM "docs_wfp"'
+        )
+        assert params == ["Evaluation category", "Quality rating"]
+        assert records == [
+            {
+                "doc_id": "d1",
+                "src_evaluation_category": "Policy",
+                "map_region": "Asia",
+                "src_quality_rating": "Good",
+            }
+        ]
+
+    def test_fetch_doc_values_when_only_columns_then_no_params(self, pg_render_conn):
+        from tests.support.sql_render import render
+
+        specs = bf.build_field_specs(BLOCK, ["map_region", "map_country"])
+        conn, cur = _capturing_conn([])
+
+        assert bf.fetch_doc_values(conn, "docs_wfp", specs) == []
+
+        query, params = cur.execute.call_args.args
+        assert render(query, pg_render_conn) == (
+            'SELECT doc_id, "map_region", "map_country" FROM "docs_wfp"'
+        )
+        assert params == []

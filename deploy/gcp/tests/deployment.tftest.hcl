@@ -85,6 +85,10 @@ run "nginx_reaches_the_api_and_mcp_in_the_same_instance" {
     )
     error_message = "nginx should reach the api and mcp on localhost."
   }
+  assert {
+    condition     = anytrue([for e in google_cloud_run_v2_service.web[0].template[0].containers[2].env : e.name == "MCP_HOST" && e.value == "0.0.0.0"])
+    error_message = "The mcp server has no default address, so it must listen on all of them for Cloud Run's startup checks."
+  }
 }
 
 run "only_the_web_service_is_public" {

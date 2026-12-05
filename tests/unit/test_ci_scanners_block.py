@@ -233,3 +233,37 @@ def test_trivy_when_read_then_only_the_api_image_passes_over_unfixed_findings():
     # counts them. The web image is Alpine-based and has none: it counts all.
     assert STEPS["Run Trivy on API image"]["with"]["ignore-unfixed"] is True
     assert "ignore-unfixed" not in STEPS["Run Trivy on UI image"]["with"]
+
+
+BANDIT = "Run Bandit (fails on medium and high severity)"
+# Every Python folder of the app. Until December 2026 CI scanned only the
+# first two, at high severity, and kept the medium findings as a report.
+BANDIT_FOLDERS = ["pipeline/", "ui/backend/", "mcp_server/", "a2a_server/", "scripts/"]
+
+
+def _pre_commit_bandit() -> dict:
+    config = yaml.safe_load((CI.parents[2] / ".pre-commit-config.yaml").read_text())
+    return next(
+        hook
+        for repo in config["repos"]
+        for hook in repo.get("hooks", [])
+        if hook["id"] == "bandit"
+    )
+
+
+def test_bandit_when_read_then_ci_fails_on_medium_with_every_check_on():
+    step = STEPS[BANDIT]
+    _assert_step_can_fail(step)
+    assert step["run"].split() == ["bandit", "-r", *BANDIT_FOLDERS, "-ll"]
+
+
+def test_bandit_when_read_then_no_step_runs_it_only_to_report():
+    scans = [name for name, step in STEPS.items() if "bandit" in step.get("run", "")]
+    assert scans == [BANDIT]
+
+
+def test_bandit_when_read_then_pre_commit_skips_no_check_or_file():
+    hook = _pre_commit_bandit()
+    assert hook["args"] == ["-ll", "--ignore-nosec"]
+    assert "exclude" not in hook
+    assert "files" not in hook

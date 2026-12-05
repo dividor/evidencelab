@@ -6,7 +6,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
-from sqlalchemy import text
+from sqlalchemy import bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ui.backend.auth.db import get_async_session
@@ -40,6 +40,37 @@ class McpAuditResponse(BaseModel):
     page_size: int
 
 
+# The filters an admin can choose, each a fixed condition with a bound value.
+_AUDIT_FILTERS = {
+    "protocol": text("protocol = :protocol"),
+    "status": text("status = :status"),
+}
+
+_AUDIT_COLUMNS = (
+    "a.id",
+    "a.created_at",
+    "a.protocol",
+    "a.tool_name",
+    "a.auth_type",
+    "a.user_id",
+    "a.client_ip",
+    "a.duration_ms",
+    "a.status",
+    "a.error_message",
+    "a.output_summary",
+    "a.input_params",
+    "u.email AS user_email",
+    "NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), '')"
+    " AS user_display_name",
+)
+
+# Audit rows with the account that made each call, when there is one.
+_AUDIT_FROM = (
+    "mcp_audit_log a LEFT JOIN users u ON u.id::text = a.user_id"
+    " AND a.user_id NOT IN ('', 'unknown', 'env_key')"
+)
+
+
 @router.get("/", response_model=McpAuditResponse)
 async def list_mcp_audit(
     page: int = Query(1, ge=1),
@@ -50,49 +81,32 @@ async def list_mcp_audit(
     db: AsyncSession = Depends(get_async_session),
 ):
     """Return a paginated, newest-first list of MCP/A2A audit log entries."""
-    where_clauses = []
-    bind_params: dict = {}
+    bind_params: dict = {
+        name: value
+        for name, value in (("protocol", protocol), ("status", status))
+        if value
+    }
+    filters = [_AUDIT_FILTERS[name] for name in bind_params]
 
-    if protocol:
-        where_clauses.append("protocol = :protocol")
-        bind_params["protocol"] = protocol
-    if status:
-        where_clauses.append("status = :status")
-        bind_params["status"] = status
-
-    where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-
-    count_result = await db.execute(
-        text(f"SELECT COUNT(*) FROM mcp_audit_log {where_sql}"),
-        bind_params,
+    count_query = (
+        select(text("COUNT(*)")).select_from(text("mcp_audit_log")).where(*filters)
     )
+    count_result = await db.execute(count_query, bind_params)
     total = count_result.scalar() or 0
 
     offset = (page - 1) * page_size
     bind_params["limit"] = page_size
     bind_params["offset"] = offset
 
-    rows = await db.execute(
-        text(f"""
-            SELECT
-                a.id, a.created_at, a.protocol, a.tool_name, a.auth_type,
-                a.user_id, a.client_ip, a.duration_ms, a.status,
-                a.error_message, a.output_summary, a.input_params,
-                u.email  AS user_email,
-                NULLIF(
-                    TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')),
-                    ''
-                ) AS user_display_name
-            FROM mcp_audit_log a
-            LEFT JOIN users u
-                ON u.id::text = a.user_id
-                AND a.user_id NOT IN ('', 'unknown', 'env_key')
-            {where_sql}
-            ORDER BY a.created_at DESC
-            LIMIT :limit OFFSET :offset
-            """),
-        bind_params,
+    page_query = (
+        select(*[text(column) for column in _AUDIT_COLUMNS])
+        .select_from(text(_AUDIT_FROM))
+        .where(*filters)
+        .order_by(text("a.created_at DESC"))
+        .limit(bindparam("limit"))
+        .offset(bindparam("offset"))
     )
+    rows = await db.execute(page_query, bind_params)
 
     items = [
         McpAuditEntry(

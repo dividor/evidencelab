@@ -656,21 +656,52 @@ class TestHubCommands:
 
 class TestWaitForHubApi:
     def test_wait_when_api_answers_then_returns(self):
-        resp = mock.MagicMock(status=200)
-        resp.__enter__.return_value = resp
-        with mock.patch("urllib.request.urlopen", return_value=resp) as urlopen:
+        with mock.patch.object(demo, "http_get_status", return_value=200) as get:
             demo.wait_for_hub_api("8080", attempts=3, delay=0)
-        assert urlopen.call_args.args[0] == "http://localhost:8080/api/health"
+        assert get.call_args.args[0] == "http://localhost:8080/api/health"
 
     def test_wait_when_api_never_answers_then_exits(self):
-        import urllib.error
-
-        with mock.patch(
-            "urllib.request.urlopen", side_effect=urllib.error.URLError("refused")
-        ) as urlopen:
+        with mock.patch.object(
+            demo, "http_get_status", side_effect=ConnectionRefusedError("refused")
+        ) as get:
             with pytest.raises(SystemExit):
                 demo.wait_for_hub_api("8080", attempts=3, delay=0)
-        assert urlopen.call_count == 3
+        assert get.call_count == 3
+
+    def test_wait_when_answer_is_not_http_then_keeps_trying(self):
+        import http.client
+
+        with mock.patch.object(
+            demo,
+            "http_get_status",
+            side_effect=[http.client.BadStatusLine("junk"), 200],
+        ) as get:
+            demo.wait_for_hub_api("8080", attempts=3, delay=0)
+        assert get.call_count == 2
+
+
+class TestStartServices:
+    def test_start_when_api_ready_then_checks_root_with_the_key(self, tmp_path):
+        env = tmp_path / ".env"
+        env.write_text("API_SECRET_KEY=abc123\n")
+        with mock.patch.object(demo, "ENV_PATH", env), mock.patch.object(
+            demo.subprocess, "run"
+        ), mock.patch.object(demo.time, "sleep"), mock.patch.object(
+            demo, "http_get_status", side_effect=[OSError("refused"), 503, 200]
+        ) as get:
+            demo.start_services()
+        assert get.call_count == 3
+        assert get.call_args.args == ("http://localhost:8000/",)
+        assert get.call_args.kwargs == {"headers": {"X-API-Key": "abc123"}}
+
+    def test_start_when_no_key_then_checks_without_a_key_header(self, tmp_path):
+        with mock.patch.object(demo, "ENV_PATH", tmp_path / ".env"), mock.patch.object(
+            demo.subprocess, "run"
+        ), mock.patch.object(demo.time, "sleep"), mock.patch.object(
+            demo, "http_get_status", return_value=200
+        ) as get:
+            demo.start_services()
+        assert get.call_args.kwargs == {"headers": {}}
 
 
 class TestRunHubDemo:

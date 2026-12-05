@@ -28,8 +28,49 @@ import time
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 
+from psycopg2 import sql  # noqa: E402
+
 from pipeline.db import get_db  # noqa: E402
 from pipeline.db.postgres_client import PostgresClient  # noqa: E402
+
+
+def count_rows_query(table: str) -> sql.Composed:
+    """``SELECT COUNT(*)`` over one table."""
+    return sql.SQL("SELECT COUNT(*) FROM {}").format(sql.Identifier(table))
+
+
+def doc_ids_in(count: int) -> sql.Composed:
+    """``doc_id IN (%s, ...)`` with one placeholder per id."""
+    return sql.SQL("doc_id IN ({})").format(
+        sql.SQL(",").join([sql.Placeholder()] * count)
+    )
+
+
+def delete_by_doc_ids_query(table: str, count: int) -> sql.Composed:
+    """Delete the rows of ``table`` whose doc_id is one of ``count`` ids."""
+    return sql.SQL("DELETE FROM {} WHERE {}").format(
+        sql.Identifier(table), doc_ids_in(count)
+    )
+
+
+def chunk_ids_for_docs_query(chunks_table: str, count: int) -> sql.Composed:
+    """The chunk ids that belong to ``count`` documents."""
+    return sql.SQL("SELECT chunk_id FROM {} WHERE {}").format(
+        sql.Identifier(chunks_table), doc_ids_in(count)
+    )
+
+
+def docs_with_filepath_query(docs_table: str) -> sql.Composed:
+    """Every document's id, title and stored file path."""
+    return sql.SQL("""
+        SELECT doc_id, map_title, sys_data->>'sys_filepath' as filepath
+        FROM {}
+    """).format(sql.Identifier(docs_table))
+
+
+def doc_ids_query(docs_table: str) -> sql.Composed:
+    """Every document id."""
+    return sql.SQL("SELECT doc_id FROM {}").format(sql.Identifier(docs_table))
 
 
 def delete_docs_and_chunks(pg, docs_table, chunks_table, doc_ids, batch_size=5000):
@@ -43,15 +84,9 @@ def delete_docs_and_chunks(pg, docs_table, chunks_table, doc_ids, batch_size=500
         with conn.cursor() as cur:
             for start in range(0, len(doc_ids), batch_size):
                 batch = doc_ids[start : start + batch_size]
-                placeholders = ",".join(["%s"] * len(batch))
-                cur.execute(
-                    f"DELETE FROM {chunks_table} WHERE doc_id IN ({placeholders})",
-                    batch,
-                )
+                cur.execute(delete_by_doc_ids_query(chunks_table, len(batch)), batch)
                 chunks_deleted += cur.rowcount
-                cur.execute(
-                    f"DELETE FROM {docs_table} WHERE doc_id IN ({placeholders})", batch
-                )
+                cur.execute(delete_by_doc_ids_query(docs_table, len(batch)), batch)
                 docs_deleted += cur.rowcount
         conn.commit()
     return docs_deleted, chunks_deleted
@@ -99,16 +134,13 @@ def prune_orphans(data_source: str, confirm: bool = False):
     print("\nScanning for orphaned documents ...")
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"SELECT COUNT(*) FROM {docs_table}")
+            cur.execute(count_rows_query(docs_table))
             total_docs_before = cur.fetchone()[0]
 
-            cur.execute(f"SELECT COUNT(*) FROM {chunks_table}")
+            cur.execute(count_rows_query(chunks_table))
             total_chunks_before = cur.fetchone()[0]
 
-            cur.execute(f"""
-                SELECT doc_id, map_title, sys_data->>'sys_filepath' as filepath
-                FROM {docs_table}
-            """)
+            cur.execute(docs_with_filepath_query(docs_table))
             all_docs = cur.fetchall()
 
     print(f"  Total docs in DB:   {total_docs_before:,}")
@@ -147,11 +179,7 @@ def prune_orphans(data_source: str, confirm: bool = False):
             orphan_chunk_ids = []
             for i in range(0, len(orphaned_doc_ids), batch_size):
                 batch = orphaned_doc_ids[i : i + batch_size]
-                placeholders = ",".join(["%s"] * len(batch))
-                cur.execute(
-                    f"SELECT chunk_id FROM {chunks_table} WHERE doc_id IN ({placeholders})",
-                    batch,
-                )
+                cur.execute(chunk_ids_for_docs_query(chunks_table, len(batch)), batch)
                 chunk_ids = [row[0] for row in cur.fetchall()]
                 orphan_chunk_ids.extend(chunk_ids)
                 orphan_chunk_count += len(chunk_ids)
@@ -246,7 +274,7 @@ def prune_orphans(data_source: str, confirm: bool = False):
     print("\n  Scanning Qdrant for points with no document in Postgres ...")
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"SELECT doc_id FROM {docs_table}")
+            cur.execute(doc_ids_query(docs_table))
             known = {str(row[0]) for row in cur.fetchall()}
 
     for collection, payload_key in (
@@ -269,9 +297,9 @@ def prune_orphans(data_source: str, confirm: bool = False):
     print("\n  Verifying ...")
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"SELECT COUNT(*) FROM {docs_table}")
+            cur.execute(count_rows_query(docs_table))
             docs_after = cur.fetchone()[0]
-            cur.execute(f"SELECT COUNT(*) FROM {chunks_table}")
+            cur.execute(count_rows_query(chunks_table))
             chunks_after = cur.fetchone()[0]
 
     qdrant_docs_after = db.client.count(collection_name=db.documents_collection).count

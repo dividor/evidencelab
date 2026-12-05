@@ -52,6 +52,7 @@ from collections import namedtuple
 from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
+from psycopg2 import sql
 
 logging.basicConfig(
     level=logging.INFO,
@@ -289,12 +290,33 @@ def fetch_columns(conn, table: str) -> set:
         return {row[0] for row in cur.fetchall()}
 
 
+_UPDATE_WHERE_NULL = sql.SQL(
+    "UPDATE {table} SET {col} = %s WHERE doc_id = %s AND {col} IS NULL"
+)
+_UPDATE_WHERE_EQUAL = sql.SQL(
+    "UPDATE {table} SET {col} = %s WHERE doc_id = %s AND {col} = %s"
+)
+
+
+def _names(table: str, col: str) -> Dict[str, sql.Identifier]:
+    """Table and column as quoted identifiers for the UPDATE templates."""
+    return {"table": sql.Identifier(table), "col": sql.Identifier(col)}
+
+
+def fetch_docs_query(table: str, cols: List[str]) -> sql.Composed:
+    """SELECT doc_id, the sheet Id and ``cols`` from ``table``."""
+    select = [sql.SQL("doc_id"), sql.SQL("src_doc_raw_metadata->>'Id'")]
+    select.extend(sql.Identifier(col) for col in cols)
+    return sql.SQL("SELECT {} FROM {}").format(
+        sql.SQL(", ").join(select), sql.Identifier(table)
+    )
+
+
 def fetch_docs(conn, table: str, specs: List[FieldSpec]) -> List[DocRow]:
     """Fetch doc_id, sheet Id, and current values for the reconciled columns."""
     cols = [spec.db_column for spec in specs]
-    select = ", ".join(["doc_id", "src_doc_raw_metadata->>'Id'", *cols])
     with conn.cursor() as cur:
-        cur.execute(f"SELECT {select} FROM {table}")  # nosec B608 - validated idents
+        cur.execute(fetch_docs_query(table, cols))
         rows = cur.fetchall()
     docs: List[DocRow] = []
     for row in rows:
@@ -323,16 +345,10 @@ def apply_postgres(
 def _update_one(cur, table: str, col: str, doc_id: str, old: Any, new: str) -> None:
     """Scoped single-column update guarded by the prior value and rowcount."""
     if old is None:
-        cur.execute(
-            f"UPDATE {table} SET {col} = %s "  # nosec B608 - validated idents
-            f"WHERE doc_id = %s AND {col} IS NULL",
-            (new, doc_id),
-        )
+        cur.execute(_UPDATE_WHERE_NULL.format(**_names(table, col)), (new, doc_id))
     else:
         cur.execute(
-            f"UPDATE {table} SET {col} = %s "  # nosec B608 - validated idents
-            f"WHERE doc_id = %s AND {col} = %s",
-            (new, doc_id, old),
+            _UPDATE_WHERE_EQUAL.format(**_names(table, col)), (new, doc_id, old)
         )
     if cur.rowcount != 1:
         raise RuntimeError(

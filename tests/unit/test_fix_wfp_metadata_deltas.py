@@ -218,3 +218,100 @@ class TestFilterSpecsByColumns:
             SPECS, available={"map_region", "map_country", "map_title"}
         )
         assert len(kept) == 3 and dropped == []
+
+
+# ---------------------------------------------------------------------------
+# Postgres reads and writes: the SQL they send
+# ---------------------------------------------------------------------------
+
+
+def _capturing_conn(rows=(), rowcount=1):
+    """A connection whose cursor records each execute call."""
+    from unittest.mock import MagicMock
+
+    cur = MagicMock()
+    cur.fetchall.return_value = list(rows)
+    cur.rowcount = rowcount
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+    return conn, cur
+
+
+@pytest.mark.unit
+class TestPostgresSql:
+    def test_fetch_docs_when_specs_then_same_select_as_before(self, pg_render_conn):
+        from tests.support.sql_render import render
+
+        conn, cur = _capturing_conn(rows=[("d1", "42", "Asia", "Kenya", "T")])
+
+        docs = fix.fetch_docs(conn, "docs_wfp", SPECS)
+
+        (query,) = cur.execute.call_args.args
+        assert render(query, pg_render_conn) == (
+            "SELECT doc_id, src_doc_raw_metadata->>'Id', "
+            '"map_region", "map_country", "map_title" FROM "docs_wfp"'
+        )
+        assert docs == [
+            fix.DocRow(
+                "d1",
+                "42",
+                {"map_region": "Asia", "map_country": "Kenya", "map_title": "T"},
+            )
+        ]
+
+    def test_apply_postgres_when_old_value_null_then_update_scoped_to_null(
+        self, pg_render_conn
+    ):
+        from tests.support.sql_render import render
+
+        conn, cur = _capturing_conn()
+
+        count = fix.apply_postgres(
+            conn, "docs_wfp", {"d1": {"map_region": (None, "Asia")}}, apply=True
+        )
+
+        query, params = cur.execute.call_args.args
+        assert render(query, pg_render_conn) == (
+            'UPDATE "docs_wfp" SET "map_region" = %s '
+            'WHERE doc_id = %s AND "map_region" IS NULL'
+        )
+        assert params == ("Asia", "d1")
+        assert count == 1
+        conn.commit.assert_called_once()
+
+    def test_apply_postgres_when_old_value_set_then_update_scoped_to_it(
+        self, pg_render_conn
+    ):
+        from tests.support.sql_render import render
+
+        conn, cur = _capturing_conn()
+
+        fix.apply_postgres(
+            conn, "docs_wfp", {"d1": {"map_country": ("Kenya", "Kenya; Uganda")}}, True
+        )
+
+        query, params = cur.execute.call_args.args
+        assert render(query, pg_render_conn) == (
+            'UPDATE "docs_wfp" SET "map_country" = %s '
+            'WHERE doc_id = %s AND "map_country" = %s'
+        )
+        assert params == ("Kenya; Uganda", "d1", "Kenya")
+
+    def test_apply_postgres_when_dry_run_then_nothing_executed(self):
+        conn, cur = _capturing_conn()
+
+        count = fix.apply_postgres(
+            conn, "docs_wfp", {"d1": {"map_region": (None, "Asia")}}, apply=False
+        )
+
+        assert count == 1
+        cur.execute.assert_not_called()
+        conn.commit.assert_not_called()
+
+    def test_apply_postgres_when_row_not_matched_then_raises(self):
+        conn, _cur = _capturing_conn(rowcount=0)
+
+        with pytest.raises(RuntimeError, match="exactly 1 row"):
+            fix.apply_postgres(
+                conn, "docs_wfp", {"d1": {"map_region": ("Old", "New")}}, apply=True
+            )

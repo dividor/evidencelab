@@ -81,6 +81,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - The translation integration tests fail the build again. They had been allowed to fail because Google's free translate page refuses GitHub's test servers, and they failed on every run. CI now translates with the project's Azure Foundry model (`TRANSLATION_PROVIDER=llm`, `TRANSLATION_LLM_MODEL=gpt-4.1-mini`). (#813)
 - Evidence Lab runs on Python 3.12, up from 3.11. The image, CI and the pre-commit hooks all use it (#808).
 - The load test `scripts/performance/test_user_concurrent.py` has no built-in accounts or password. Name the test accounts with `--users` and the data source with `--data-source`, and set their shared password in the environment variable `EVIDENCELAB_TEST_PASSWORD` (#788). Use accounts made for testing, never real people's.
+- The Bandit security scan in CI now fails a pull request on any medium or high finding in `pipeline/`, `ui/backend/`, `mcp_server/`, `a2a_server/` and `scripts/`, with every check on. Pre-commit scans every Python file the same way, tests included. Every finding is fixed in the code, with no skipped checks or `# nosec` comments. SQL is built with psycopg2's `sql` module or SQLAlchemy, web calls use `requests` (the demo script uses Python's own `http.client`), and the backup scripts no longer run commands through a shell.
 
 ### Upgrade Notes
 
@@ -102,6 +103,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - **MCP and A2A agents:** a filter given as one string is now one value, even if it contains commas. Before, `"Kenya,Uganda"` meant two countries. To filter on several values, give a list, such as `["Kenya", "Uganda"]` (#677).
 - **API clients:** in a filter string with several values, `\,` is now a comma inside a value and `\\` a backslash. A client that sends a backslash inside a value must write it twice. Values without a comma or backslash are read as before (#677).
 - **If your `config.json` uses the `ecologits` setting,** check that the model it names is still in EcoLogits' list. EcoLogits 0.12.0 removed 46 older models: 40 from OpenAI, among them GPT-3.5 Turbo, GPT-4, GPT-4 Turbo, GPT-4.1 nano, o1, o3-mini and o4-mini, and 6 from Mistral. A setting that names a removed model stops the API at start-up, with a message that names the model. Choose another model for it before you upgrade. The stock `config.json` doesn't use this setting, and no model in Evidence Lab's built-in table was removed (#810).
+- **If you start the MCP server yourself, set `MCP_HOST`.** It no longer listens on every network address by default, and stops at start-up if `MCP_HOST` is not set. The Docker Compose files and the AWS, Azure and Google Cloud templates set it to `0.0.0.0`. Use `127.0.0.1` to listen on your own machine only.
 
 **Other changes you may notice**
 

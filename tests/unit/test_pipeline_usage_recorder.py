@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from pipeline.utilities.usage_recorder import UsageCollector, record_pipeline_usage
+from tests.support.sql_render import render
 from ui.backend.utils.llm_footprint import FOOTPRINT_ROW_COLUMNS, estimate_footprint
 
 pytestmark = pytest.mark.unit
@@ -81,7 +82,7 @@ class TestRecordPipelineUsage:
         assert recorded is False
         mock_connect.assert_not_called()
 
-    def test_record_inserts_one_row_per_model_with_cost(self):
+    def test_record_inserts_one_row_per_model_with_cost(self, pg_render_conn):
         conn = MagicMock()
         cursor = conn.cursor.return_value.__enter__.return_value
         with patch("pipeline.utilities.usage_recorder._connect", return_value=conn):
@@ -120,8 +121,15 @@ class TestRecordPipelineUsage:
         )
         # The basis goes in as JSONB: the model's estimated output tokens.
         assert params[-1].adapted == {"gpt-4.1-mini": 500}
-        for column in FOOTPRINT_ROW_COLUMNS:
-            assert column in _sql
+        assert render(_sql, pg_render_conn) == (
+            "INSERT INTO user_activity (search_id, query, filters, llm_model, "
+            "prompt_tokens, completion_tokens, cost_usd, "
+            '"energy_kwh_min", "energy_kwh_max", "gwp_kgco2eq_min", '
+            '"gwp_kgco2eq_max", "water_l_min", "water_l_max", '
+            '"footprint_unestimated_tokens", "footprint_basis") '
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        )
+        assert len(params) == 7 + len(FOOTPRINT_ROW_COLUMNS)
         conn.commit.assert_called_once()
         conn.close.assert_called_once()
 

@@ -5,6 +5,8 @@ import re
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
+from psycopg2 import sql
+
 from pipeline.db.moderation import HIDDEN_SQL_CLAUSE
 from ui.backend.schemas import FacetValue, RangeInfo
 from ui.backend.utils.language_codes import LANGUAGE_NAMES
@@ -119,16 +121,25 @@ def expand_multivalue_filter(db, storage_field: str, selected: List[str]) -> Lis
     return list(expanded)
 
 
+def _placeholders(count: int) -> sql.Composed:
+    """``%s, %s, ...``: one query parameter per value."""
+    return sql.SQL(", ").join([sql.Placeholder()] * count)
+
+
 def build_facets_from_pg(pg, storage_field: str) -> Dict[str, int]:
     """Get facet counts from PostgreSQL for sys_* fields not stored in Qdrant."""
-    query = f"""
-        SELECT {storage_field}, COUNT(*) AS count
-        FROM {pg.docs_table}
-        WHERE {storage_field} IS NOT NULL AND {storage_field} != ''
-          AND {HIDDEN_SQL_CLAUSE}
-        GROUP BY {storage_field}
+    query = sql.SQL("""
+        SELECT {field}, COUNT(*) AS count
+        FROM {table}
+        WHERE {field} IS NOT NULL AND {field} != ''
+          AND {hidden}
+        GROUP BY {field}
         ORDER BY count DESC
-    """
+    """).format(
+        field=sql.Identifier(storage_field),
+        table=sql.Identifier(pg.docs_table),
+        hidden=sql.SQL(HIDDEN_SQL_CLAUSE),
+    )
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(query)
@@ -154,12 +165,14 @@ def doc_ids_from_pg_field(
     vals = [v for v in values if v]
     if not vals or not _SAFE_PG_FIELD_RE.match(storage_field):
         return []
-    query = f"""
+    query = sql.SQL("""
         SELECT doc_id
-        FROM {pg.docs_table}
-        WHERE {storage_field} = ANY(%s)
+        FROM {table}
+        WHERE {field} = ANY(%s)
         LIMIT %s
-    """
+    """).format(
+        table=sql.Identifier(pg.docs_table), field=sql.Identifier(storage_field)
+    )
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(query, (vals, limit))
@@ -177,12 +190,12 @@ def doc_ids_from_pg_jsonb(
     vals = [v for v in values if v]
     if not vals:
         return []
-    query = f"""
+    query = sql.SQL("""
         SELECT doc_id
-        FROM {pg.docs_table}
+        FROM {table}
         WHERE src_doc_raw_metadata->>%s = ANY(%s)
         LIMIT %s
-    """
+    """).format(table=sql.Identifier(pg.docs_table))
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(query, (raw_key, vals, limit))
@@ -201,15 +214,16 @@ def count_src_jsonb_field_for_doc_ids(pg, raw_key: str, doc_ids: List[str]) -> C
     """
     if not doc_ids:
         return Counter()
-    placeholders = ", ".join(["%s"] * len(doc_ids))
-    sql = f"""
+    query = sql.SQL("""
         SELECT src_doc_raw_metadata->>%s
-        FROM {pg.docs_table}
+        FROM {table}
         WHERE doc_id IN ({placeholders})
-    """
+    """).format(
+        table=sql.Identifier(pg.docs_table), placeholders=_placeholders(len(doc_ids))
+    )
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, [raw_key, *doc_ids])
+            cur.execute(query, [raw_key, *doc_ids])
             rows = cur.fetchall()
     return Counter(row[0] for row in rows if row[0] not in (None, ""))
 
@@ -224,15 +238,18 @@ def count_sys_field_for_doc_ids(pg, sys_field: str, doc_ids: List[str]) -> Count
         return Counter()
     if not sys_field.startswith("sys_") or not sys_field.replace("_", "").isalnum():
         raise ValueError(f"Invalid sys_field column: {sys_field!r}")
-    placeholders = ", ".join(["%s"] * len(doc_ids))
-    sql = f"""
-        SELECT {sys_field}
-        FROM {pg.docs_table}
+    query = sql.SQL("""
+        SELECT {field}
+        FROM {table}
         WHERE doc_id IN ({placeholders})
-    """
+    """).format(
+        field=sql.Identifier(sys_field),
+        table=sql.Identifier(pg.docs_table),
+        placeholders=_placeholders(len(doc_ids)),
+    )
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, doc_ids)
+            cur.execute(query, doc_ids)
             rows = cur.fetchall()
     return Counter(row[0] for row in rows if row[0] not in (None, ""))
 
@@ -247,15 +264,15 @@ def build_facets_from_pg_jsonb(pg, raw_key: str) -> Dict[str, int]:
     (passed as a query parameter, never interpolated) and must come from
     the ``src_field_mapping`` in config.json.
     """
-    query = f"""
+    query = sql.SQL("""
         SELECT src_doc_raw_metadata->>%s AS value, COUNT(*) AS count
-        FROM {pg.docs_table}
+        FROM {table}
         WHERE src_doc_raw_metadata->>%s IS NOT NULL
           AND src_doc_raw_metadata->>%s != ''
-          AND {HIDDEN_SQL_CLAUSE}
+          AND {hidden}
         GROUP BY value
         ORDER BY count DESC
-    """
+    """).format(table=sql.Identifier(pg.docs_table), hidden=sql.SQL(HIDDEN_SQL_CLAUSE))
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(query, (raw_key, raw_key, raw_key))

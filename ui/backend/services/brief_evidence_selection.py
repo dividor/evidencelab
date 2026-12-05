@@ -39,6 +39,8 @@ class BriefEvidenceSelection(BaseModel):
 
 
 _EVIDENCE_SELECTION = TypeAdapter(BriefEvidenceSelection)
+# Told to the model when it picks finding lines that are not in the passage.
+_FINDING_LINES_RANGE = "Select finding lines from 1 to {last} in [{citation}]."
 
 
 def brief_development_passages(
@@ -79,7 +81,7 @@ def _check_selection(
         ]
         if len(quotes) != len(row.finding_lines):
             issues.append(
-                f"Select finding lines from 1 to {len(lines) - 1} in [{row.citation}]."
+                _FINDING_LINES_RANGE.format(last=len(lines) - 1, citation=row.citation)
             )
         if quotes:
             selected.setdefault(row.citation, [lines[row.subject_line]]).extend(quotes)

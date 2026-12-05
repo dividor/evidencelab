@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
 from dotenv import load_dotenv  # noqa: E402
-from jinja2 import Environment, FileSystemLoader  # noqa: E402
+from jinja2 import Environment, FileSystemLoader, select_autoescape  # noqa: E402
 from langchain_core.messages import HumanMessage  # noqa: E402
 
 from utils.llm_factory import get_llm  # noqa: E402
@@ -22,7 +22,14 @@ load_dotenv()
 
 # Setup Jinja2
 PROMPTS_DIR = Path(__file__).parent.parent.parent.parent / "prompts"
-jinja_env = Environment(loader=FileSystemLoader(str(PROMPTS_DIR)))
+# The prompts are plain text, not HTML, so nothing is HTML-escaped; only
+# .html and .xml templates would be.
+jinja_env = Environment(
+    loader=FileSystemLoader(str(PROMPTS_DIR)),
+    autoescape=select_autoescape(
+        enabled_extensions=("html", "xml"), default_for_string=False, default=False
+    ),
+)
 
 # Load templates
 tmpl_question = jinja_env.get_template("search_tests_generate_question_user.j2")

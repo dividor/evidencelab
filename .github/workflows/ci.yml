@@ -89,23 +89,10 @@ jobs:
         run: |
           pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt -r notebooks/requirements.txt --desc on
 
-      # Python SAST with Bandit. Any high-severity finding fails the build,
-      # with every check on. (pre-commit also fails on medium findings, with
-      # the checks it skips listed in .pre-commit-config.yaml.)
-      - name: Run Bandit (fails on high severity)
-        run: bandit -r pipeline/ ui/backend/ -lll
-
-      # The full list down to medium severity, kept as a report.
-      - name: Bandit report, medium and above
-        run: bandit -r pipeline/ ui/backend/ -ll --exit-zero -f json -o bandit-report.json
-        if: always()
-
-      - name: Upload Bandit Report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bandit-report
-          path: bandit-report.json
-        if: always()
+      # Python code security scan with Bandit. Any medium or high severity
+      # finding in these folders fails the build. Every check is on.
+      - name: Run Bandit (fails on medium and high severity)
+        run: bandit -r pipeline/ ui/backend/ mcp_server/ a2a_server/ scripts/ -ll
 
       # JavaScript dependency vulnerability scanning
       - name: Install frontend dependencies

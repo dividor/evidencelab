@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Tuple
 
+from psycopg2 import sql
+
 
 class PostgresStatsMixin:
     """Stats queries for Postgres sidecar tables."""
@@ -22,11 +24,11 @@ class PostgresStatsMixin:
             raise ValueError(f"Invalid map field for stats: {field}")
 
     def fetch_status_counts(self) -> Dict[str, int]:
-        query = f"""
+        query = sql.SQL("""
             SELECT sys_status AS status, COUNT(*) AS count
-            FROM {self.docs_table}
+            FROM {}
             GROUP BY status
-        """
+        """).format(sql.Identifier(self.docs_table))
         results: Dict[str, int] = {}
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -42,20 +44,18 @@ class PostgresStatsMixin:
     ) -> Dict[str, int]:
         self._validate_field_name(field, from_sys_data)
         params: Tuple[Any, ...]
+        value_expr: sql.Composable
         if from_sys_data:
-            query = f"""
-                SELECT sys_data ->> %s AS field_value, COUNT(*) AS count
-                FROM {self.docs_table}
-                GROUP BY field_value
-            """
+            value_expr = sql.SQL("sys_data ->> %s")
             params = (field,)
         else:
-            query = f"""
-                SELECT {field} AS field_value, COUNT(*) AS count
-                FROM {self.docs_table}
-                GROUP BY field_value
-            """
+            value_expr = sql.Identifier(field)
             params = ()
+        query = sql.SQL("""
+                SELECT {field_value} AS field_value, COUNT(*) AS count
+                FROM {table}
+                GROUP BY field_value
+            """).format(field_value=value_expr, table=sql.Identifier(self.docs_table))
         results: Dict[str, int] = {}
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -71,26 +71,21 @@ class PostgresStatsMixin:
     ) -> Dict[str, Dict[str, int]]:
         self._validate_field_name(field, from_sys_data)
         params: Tuple[Any, ...]
+        value_expr: sql.Composable
         if from_sys_data:
-            query = f"""
-                SELECT
-                    sys_data ->> %s AS field_value,
-                    sys_status AS status,
-                    COUNT(*) AS count
-                FROM {self.docs_table}
-                GROUP BY field_value, status
-            """
+            value_expr = sql.SQL("sys_data ->> %s")
             params = (field,)
         else:
-            query = f"""
+            value_expr = sql.Identifier(field)
+            params = ()
+        query = sql.SQL("""
                 SELECT
-                    {field} AS field_value,
+                    {field_value} AS field_value,
                     sys_status AS status,
                     COUNT(*) AS count
-                FROM {self.docs_table}
+                FROM {table}
                 GROUP BY field_value, status
-            """
-            params = ()
+            """).format(field_value=value_expr, table=sql.Identifier(self.docs_table))
         breakdown: Dict[str, Dict[str, int]] = {}
         with self._get_conn() as conn:
             with conn.cursor() as cur:

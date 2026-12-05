@@ -74,18 +74,19 @@ The GitHub Actions workflow includes dedicated security jobs:
 |-------|-----------------|
 | Pre-commit hooks in `code-quality` (Bandit, Gitleaks, Hadolint, detect-secrets) | Yes |
 | Gitleaks in `security-scan` | Yes |
-| Bandit in `security-scan`, high severity, every check on | Yes |
+| Bandit in `security-scan`, medium and high severity, every check on, in `pipeline/`, `ui/backend/`, `mcp_server/`, `a2a_server/` and `scripts/` | Yes |
 | Trivy on the UI image in `container-scan`, high and critical | Yes |
 | pip-audit in `security-scan`, any known advisory | Yes |
 | Hadolint in `security-scan`, every Dockerfile, every level down to info | Yes |
 | npm audit of the web app in `security-scan`, high and critical, dev dependencies included | Yes |
 | npm audit of the Heatmapper app in `security-scan`, high and critical | Yes |
 | Trivy on the API image in `container-scan`, high and critical that have a fixed version | Yes |
-| Bandit report in `security-scan`, medium and above | No: a report (`bandit-report` artifact) |
 
 The web app's npm audit fails on a high or critical advisory, dev dependencies included, the same level as the other scanners. It finds nothing at any severity today. It only reported until December 2026: Create React App (`react-scripts`), the build tool then, is no longer maintained and had advisories with no fixed version. The web app now builds with Vite and tests with Vitest.
 
 The API image scan skips findings that Debian has not fixed yet, because nothing in this repository can clear them. The log still lists them, and the weekly run fails as soon as a fix is published.
+
+Bandit skips no check and no file. The pre-commit hook also ignores `# nosec` comments, so a finding must be fixed in the code or the build fails. Until December 2026 Bandit skipped four checks, left out `tests/` and `alembic/`, and failed CI only on high severity. The medium findings sat in a report that nobody had to read.
 
 `tests/unit/test_ci_scanners_block.py` fails if a scanner that blocks goes back to only reporting (`|| true`, `continue-on-error`, `--exit-zero` or an exit code of 0), or if a Dockerfile is added that Hadolint doesn't check. Until December 2026 pip-audit, Hadolint, the API image scan and the web app's npm audit only reported, and their findings built up unread for months.
 

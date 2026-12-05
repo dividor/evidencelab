@@ -267,6 +267,10 @@ run "containers_get_the_load_balancer_settings" {
     error_message = "The api should trust nginx in the VPC for the visitor's address."
   }
   assert {
+    condition     = local.app_containers["mcp"].env["MCP_HOST"] == "0.0.0.0"
+    error_message = "The mcp server has no default address, so the task must listen on all of them for ui to reach it."
+  }
+  assert {
     condition     = local.app_environment["EVIDENCELAB_CONFIG_GZ"] == base64gzip(file("tests/fixtures/minimal-config.json"))
     error_message = "config.json should travel compressed to the containers."
   }

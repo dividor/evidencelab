@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 
 from ui.backend.routes.llm_usage import (
     _ANONYMOUS_LABEL,
@@ -113,6 +114,11 @@ class TestResolveDateRange:
         assert end > start
 
 
+def _sql(query) -> str:
+    """The query as text, with SQLAlchemy's ``:name`` placeholders."""
+    return str(query.compile(dialect=postgresql.dialect(paramstyle="named")))
+
+
 # ---------------------------------------------------------------------------
 # SQL builders
 # ---------------------------------------------------------------------------
@@ -123,7 +129,7 @@ class TestSqlBuilders:
     """We don't execute the SQL here — we verify shape + parameter bindings."""
 
     def test_user_grouped_sql_uses_left_join_users(self):
-        sql = _build_user_grouped_sql("week", None)
+        sql = _sql(_build_user_grouped_sql("week", None))
         assert "LEFT JOIN users u" in sql
         assert "date_trunc(:bucket" in sql
         assert ":from_dt" in sql and ":to_dt" in sql
@@ -131,11 +137,11 @@ class TestSqlBuilders:
         assert _ANONYMOUS_LABEL in sql
 
     def test_user_grouped_sql_omits_activity_filter_when_none(self):
-        sql = _build_user_grouped_sql("week", None)
+        sql = _sql(_build_user_grouped_sql("week", None))
         assert ":activity_type" not in sql
 
     def test_user_grouped_sql_adds_activity_filter_when_provided(self):
-        sql = _build_user_grouped_sql("week", "assistant-basic")
+        sql = _sql(_build_user_grouped_sql("week", "assistant-basic"))
         # Filter must mirror the frontend semantics: filters.type, then
         # filters.mode, then 'search'. Plain search rows are stored with
         # no ``type`` key — a literal ``filters->>'type' = 'search'``
@@ -156,7 +162,7 @@ class TestSqlBuilders:
         This test asserts the SQL string contains the COALESCE form, so
         it stays valid regardless of how many rows exist in the live DB.
         """
-        sql = _build_user_grouped_sql("week", "search")
+        sql = _sql(_build_user_grouped_sql("week", "search"))
         assert "COALESCE(ua.filters->>'type'" in sql
         assert "'search'" in sql  # the COALESCE default sits inline
         # No leftover literal-equality form.
@@ -164,7 +170,7 @@ class TestSqlBuilders:
 
     def test_group_grouped_sql_uses_three_branches(self):
         """Joined members + anonymous + no-group user union."""
-        sql = _build_group_grouped_sql("month", None)
+        sql = _sql(_build_group_grouped_sql("month", None))
         assert "JOIN user_group_members" in sql
         assert _ANONYMOUS_LABEL in sql
         assert _NO_GROUP_LABEL in sql
@@ -173,7 +179,7 @@ class TestSqlBuilders:
 
     def test_bucket_is_interpolated_safely(self):
         """Bucket should appear in the date_trunc bind site, not be SQL-injected."""
-        sql = _build_user_grouped_sql("day", None)
+        sql = _sql(_build_user_grouped_sql("day", None))
         assert "date_trunc(:bucket" in sql
         # The value isn't pasted in literally — it's bound at execute time.
         assert "'day'" not in sql
@@ -446,7 +452,7 @@ class TestFootprintRollup:
     def test_both_groupings_sum_the_footprint_and_give_pipeline_its_own_line(
         self, builder
     ):
-        sql = builder("week", None)
+        sql = _sql(builder("week", None))
         for column in _FOOTPRINT_COLUMNS:
             assert f"AS {column}" in sql
         assert "AS footprint_unestimated_tokens" in sql

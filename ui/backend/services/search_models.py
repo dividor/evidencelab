@@ -9,8 +9,8 @@ from contextvars import ContextVar
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
 
+import requests
 from dotenv import load_dotenv
 
 from pipeline.db import DENSE_VECTOR_NAME  # noqa: E402
@@ -125,10 +125,9 @@ def _embedding_server_healthy(base_url: str) -> bool:
     health_paths = ("/health", "/")
     for path in health_paths:
         try:
-            request = Request(f"{base_url}{path}", method="GET")
-            with urlopen(request, timeout=1) as response:
-                if 200 <= response.status < 300:
-                    return True
+            response = requests.get(f"{base_url}{path}", timeout=1)
+            if 200 <= response.status_code < 300:
+                return True
         except Exception:
             continue
     return False

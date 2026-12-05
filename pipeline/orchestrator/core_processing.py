@@ -5,6 +5,8 @@ import multiprocessing
 import time
 from typing import Any, Dict, Optional, Tuple
 
+from psycopg2 import sql
+
 from pipeline.orchestrator.core_docs import (
     apply_filters,
     collect_docs_by_stage,
@@ -134,13 +136,13 @@ def _resolve_metadata_id(db, metadata_id: str) -> Optional[Tuple[str, Dict[str, 
     if not hasattr(db, "pg") or not db.pg:
         return None
     try:
-        query = (
-            f"SELECT doc_id FROM {db.pg.docs_table} "  # noqa: S608
-            f"WHERE src_doc_raw_metadata->>'id' = %s "
-            f"   OR src_doc_raw_metadata->>'node_id' = %s "
-            f"   OR src_doc_raw_metadata->>'doc_id' = %s "
-            f"LIMIT 1"
-        )
+        query = sql.SQL(
+            "SELECT doc_id FROM {} "
+            "WHERE src_doc_raw_metadata->>'id' = %s "
+            "   OR src_doc_raw_metadata->>'node_id' = %s "
+            "   OR src_doc_raw_metadata->>'doc_id' = %s "
+            "LIMIT 1"
+        ).format(sql.Identifier(db.pg.docs_table))
         with db.pg._get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(query, (metadata_id, metadata_id, metadata_id))

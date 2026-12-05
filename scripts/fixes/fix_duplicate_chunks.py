@@ -25,10 +25,61 @@ import os
 import sys
 import time
 
+from psycopg2 import sql
+
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 
 from pipeline.db import get_db  # noqa: E402
 from pipeline.db.postgres_client import PostgresClient  # noqa: E402
+
+
+def count_query(table: str) -> sql.Composed:
+    """Count every row in ``table``."""
+    return sql.SQL("SELECT COUNT(*) FROM {}").format(sql.Identifier(table))
+
+
+def duplicate_ids_query(table: str) -> sql.Composed:
+    """Chunk ids to delete: all but the smallest chunk_id per duplicate group.
+
+    md5(sys_text) avoids comparing huge text blobs in memory.
+    """
+    return sql.SQL("""
+        SELECT chunk_id
+        FROM (
+            SELECT chunk_id,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY doc_id, sys_page_num, md5(sys_text)
+                       ORDER BY chunk_id
+                   ) AS rn
+            FROM {}
+        ) ranked
+        WHERE rn > 1
+    """).format(sql.Identifier(table))
+
+
+def top_docs_query(chunks_table: str, docs_table: str, id_count: int) -> sql.Composed:
+    """The ten documents with the most duplicates among ``id_count`` chunk ids."""
+    return sql.SQL("""
+        SELECT c.doc_id, d.map_title, COUNT(*) as dupes
+        FROM {} c
+        LEFT JOIN {} d ON c.doc_id = d.doc_id
+        WHERE c.chunk_id IN ({})
+        GROUP BY c.doc_id, d.map_title
+        ORDER BY dupes DESC
+        LIMIT 10
+    """).format(
+        sql.Identifier(chunks_table),
+        sql.Identifier(docs_table),
+        sql.SQL(",").join([sql.Placeholder()] * id_count),
+    )
+
+
+def delete_chunks_query(table: str, id_count: int) -> sql.Composed:
+    """Delete ``id_count`` chunks by chunk_id."""
+    return sql.SQL("DELETE FROM {} WHERE chunk_id IN ({})").format(
+        sql.Identifier(table),
+        sql.SQL(",").join([sql.Placeholder()] * id_count),
+    )
 
 
 def fix_duplicates(data_source: str, confirm: bool = False):
@@ -43,24 +94,11 @@ def fix_duplicates(data_source: str, confirm: bool = False):
     print("\nScanning for duplicate chunks in Postgres ...")
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"SELECT COUNT(*) FROM {table}")
+            cur.execute(count_query(table))
             total_before = cur.fetchone()[0]
             print(f"  Total chunks: {total_before:,}")
 
-            # Identify chunk_ids to DELETE (all but the min chunk_id per group)
-            # We use md5(sys_text) to avoid comparing huge text blobs in memory.
-            cur.execute(f"""
-                SELECT chunk_id
-                FROM (
-                    SELECT chunk_id,
-                           ROW_NUMBER() OVER (
-                               PARTITION BY doc_id, sys_page_num, md5(sys_text)
-                               ORDER BY chunk_id
-                           ) AS rn
-                    FROM {table}
-                ) ranked
-                WHERE rn > 1
-            """)
+            cur.execute(duplicate_ids_query(table))
             ids_to_delete = [row[0] for row in cur.fetchall()]
 
     dupe_count = len(ids_to_delete)
@@ -75,20 +113,8 @@ def fix_duplicates(data_source: str, confirm: bool = False):
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
             # Count duplicates per doc (top 10)
-            placeholders = ",".join(["%s"] * min(len(ids_to_delete), 50000))
             batch = ids_to_delete[:50000]
-            cur.execute(
-                f"""
-                SELECT c.doc_id, d.map_title, COUNT(*) as dupes
-                FROM {table} c
-                LEFT JOIN docs_{data_source} d ON c.doc_id = d.doc_id
-                WHERE c.chunk_id IN ({placeholders})
-                GROUP BY c.doc_id, d.map_title
-                ORDER BY dupes DESC
-                LIMIT 10
-            """,
-                batch,
-            )
+            cur.execute(top_docs_query(table, pg.docs_table, len(batch)), batch)
             top_docs = cur.fetchall()
 
     if top_docs:
@@ -113,11 +139,7 @@ def fix_duplicates(data_source: str, confirm: bool = False):
         with conn.cursor() as cur:
             for i in range(0, len(ids_to_delete), batch_size):
                 batch = ids_to_delete[i : i + batch_size]
-                placeholders = ",".join(["%s"] * len(batch))
-                cur.execute(
-                    f"DELETE FROM {table} WHERE chunk_id IN ({placeholders})",
-                    batch,
-                )
+                cur.execute(delete_chunks_query(table, len(batch)), batch)
                 pg_deleted += cur.rowcount
                 if pg_deleted % 10000 < batch_size:
                     print(f"    Postgres: {pg_deleted:,}/{dupe_count:,} deleted ...")
@@ -153,7 +175,7 @@ def fix_duplicates(data_source: str, confirm: bool = False):
     print("\n  Verifying ...")
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"SELECT COUNT(*) FROM {table}")
+            cur.execute(count_query(table))
             total_after = cur.fetchone()[0]
 
     qdrant_after = db.client.count(collection_name=db.chunks_collection).count

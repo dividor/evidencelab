@@ -39,6 +39,7 @@ from typing import Optional
 import fitz  # PyMuPDF
 from dotenv import load_dotenv
 from langdetect import detect_langs
+from psycopg2 import sql
 
 logging.basicConfig(
     level=logging.INFO,
@@ -140,6 +141,15 @@ def get_pg_connection():
         )
 
 
+def docs_table_name(data_source: str) -> str:
+    """The docs table for ``data_source``.
+
+    Lowercased because Postgres folded the name to lowercase while the SQL
+    left it unquoted; it is now quoted, which keeps the case as written.
+    """
+    return f"docs_{data_source}".lower()
+
+
 def get_qdrant_client():
     """Create Qdrant client from environment."""
     from qdrant_client import QdrantClient
@@ -161,7 +171,7 @@ def scan_documents(
     """Scan all docs and return list of (doc_id, title, old_lang, new_lang, conf)."""
     conn = get_pg_connection()
     cur = conn.cursor()
-    docs_table = f"docs_{data_source}"
+    docs_table = docs_table_name(data_source)
 
     where = "WHERE sys_filepath IS NOT NULL AND sys_language IS NOT NULL"
     params: tuple = ()
@@ -170,8 +180,10 @@ def scan_documents(
         params = (current_lang,)
 
     cur.execute(
-        f"SELECT doc_id, map_title, sys_language, sys_filepath "
-        f"FROM {docs_table} {where} ORDER BY sys_language, map_title",
+        sql.SQL(
+            "SELECT doc_id, map_title, sys_language, sys_filepath "
+            "FROM {} {} ORDER BY sys_language, map_title"
+        ).format(sql.Identifier(docs_table), sql.SQL(where)),
         params,
     )
     rows = cur.fetchall()
@@ -276,14 +288,14 @@ def apply_postgres(
     """Update sys_language in the PostgreSQL docs table."""
     conn = get_pg_connection()
     cur = conn.cursor()
-    docs_table = f"docs_{data_source}"
+    docs_table = docs_table_name(data_source)
+    update = sql.SQL("UPDATE {} SET sys_language = %s WHERE doc_id = %s").format(
+        sql.Identifier(docs_table)
+    )
 
     t0 = time.time()
     for doc_id, _, _, new_lang, _ in changes:
-        cur.execute(
-            f"UPDATE {docs_table} SET sys_language = %s WHERE doc_id = %s",
-            (new_lang, doc_id),
-        )
+        cur.execute(update, (new_lang, doc_id))
     conn.commit()
     conn.close()
     logger.info(
@@ -354,10 +366,11 @@ def sync_qdrant_from_postgres(data_source: str) -> None:
     """Read all sys_language values from PostgreSQL and push to Qdrant."""
     conn = get_pg_connection()
     cur = conn.cursor()
-    docs_table = f"docs_{data_source}"
+    docs_table = docs_table_name(data_source)
     cur.execute(
-        f"SELECT doc_id, sys_language FROM {docs_table} "  # noqa: S608
-        "WHERE sys_language IS NOT NULL"
+        sql.SQL(
+            "SELECT doc_id, sys_language FROM {} WHERE sys_language IS NOT NULL"
+        ).format(sql.Identifier(docs_table))
     )
     rows = cur.fetchall()
     cur.close()

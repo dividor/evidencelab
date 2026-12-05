@@ -15,6 +15,8 @@ import logging
 import os
 import sys
 
+from psycopg2 import sql
+
 # Add repo root to path
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 
@@ -27,6 +29,11 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)],
 )
 logger = logging.getLogger(__name__)
+
+
+def clear_taxonomies_statement(table: str) -> sql.Composed:
+    """UPDATE that sets sys_taxonomies to NULL on every row of ``table``."""
+    return sql.SQL("UPDATE {} SET sys_taxonomies = NULL").format(sql.Identifier(table))
 
 
 def wipe_taxonomy_data(data_source: str):
@@ -44,7 +51,7 @@ def wipe_taxonomy_data(data_source: str):
     # Wipe sys_taxonomies from documents table
     with db.pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"UPDATE {docs_table} SET sys_taxonomies = NULL")
+            cur.execute(clear_taxonomies_statement(docs_table))
             docs_affected = cur.rowcount
         conn.commit()
 
@@ -55,7 +62,7 @@ def wipe_taxonomy_data(data_source: str):
         logger.info(f"Clearing sys_taxonomies from chunks table: {chunks_table}")
         with db.pg._get_conn() as conn:
             with conn.cursor() as cur:
-                cur.execute(f"UPDATE {chunks_table} SET sys_taxonomies = NULL")
+                cur.execute(clear_taxonomies_statement(chunks_table))
                 chunks_affected = cur.rowcount
             conn.commit()
         logger.info(f"✓ Wiped sys_taxonomies from {chunks_affected} chunks")

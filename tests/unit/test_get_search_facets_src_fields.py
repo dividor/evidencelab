@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests.support.sql_render import render
 from ui.backend.services.search import _facet_counter_for_field
 from ui.backend.utils.facet_helpers import (
     count_src_jsonb_field_for_doc_ids as _count_src_field_from_pg,
@@ -119,11 +120,11 @@ class TestCountSrcFieldFromPG:
         assert pg._cursor.last_params == ["Evaluation category", "d1", "d2"]
         assert "Evaluation category" not in pg._cursor.last_sql
 
-    def test_uses_in_clause_with_correct_placeholder_count(self):
+    def test_uses_in_clause_with_correct_placeholder_count(self, pg_render_conn):
         pg = _make_pg([])
         _count_src_field_from_pg(pg, "Quality rating", ["a", "b", "c"])
         # %s for the raw key + 3 for the doc IDs = 4 total
-        assert pg._cursor.last_sql.count("%s") == 4
+        assert render(pg._cursor.last_sql, pg_render_conn).count("%s") == 4
 
 
 # ---------------------------------------------------------------------------
@@ -152,7 +153,7 @@ class TestCountSysLanguageFromPG:
 
 @pytest.mark.unit
 class TestFacetCounterForField:
-    def test_sys_language_routes_to_pg(self):
+    def test_sys_language_routes_to_pg(self, pg_render_conn):
         pg = _make_pg([("en",), ("en",)])
         counter = _facet_counter_for_field(
             core_field="language",
@@ -163,7 +164,7 @@ class TestFacetCounterForField:
             src_field_mapping={},
         )
         assert counter == Counter({"en": 2})
-        assert "sys_language" in pg._cursor.last_sql
+        assert '"sys_language"' in render(pg._cursor.last_sql, pg_render_conn)
 
     def test_src_field_with_mapping_routes_to_pg(self):
         pg = _make_pg([("CE",), ("DE",), ("DE",)])

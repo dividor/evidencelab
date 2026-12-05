@@ -11,10 +11,37 @@ import os
 import sys
 from collections import defaultdict
 
+from psycopg2 import sql
+
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 
 from pipeline.db import get_db  # noqa: E402
 from pipeline.db.postgres_client import PostgresClient  # noqa: E402
+
+_COUNT_CHUNKS = "SELECT COUNT(*) FROM {table}"
+
+_DUPLICATE_GROUPS = """
+    SELECT doc_id, md5(sys_text), COUNT(*) AS cnt
+    FROM {table}
+    WHERE sys_text IS NOT NULL
+    GROUP BY doc_id, md5(sys_text)
+    HAVING COUNT(*) > 1
+    ORDER BY cnt DESC
+"""
+
+_DUPLICATE_SAMPLE = """
+    SELECT chunk_id, sys_page_num, left(sys_text, 60)
+    FROM {table}
+    WHERE doc_id = %s AND md5(sys_text) = %s
+    ORDER BY chunk_id
+"""
+
+_COUNTS_PER_DOC = "SELECT doc_id, COUNT(*) FROM {table} GROUP BY doc_id"
+
+
+def chunks_query(template: str, chunks_table: str) -> sql.Composed:
+    """The query ``template`` run against the chunks table ``chunks_table``."""
+    return sql.SQL(template).format(table=sql.Identifier(chunks_table))
 
 
 def find_postgres_duplicates(data_source: str, verbose: bool = False):
@@ -26,19 +53,12 @@ def find_postgres_duplicates(data_source: str, verbose: bool = False):
 
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"SELECT COUNT(*) FROM {table}")
+            cur.execute(chunks_query(_COUNT_CHUNKS, table))
             total = cur.fetchone()[0]
             print(f"Total chunks: {total:,}")
 
             # Find docs with duplicate chunk text
-            cur.execute(f"""
-                SELECT doc_id, md5(sys_text), COUNT(*) AS cnt
-                FROM {table}
-                WHERE sys_text IS NOT NULL
-                GROUP BY doc_id, md5(sys_text)
-                HAVING COUNT(*) > 1
-                ORDER BY cnt DESC
-            """)
+            cur.execute(chunks_query(_DUPLICATE_GROUPS, table))
             dupes = cur.fetchall()
 
             if not dupes:
@@ -64,12 +84,7 @@ def find_postgres_duplicates(data_source: str, verbose: bool = False):
                 print("\nSample duplicate chunk_ids:")
                 for doc_id, _hash, cnt in dupes[:3]:
                     cur.execute(
-                        f"""
-                        SELECT chunk_id, sys_page_num, left(sys_text, 60)
-                        FROM {table}
-                        WHERE doc_id = %s AND md5(sys_text) = %s
-                        ORDER BY chunk_id
-                    """,
+                        chunks_query(_DUPLICATE_SAMPLE, table),
                         (doc_id, _hash),
                     )
                     rows = cur.fetchall()
@@ -157,9 +172,7 @@ def compare_counts(data_source: str):
     pg_counts = {}
     with pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                f"SELECT doc_id, COUNT(*) FROM {pg.chunks_table} GROUP BY doc_id"
-            )
+            cur.execute(chunks_query(_COUNTS_PER_DOC, pg.chunks_table))
             for doc_id, cnt in cur.fetchall():
                 pg_counts[doc_id] = cnt
 

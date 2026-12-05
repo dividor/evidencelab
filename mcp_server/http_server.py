@@ -537,6 +537,26 @@ app = MCPApp()
 # Entrypoint
 # ---------------------------------------------------------------------------
 
+
+def bind_address() -> tuple[str, int]:
+    """The address and port the server listens on, from MCP_HOST and MCP_PORT.
+
+    MCP_HOST has no default, so the server never listens on every network
+    interface unless the deployment asks for it. The Docker Compose files
+    and the cloud templates set it to 0.0.0.0, because the server runs in
+    its own container and other containers must reach it.
+    """
+    host = os.environ.get("MCP_HOST", "").strip()
+    if not host:
+        raise RuntimeError(
+            "MCP_HOST is not set. Set it to the address the MCP server should "
+            "listen on: 127.0.0.1 for this machine only, or 0.0.0.0 inside a "
+            "container that other containers must reach."
+        )
+    port = int(os.environ.get("MCP_PORT", "8001"))
+    return host, port
+
+
 if __name__ == "__main__":
     log_level = os.environ.get("LOG_LEVEL", "INFO").upper()
     logging.basicConfig(
@@ -547,7 +567,6 @@ if __name__ == "__main__":
 
     REQUIRE_AUTH = os.environ.get("REQUIRE_API_KEY", "true").lower() == "true"
 
-    host = os.environ.get("MCP_HOST", "0.0.0.0")
-    port = int(os.environ.get("MCP_PORT", "8001"))
+    host, port = bind_address()
     logger.info("Starting MCP HTTP server on %s:%d", host, port)
     uvicorn.run(app, host=host, port=port, access_log=True)

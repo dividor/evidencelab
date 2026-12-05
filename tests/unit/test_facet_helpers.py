@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests.support.sql_render import render
 from ui.backend.utils.facet_helpers import (
     FILTER_FIELD_MAX_UNIQUE_VALS,
     _all_values_numerical,
@@ -315,6 +316,7 @@ class TestFacetStorageField:
     def test_routes_sys_field_to_postgres(self):
         db = MagicMock()
         pg = MagicMock()
+        pg.docs_table = "docs_test"
         pg._get_conn.return_value.__enter__ = MagicMock()
         pg._get_conn.return_value.__exit__ = MagicMock()
 
@@ -501,7 +503,7 @@ class TestBuildFacetsFromPgJsonb:
         result = build_facets_from_pg_jsonb(pg, "Evaluation category")
         assert result == {}
 
-    def test_raw_key_passed_as_parameter_not_interpolated(self):
+    def test_raw_key_passed_as_parameter_not_interpolated(self, pg_render_conn):
         """SQL injection guard: raw_key must reach the driver as a parameter."""
         pg = _FakeJsonbPg([("Activity", 1)])
         build_facets_from_pg_jsonb(pg, "Evaluation category")
@@ -512,13 +514,16 @@ class TestBuildFacetsFromPgJsonb:
             "Evaluation category",
         )
         # The literal raw key must NOT appear in the SQL string itself.
-        assert "Evaluation category" not in cursor.last_query
-        assert "src_doc_raw_metadata->>%s" in cursor.last_query
+        query = render(cursor.last_query, pg_render_conn)
+        assert "Evaluation category" not in query
+        assert "src_doc_raw_metadata->>%s" in query
 
-    def test_query_targets_correct_docs_table(self):
+    def test_query_targets_correct_docs_table(self, pg_render_conn):
         pg = _FakeJsonbPg([])
         build_facets_from_pg_jsonb(pg, "Topics")
-        assert "FROM docs_wfp" in pg.conn.cursor_obj.last_query
+        assert 'FROM "docs_wfp"' in render(
+            pg.conn.cursor_obj.last_query, pg_render_conn
+        )
 
 
 # ---------------------------------------------------------------------------
