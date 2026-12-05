@@ -85,9 +85,12 @@ jobs:
 
       # Python dependency vulnerability scanning. Any known advisory against a
       # package in any of the repository's requirements files fails the build.
+      # The notebooks are a separate environment with their own pins, so they
+      # are audited on their own.
       - name: Run pip-audit
         run: |
-          pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt -r notebooks/requirements.txt --desc on
+          pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt --desc on
+          pip-audit -r notebooks/requirements.txt --desc on
 
       # Python code security scan with Bandit. Any medium or high severity
       # finding in these folders fails the build. Every check is on.

@@ -47,8 +47,12 @@ def test_test_job_when_read_then_runs_only_on_push_or_pull_request(job):
 
 
 def test_integration_tests_when_read_then_need_a_push_or_this_repos_pull_request():
-    condition = JOBS["integration-tests"]["if"]
-    assert "(github.event_name == 'push' || github.event.pull_request" in condition
+    # Pushes and this repository's own pull requests, Dependabot's included;
+    # fork pull requests get no secrets, so the stack's models can't be reached.
+    assert JOBS["integration-tests"]["if"] == (
+        "github.event_name == 'push' || "
+        "github.event.pull_request.head.repo.full_name == github.repository"
+    )
 
 
 def test_security_jobs_when_read_then_need_only_each_other():
