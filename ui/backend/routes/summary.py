@@ -21,6 +21,7 @@ from ui.backend.services.llm_choice import SUMMARY, user_group_choice
 from ui.backend.services.translation_providers import (
     TranslationConfigError,
     TranslationDisabledError,
+    TranslationFailedError,
 )
 from ui.backend.services.usage_recorder import (
     schedule_daily_spend_recording,
@@ -32,7 +33,11 @@ from ui.backend.utils.app_limits import (
     limiter,
 )
 from ui.backend.utils.app_state import logger
-from ui.backend.utils.errors import server_error
+from ui.backend.utils.errors import (
+    server_error,
+    stream_error_message,
+    translation_failed,
+)
 from ui.backend.utils.llm_request_limits import check_model_config, check_requested_llm
 
 _RATE_LIMIT_SEARCH, _RATE_LIMIT_DEFAULT, RATE_LIMIT_AI = get_rate_limits()
@@ -172,6 +177,8 @@ async def translate(request: Request, body: TranslateRequest):
 
     except (TranslationDisabledError, TranslationConfigError) as exc:
         raise HTTPException(status_code=501, detail=str(exc))
+    except TranslationFailedError as exc:
+        raise translation_failed(exc, logger) from exc
     except AiDailyLimitReached:
         raise
     except Exception as e:
@@ -293,8 +300,8 @@ async def stream_summary(
             yield f"data: {json.dumps(completion_data)}\n\n"
 
         except Exception as e:
-            logger.error(f"AI summary streaming error: {e}", exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
+            message = stream_error_message(e, "AI summary streaming error", logger)
+            yield f"data: {json.dumps({'type': 'error', 'error': message})}\n\n"
 
     return StreamingResponse(
         event_generator(),

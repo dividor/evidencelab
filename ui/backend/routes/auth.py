@@ -17,11 +17,16 @@ from fastapi_users.router.oauth import STATE_TOKEN_AUDIENCE, generate_state_toke
 from ui.backend.auth.models import User
 from ui.backend.auth.oauth import google_oauth_client, microsoft_oauth_client
 from ui.backend.auth.schemas import UserCreate, UserRead
+from ui.backend.auth.session_age import signed_in_at
 from ui.backend.auth.users import (
     AUTH_SECRET,
+    SessionJWTStrategy,
     bearer_backend,
     cookie_backend,
+    cookie_transport,
     current_active_user,
+    email_domain,
+    email_domain_allowed,
     fastapi_users,
     get_user_manager,
 )
@@ -128,6 +133,8 @@ _RETRY_CLAIM = "retry"
 # Added to the app's address when the second try is refused too. The sign-in
 # screen then says the sign-in could not be finished and shows its button.
 _SIGN_IN_FAILED = "sign_in=failed"
+# The account's email domain isn't in AUTH_ALLOWED_EMAIL_DOMAINS.
+_SIGN_IN_NOT_ALLOWED = "sign_in=not_allowed"
 
 
 class _RefusedSignIn(Exception):
@@ -187,11 +194,11 @@ def _signed_return_to(claims: Optional[dict]) -> Optional[str]:
     return None
 
 
-def _sign_in_failed_url(return_to: Optional[str]) -> str:
-    """The app's address for RETURN_TO, marked to say the sign-in failed."""
+def _sign_in_failed_url(return_to: Optional[str], mark: str = _SIGN_IN_FAILED) -> str:
+    """The app's address for RETURN_TO, with MARK saying why the sign-in failed."""
     target = _APP_BASE_URL.rstrip("/") + (return_to or "/")
     parts = urlsplit(target)
-    query = f"{parts.query}&{_SIGN_IN_FAILED}" if parts.query else _SIGN_IN_FAILED
+    query = f"{parts.query}&{mark}" if parts.query else mark
     return urlunsplit(parts._replace(query=query))
 
 
@@ -278,24 +285,48 @@ router.include_router(
 #
 # A valid session cookie is required (current_active_user returns 401
 # otherwise), so this cannot bootstrap a session — only extend an existing one.
+# The new token keeps the time of the original sign-in, so the session still
+# ends AUTH_SESSION_MAX_AGE after it (ui/backend/auth/session_age.py).
 # ---------------------------------------------------------------------------
+
+
+def _session_signed_in_at(request: Request, strategy: SessionJWTStrategy) -> int:
+    """When the sign-in behind this request's session token happened.
+
+    Reads the tokens in the order sign-in does (a bearer token, then the
+    cookie). current_active_user has already accepted one of them.
+    """
+    scheme, _, bearer = request.headers.get("authorization", "").partition(" ")
+    tokens = [bearer] if scheme.lower() == "bearer" else []
+    tokens.append(request.cookies.get(cookie_transport.cookie_name, ""))
+    for token in tokens:
+        claims = strategy.decode(token) if token else None
+        started = signed_in_at(claims) if claims else None
+        if started is not None:
+            return started
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
 
 
 @router.post("/refresh", tags=["auth"])
 async def refresh_session(
+    request: Request,
     user: User = Depends(current_active_user),
-    strategy=Depends(cookie_backend.get_strategy),
+    strategy: SessionJWTStrategy = Depends(cookie_backend.get_strategy),
 ):
     """Re-issue the auth cookie for the current user (sliding session).
 
     Args:
+        request: The request, whose session token says when the person signed in.
         user: The authenticated user, resolved from the existing auth cookie.
         strategy: The cookie backend's JWT strategy.
 
     Returns:
         Response: A 204 response carrying a refreshed ``Set-Cookie`` header.
     """
-    return await cookie_backend.login(strategy, user)
+    token = await strategy.write_token(
+        user, signed_in_at=_session_signed_in_at(request, strategy)
+    )
+    return await cookie_transport.get_login_response(token)
 
 
 # ---------------------------------------------------------------------------
@@ -398,6 +429,27 @@ class _SignInFlow:
         self.set_cookie(redirect, verifier)
         return redirect
 
+    def refuse_domain(
+        self, account_email: str, state: Optional[str]
+    ) -> RedirectResponse:
+        """Send back an account whose domain AUTH_ALLOWED_EMAIL_DOMAINS doesn't list.
+
+        No account is made or signed in. The log names the domain, not the address.
+        """
+        logger.warning(
+            "OAuth %s sign-in refused: email domain %s is not allowed",
+            self.provider_name,
+            email_domain(account_email),
+        )
+        redirect = RedirectResponse(
+            url=_sign_in_failed_url(
+                _signed_return_to(_signed_state(state)), _SIGN_IN_NOT_ALLOWED
+            ),
+            status_code=302,
+        )
+        self.clear_cookie(redirect)
+        return redirect
+
 
 def _make_oauth_router(oauth_client, provider_name: str):
     """Create an OAuth router that sets a cookie and redirects to the app.
@@ -472,6 +524,9 @@ def _make_oauth_router(oauth_client, provider_name: str):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="OAUTH_NOT_AVAILABLE_EMAIL",
             )
+
+        if not email_domain_allowed(account_email):
+            return flow.refuse_domain(account_email, state)
 
         # Create or link user
         try:

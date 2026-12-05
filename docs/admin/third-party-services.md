@@ -16,10 +16,12 @@ Search results, AI summaries and document text can be translated into the reader
 
 | Value | What it does | Extra settings |
 |-------|--------------|----------------|
-| `google` (default) | Google Translate via the MIT-licensed [deep-translator](https://github.com/nidhaloff/deep-translator) library. Uses Google's free web endpoint, so no key is needed, but every request leaves your infrastructure. | none |
+| `google` (default) | Google Translate's free web page (`translate.google.com/m`), so no key is needed, but every request leaves your infrastructure. Google refuses requests it judges to be too many. It refused every request from GitHub's test servers, so Evidence Lab's own tests use `llm`. If your users often see "Translation failed", switch to `libretranslate` or `llm`. | none |
 | `libretranslate` | A [LibreTranslate](https://libretranslate.com/) server (AGPL, self-hostable, runs offline). | `LIBRETRANSLATE_URL` (required), `LIBRETRANSLATE_API_KEY` (if your server requires one) |
 | `llm` | The deployment's own configured LLM, through the same model factory as every other AI feature. | `TRANSLATION_LLM_MODEL` (optional model key from `config.json`; unset uses the default model) |
-| `off` | Translation is disabled. The `/translate` endpoint and the `target_language` parameter on document endpoints answer `501 Not Implemented`; the UI shows the original text. | none |
+| `off` | Translation is disabled. The `/translate` endpoint and the `target_language` parameter on document endpoints answer `501 Not Implemented`. The page keeps the original text and shows a message that translation is disabled. | none |
+
+When the provider fails or sends back no text, the request fails with `502 Bad Gateway` and the message "Translation failed. Please try again." The page shows that message where the user asked for the translation and keeps the original text. It never shows the original text as if it were the translation. The provider's own error goes to the API log, starting `Translation failed:`. A long text is translated in pieces, and if any piece fails, the whole translation fails.
 
 All providers share the same wrapper, which protects citation references such as `[12]` and paragraph breaks from being mangled and splits long texts into pieces under the provider's request limit. Adding another provider means implementing one method on `TranslationProvider` in `ui/backend/services/translation_providers.py`.
 

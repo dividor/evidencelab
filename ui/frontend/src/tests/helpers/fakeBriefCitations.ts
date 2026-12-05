@@ -29,8 +29,8 @@ import type { SourceReference } from '../../types/api';
  * numbering live in the backend suite (tests/unit/test_brief_citations.py).
  *
  * Use it as the module mock:
- *   jest.mock('../components/brief/briefCitationsApi', () =>
- *     require('./helpers/fakeBriefCitations').fakeCitationsApi(),
+ *   vi.mock('../components/brief/briefCitationsApi', async () =>
+ *     (await import('./helpers/fakeBriefCitations')).fakeCitationsApi(),
  *   );
  */
 
@@ -277,7 +277,7 @@ const applyOp = (brief: FakeBrief, op: CitationOp): FakeBrief => {
   }
 };
 
-/** Build the mocked module. Call it inside a jest.mock factory. */
+/** Build the mocked module. Call it inside a vi.mock factory. */
 export const fakeCitationsApi = () => {
   const briefs = new Map<string, FakeBrief>();
   const briefFor = (id: string): FakeBrief => {
@@ -314,8 +314,8 @@ export const fakeCitationsApi = () => {
     if (sec.currentRunId === runId) run.sources.forEach((s) => { if (s.index != null) display[String(s.index)] = s.index; });
     return { ...run, sectionId, displayNumbers: display };
   };
-  // Plain functions, not jest.fn: CRA's jest config resets every mock's
-  // implementation before each test, which would turn these into stubs that
+  // Plain functions, not vi.fn: every mock is reset before each test
+  // (mockReset in vitest.config.ts), which would turn these into stubs that
   // return undefined. Calls are logged here for tests to inspect instead.
   const calls = {
     recordRun: [] as Array<[string, string, RunPayload]>,

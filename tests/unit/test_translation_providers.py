@@ -99,24 +99,67 @@ def test_get_translation_provider_caches_until_reset(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.unit
-def test_google_provider_calls_deep_translator_with_google_codes():
-    with patch("deep_translator.GoogleTranslator") as translator_cls:
-        translator_cls.return_value.translate.return_value = "你好"
+def _page(html, status=200):
+    response = MagicMock()
+    response.status_code = status
+    response.ok = status < 400
+    response.text = html
+    return response
 
-        result = GoogleTranslateProvider().translate("hello", "auto", "zh")
+
+@pytest.mark.unit
+def test_google_provider_when_translated_then_reads_result_with_google_codes():
+    with patch.object(
+        tp.requests, "get", return_value=_page('<div class="t0">你好</div>')
+    ) as get:
+        result = GoogleTranslateProvider(timeout=7).translate(" hello ", "auto", "zh")
 
     assert result == "你好"
-    translator_cls.assert_called_once_with(source="auto", target="zh-CN")
-    translator_cls.return_value.translate.assert_called_once_with("hello")
+    get.assert_called_once_with(
+        "https://translate.google.com/m",
+        params={"tl": "zh-CN", "sl": "auto", "q": "hello"},
+        timeout=7,
+    )
 
 
 @pytest.mark.unit
-def test_google_provider_returns_input_when_service_returns_nothing():
-    with patch("deep_translator.GoogleTranslator") as translator_cls:
-        translator_cls.return_value.translate.return_value = None
+def test_google_provider_when_newer_page_then_reads_result_container():
+    page = '<div class="result-container">Bonjour __PARA__ monde</div>'
+    with patch.object(tp.requests, "get", return_value=_page(page)):
+        result = GoogleTranslateProvider().translate("Hello __PARA__ world", "en", "fr")
+    assert result == "Bonjour __PARA__ monde"
 
-        assert GoogleTranslateProvider().translate("hello", "en", "fr") == "hello"
+
+@pytest.mark.unit
+def test_google_provider_when_same_language_or_empty_then_no_request():
+    with patch.object(tp.requests, "get") as get:
+        assert GoogleTranslateProvider().translate("hello", "en", "en") == "hello"
+        assert GoogleTranslateProvider().translate("   ", "en", "fr") == ""
+    get.assert_not_called()
+
+
+@pytest.mark.unit
+def test_google_provider_when_result_empty_then_error():
+    """An empty result is a failure, never the English input passed off as
+    the translation."""
+    with patch.object(tp.requests, "get", return_value=_page('<div class="t0"></div>')):
+        with pytest.raises(TranslationError, match="empty translation"):
+            GoogleTranslateProvider().translate("hello", "en", "fr")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "status,html,message",
+    [
+        (429, "", "too many requests"),
+        (500, "", "status 500"),
+        (200, "<p>nothing here</p>", "held no translation"),
+    ],
+)
+def test_google_provider_when_refused_or_no_result_then_error(status, html, message):
+    with patch.object(tp.requests, "get", return_value=_page(html, status)):
+        with pytest.raises(TranslationError, match=message):
+            GoogleTranslateProvider().translate("hello", "en", "fr")
 
 
 # ---------------------------------------------------------------------------

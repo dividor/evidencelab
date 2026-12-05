@@ -10,22 +10,22 @@ const settle = async () => {
 
 describe('pollOneAtATime', () => {
   beforeEach(() => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     setVisibility('visible');
   });
 
   afterEach(() => {
-    jest.useRealTimers();
+    vi.useRealTimers();
     setVisibility('visible');
   });
 
   it('asks every interval while answers come back', async () => {
-    const ask = jest.fn().mockResolvedValue(undefined);
+    const ask = vi.fn().mockResolvedValue(undefined);
     const stop = pollOneAtATime(ask, 2000);
 
     expect(ask).not.toHaveBeenCalled();
     for (let turn = 1; turn <= 3; turn += 1) {
-      jest.advanceTimersByTime(2000);
+      vi.advanceTimersByTime(2000);
       await settle();
       expect(ask).toHaveBeenCalledTimes(turn);
     }
@@ -34,48 +34,48 @@ describe('pollOneAtATime', () => {
 
   it('does not ask again until the last answer has arrived, however long it takes', async () => {
     let answer: () => void = () => {};
-    const ask = jest.fn(() => new Promise<void>((resolve) => { answer = resolve; }));
+    const ask = vi.fn(() => new Promise<void>((resolve) => { answer = resolve; }));
     const stop = pollOneAtATime(ask, 2000);
 
-    jest.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(2000);
     await settle();
     expect(ask).toHaveBeenCalledTimes(1);
 
     // The server takes a minute: a fixed timer would have asked 30 more times.
-    jest.advanceTimersByTime(60_000);
+    vi.advanceTimersByTime(60_000);
     await settle();
     expect(ask).toHaveBeenCalledTimes(1);
 
     answer();
     await settle();
-    jest.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(2000);
     await settle();
     expect(ask).toHaveBeenCalledTimes(2);
     stop();
   });
 
   it('asks nothing while the tab is hidden, and carries on when it shows again', async () => {
-    const ask = jest.fn().mockResolvedValue(undefined);
+    const ask = vi.fn().mockResolvedValue(undefined);
     const stop = pollOneAtATime(ask, 2000);
 
     setVisibility('hidden');
-    jest.advanceTimersByTime(20_000);
+    vi.advanceTimersByTime(20_000);
     await settle();
     expect(ask).not.toHaveBeenCalled();
 
     setVisibility('visible');
-    jest.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(2000);
     await settle();
     expect(ask).toHaveBeenCalledTimes(1);
     stop();
   });
 
   it('keeps asking in a hidden tab when told to (a session must stay alive)', async () => {
-    const ask = jest.fn().mockResolvedValue(undefined);
+    const ask = vi.fn().mockResolvedValue(undefined);
     const stop = pollOneAtATime(ask, 2000, { whileHidden: true });
 
     setVisibility('hidden');
-    jest.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(2000);
     await settle();
 
     expect(ask).toHaveBeenCalledTimes(1);
@@ -84,15 +84,15 @@ describe('pollOneAtATime', () => {
 
   it('stops when told to, even while a request is out', async () => {
     let answer: () => void = () => {};
-    const ask = jest.fn(() => new Promise<void>((resolve) => { answer = resolve; }));
+    const ask = vi.fn(() => new Promise<void>((resolve) => { answer = resolve; }));
     const stop = pollOneAtATime(ask, 2000);
-    jest.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(2000);
     await settle();
 
     stop();
     answer();
     await settle();
-    jest.advanceTimersByTime(10_000);
+    vi.advanceTimersByTime(10_000);
     await settle();
 
     expect(ask).toHaveBeenCalledTimes(1);

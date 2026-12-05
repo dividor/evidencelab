@@ -36,10 +36,12 @@ const PER_DOCUMENT: BriefReference[] = [
   { n: 2, sourceId: 's2', docId: 'd2', title: DOC_TWO, page: null, source: src('d2', DOC_TWO, 4) },
 ];
 
+const EVIDENCE_LAB = 'Evidence Lab';
+
 describe('BriefReferences', () => {
   test('offers both grouping checkboxes, unticked by default', () => {
     render(
-      <BriefReferences references={PER_PASSAGE} groups={PER_PASSAGE_GROUPS} grouping="passage" onGroupingChange={jest.fn()} onSourceClick={jest.fn()} />,
+      <BriefReferences references={PER_PASSAGE} groups={PER_PASSAGE_GROUPS} grouping="passage" onGroupingChange={vi.fn()} onSourceClick={vi.fn()} />,
     );
     expect(screen.getByRole('checkbox', { name: MULTIPLE })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: SINGLE })).not.toBeChecked();
@@ -47,21 +49,21 @@ describe('BriefReferences', () => {
 
   test('renders nothing when there are no references', () => {
     const view = render(
-      <BriefReferences references={[]} groups={[]} grouping="passage" onGroupingChange={jest.fn()} onSourceClick={jest.fn()} />,
+      <BriefReferences references={[]} groups={[]} grouping="passage" onGroupingChange={vi.fn()} onSourceClick={vi.fn()} />,
     );
     expect(view.container).toBeEmptyDOMElement();
   });
 
   test('ticking a checkbox selects that grouping; unticking returns to per passage', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     const view = render(
-      <BriefReferences references={PER_PASSAGE} groups={PER_PASSAGE_GROUPS} grouping="passage" onGroupingChange={onChange} onSourceClick={jest.fn()} />,
+      <BriefReferences references={PER_PASSAGE} groups={PER_PASSAGE_GROUPS} grouping="passage" onGroupingChange={onChange} onSourceClick={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole('checkbox', { name: SINGLE }));
     expect(onChange).toHaveBeenLastCalledWith('document-single');
 
     view.rerender(
-      <BriefReferences references={PER_DOCUMENT} groups={[]} grouping="document-single" onGroupingChange={onChange} onSourceClick={jest.fn()} />,
+      <BriefReferences references={PER_DOCUMENT} groups={[]} grouping="document-single" onGroupingChange={onChange} onSourceClick={vi.fn()} />,
     );
     expect(screen.getByRole('checkbox', { name: SINGLE })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: MULTIPLE })).not.toBeChecked();
@@ -70,9 +72,9 @@ describe('BriefReferences', () => {
   });
 
   test('the two groupings are exclusive: ticking one replaces the other', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     render(
-      <BriefReferences references={PER_DOCUMENT} groups={[]} grouping="document-single" onGroupingChange={onChange} onSourceClick={jest.fn()} />,
+      <BriefReferences references={PER_DOCUMENT} groups={[]} grouping="document-single" onGroupingChange={onChange} onSourceClick={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole('checkbox', { name: MULTIPLE }));
     expect(onChange).toHaveBeenLastCalledWith('document-multiple');
@@ -80,7 +82,7 @@ describe('BriefReferences', () => {
 
   test('per passage: one row per citation with its page', () => {
     render(
-      <BriefReferences references={PER_PASSAGE} groups={PER_PASSAGE_GROUPS} grouping="passage" onGroupingChange={jest.fn()} onSourceClick={jest.fn()} />,
+      <BriefReferences references={PER_PASSAGE} groups={PER_PASSAGE_GROUPS} grouping="passage" onGroupingChange={vi.fn()} onSourceClick={vi.fn()} />,
     );
     const rows = document.querySelectorAll('.brief-footnote-row');
     expect(Array.from(rows).map((r) => r.textContent)).toEqual([
@@ -92,7 +94,7 @@ describe('BriefReferences', () => {
 
   test('multiple per document: one row per document with each number and page', () => {
     render(
-      <BriefReferences references={PER_PASSAGE} groups={PER_PASSAGE_GROUPS} grouping="document-multiple" onGroupingChange={jest.fn()} onSourceClick={jest.fn()} />,
+      <BriefReferences references={PER_PASSAGE} groups={PER_PASSAGE_GROUPS} grouping="document-multiple" onGroupingChange={vi.fn()} onSourceClick={vi.fn()} />,
     );
     const rows = document.querySelectorAll('.brief-footnote-group');
     expect(Array.from(rows).map((r) => r.textContent)).toEqual([
@@ -103,7 +105,7 @@ describe('BriefReferences', () => {
 
   test('single per document: one row per document, numbered, with no page numbers', () => {
     render(
-      <BriefReferences references={PER_DOCUMENT} groups={[]} grouping="document-single" onGroupingChange={jest.fn()} onSourceClick={jest.fn()} />,
+      <BriefReferences references={PER_DOCUMENT} groups={[]} grouping="document-single" onGroupingChange={vi.fn()} onSourceClick={vi.fn()} />,
     );
     const rows = document.querySelectorAll('.brief-footnote-row');
     expect(Array.from(rows).map((r) => r.textContent)).toEqual(['1Doc One', '2Doc Two']);
@@ -111,22 +113,22 @@ describe('BriefReferences', () => {
   });
 
   test('clicking a document-level reference opens its first cited passage', () => {
-    const onSourceClick = jest.fn();
+    const onSourceClick = vi.fn();
     render(
-      <BriefReferences references={PER_DOCUMENT} groups={[]} grouping="document-single" onGroupingChange={jest.fn()} onSourceClick={onSourceClick} />,
+      <BriefReferences references={PER_DOCUMENT} groups={[]} grouping="document-single" onGroupingChange={vi.fn()} onSourceClick={onSourceClick} />,
     );
     fireEvent.click(screen.getByText(DOC_ONE));
     expect(onSourceClick).toHaveBeenCalledWith(expect.objectContaining({ docId: 'd1', page: 32 }));
   });
 
   test('offers where the Word links point: the source document by default, or Evidence Lab', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     const view = render(
       <BriefReferences
         references={PER_PASSAGE}
         grouping="passage"
-        onGroupingChange={jest.fn()}
-        onSourceClick={jest.fn()}
+        onGroupingChange={vi.fn()}
+        onSourceClick={vi.fn()}
         wordLinkTarget="source"
         onWordLinkTargetChange={onChange}
       />,
@@ -134,21 +136,21 @@ describe('BriefReferences', () => {
     const group = screen.getByRole('radiogroup', { name: 'Word export links point to' });
     expect(group).toHaveTextContent('Word links to');
     expect(screen.getByRole('radio', { name: 'Source document' })).toBeChecked();
-    expect(screen.getByRole('radio', { name: 'Evidence Lab' })).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: EVIDENCE_LAB })).not.toBeChecked();
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Evidence Lab' }));
+    fireEvent.click(screen.getByRole('radio', { name: EVIDENCE_LAB }));
     expect(onChange).toHaveBeenCalledWith('evidence_lab');
 
     view.rerender(
       <BriefReferences
         references={PER_PASSAGE}
         grouping="passage"
-        onGroupingChange={jest.fn()}
-        onSourceClick={jest.fn()}
+        onGroupingChange={vi.fn()}
+        onSourceClick={vi.fn()}
         wordLinkTarget="evidence_lab"
         onWordLinkTargetChange={onChange}
       />,
     );
-    expect(screen.getByRole('radio', { name: 'Evidence Lab' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: EVIDENCE_LAB })).toBeChecked();
   });
 });

@@ -28,9 +28,10 @@ tokens as unestimated.
 A ``supported_llms`` entry in config.json may set:
 
 - ``ecologits``: ``{"provider": ..., "model": ..., "assumption": ...}``, the
-  EcoLogits model to estimate it as, instead of this module's table. Give an
-  ``assumption`` (shown on the admin screen) when that model is not the same
-  model under another name;
+  EcoLogits model to estimate it as, instead of this module's table. The
+  provider is EcoLogits' name for whoever serves the model
+  (``ECOLOGITS_PROVIDERS``). Give an ``assumption`` (shown on the admin
+  screen) when that model is not the same model under another name;
 - ``electricity_mix_zone``: where the model runs, as an EcoLogits zone code
   (ISO 3166-1 alpha-3 country such as ``IRL``, or ``WOR`` for the world).
   Without it, EcoLogits' own default for the provider applies (the USA for
@@ -38,12 +39,17 @@ A ``supported_llms`` entry in config.json may set:
 
 ``validate_footprint_settings`` checks those settings at start-up, so a typo
 stops the api instead of leaving every call unestimated.
+
+**How EcoLogits is called.** Models served by their maker (Anthropic, OpenAI,
+Google, Mistral, Cohere) go through ``ecologits.estimations.text_impacts``.
+That function doesn't serve models from the Hugging Face Hub yet, so those go
+through the calculation underneath it, ``compute_llm_impacts``, with the same
+inputs ``text_impacts`` gives it for a hosted model (``_open_model_impacts``).
 """
 
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -68,7 +74,25 @@ class Basis:
     citations: Tuple[Citation, ...] = ()
 
 
-_LLAMA_31_70B: EcoModel = ("huggingface_hub", "meta-llama/Meta-Llama-3.1-70B-Instruct")
+# EcoLogits' provider name for open models served from the Hugging Face Hub.
+_HUGGING_FACE = "huggingface_hub"
+
+# EcoLogits' provider name for each maker that serves its own models, mapped
+# to the name ``text_impacts`` knows that maker by (a model's id there is
+# "<maker>/<model>"). EcoLogits' model list and data-centre settings use the
+# provider names, and so do this module's table and config.json.
+_TEXT_IMPACTS_NAMESPACES: Mapping[str, str] = {
+    "anthropic": "anthropic",
+    "cohere": "cohere",
+    "google_genai": "google",
+    "mistralai": "mistralai",
+    "openai": "openai",
+}
+
+# Every provider a basis or config.json's ``ecologits`` setting may name.
+ECOLOGITS_PROVIDERS: Tuple[str, ...] = (*_TEXT_IMPACTS_NAMESPACES, _HUGGING_FACE)
+
+_LLAMA_31_70B: EcoModel = (_HUGGING_FACE, "meta-llama/Meta-Llama-3.1-70B-Instruct")
 
 # Every link below was checked to resolve on 2026-11-25.
 _SAEF_CITATIONS: Tuple[Citation, ...] = (
@@ -128,7 +152,7 @@ FOOTPRINT_BASES: Mapping[str, Basis] = {
     "sonnet-5.5": Basis((("anthropic", "claude-sonnet-5-5"),)),
     # Hugging Face (open weights)
     "llama-3.1-8b-instruct": Basis(
-        (("huggingface_hub", "meta-llama/Meta-Llama-3.1-8B-Instruct"),)
+        ((_HUGGING_FACE, "meta-llama/Meta-Llama-3.1-8B-Instruct"),)
     ),
     # Same architecture (LlamaForCausalLM) and exactly the same parameter
     # count (70,553,706,496, Hugging Face API, 2026-11-25) as Llama 3.1 70B.
@@ -169,11 +193,6 @@ FOOTPRINT_BASES: Mapping[str, Basis] = {
         _SAEF_CITATIONS,
     ),
 }
-
-# The request latency handed to EcoLogits. It takes the smaller of this and
-# its own estimate of the generation time (from the model's size and the
-# tokens generated); calls are not timed here, so its estimate is used.
-_UNMEASURED_LATENCY = math.inf
 
 Range = Tuple[float, float]
 
@@ -219,20 +238,113 @@ def _as_range(value: Any) -> Range:
     return (float(value), float(value))
 
 
+class NoEcoLogitsFigures(ValueError):
+    """EcoLogits lacks the provider, the model or the electricity zone asked for."""
+
+
+@dataclass(frozen=True)
+class _ModelFigures:
+    """The figures EcoLogits holds for one model running in one zone."""
+
+    # The model's entry in EcoLogits' list: its size and its speed.
+    found: Any
+    # The data-centre settings EcoLogits assumes for the model's provider.
+    datacenter: Any
+    # The zone whose electricity mix applies: config.json's, else the
+    # provider's default, else the world.
+    zone: str
+    mix: Any
+
+
+def _model_figures(model: EcoModel, zone: Optional[str]) -> _ModelFigures:
+    from ecologits.electricity_mix_repository import electricity_mixes
+    from ecologits.model_repository import models
+    from ecologits.tracers.utils import PROVIDER_CONFIG_MAP
+
+    provider, name = model
+    if provider not in ECOLOGITS_PROVIDERS:
+        raise NoEcoLogitsFigures(f"EcoLogits has no provider {provider!r}")
+    found = models.find_model(provider=provider, model_name=name)
+    if found is None:
+        raise NoEcoLogitsFigures(
+            f"EcoLogits has no model {name!r} for provider {provider!r}"
+        )
+    datacenter = PROVIDER_CONFIG_MAP[provider]
+    used_zone = zone or datacenter.datacenter_location or "WOR"
+    mix = electricity_mixes.find_electricity_mix(zone=used_zone)
+    if mix is None:
+        raise NoEcoLogitsFigures(
+            f"EcoLogits has no electricity mix for zone {used_zone!r}"
+        )
+    return _ModelFigures(found, datacenter, used_zone, mix)
+
+
+def _parameter_counts(architecture: Any) -> Tuple[Any, Any]:
+    """(active, total) parameters in billions; the same for a dense model."""
+    parameters = architecture.parameters
+    if hasattr(parameters, "active"):
+        return parameters.active, parameters.total
+    return parameters, parameters
+
+
+def _hosted_model_impacts(model: EcoModel, tokens: int, zone: Optional[str]) -> Any:
+    """EcoLogits' estimate for a model served by its maker."""
+    from ecologits.estimations import text_impacts
+
+    provider, name = model
+    if provider not in _TEXT_IMPACTS_NAMESPACES:
+        raise NoEcoLogitsFigures(f"EcoLogits has no provider {provider!r}")
+    # EcoLogits counts only the tokens a model writes, so no input tokens.
+    # Calls are not timed here, so it is given no request latency and works
+    # out the generation time itself, from the model's speed and the tokens.
+    impacts = text_impacts(
+        f"{_TEXT_IMPACTS_NAMESPACES[provider]}/{name}",
+        input_tokens=0,
+        output_tokens=tokens,
+        datacenter_location=zone,
+    )
+    if impacts.errors:
+        raise NoEcoLogitsFigures("; ".join(str(e) for e in impacts.errors))
+    return impacts
+
+
+def _open_model_impacts(model: EcoModel, tokens: int, zone: Optional[str]) -> Any:
+    """EcoLogits' estimate for a model ``text_impacts`` doesn't serve.
+
+    The same calculation, given what ``text_impacts`` gives it for a hosted
+    model: the model's size and speed, its provider's data-centre settings and
+    the zone's electricity mix.
+    """
+    from ecologits.impacts.llm import compute_llm_impacts
+
+    figures = _model_figures(model, zone)
+    active, total = _parameter_counts(figures.found.architecture)
+    deployment = figures.found.deployment
+    return compute_llm_impacts(
+        model_active_parameter_count=active,
+        model_total_parameter_count=total,
+        output_token_count=tokens,
+        if_electricity_mix_adpe=figures.mix.adpe,
+        if_electricity_mix_pe=figures.mix.pe,
+        if_electricity_mix_gwp=figures.mix.gwp,
+        if_electricity_mix_wue=figures.mix.wue,
+        datacenter_pue=figures.datacenter.datacenter_pue,
+        datacenter_wue=figures.datacenter.datacenter_wue,
+        tps=deployment.tps if deployment else None,
+        ttft=deployment.ttft if deployment else None,
+    )
+
+
 def _ecologits_estimate(
     model: EcoModel, tokens: int, zone: Optional[str], model_key: str
 ) -> Optional[Footprint]:
-    from ecologits.tracers.utils import llm_impacts
-
     provider, name = model
-    impacts = llm_impacts(
-        provider=provider,
-        model_name=name,
-        output_token_count=tokens,
-        request_latency=_UNMEASURED_LATENCY,
-        electricity_mix_zone=zone,
+    estimate = (
+        _open_model_impacts if provider == _HUGGING_FACE else _hosted_model_impacts
     )
-    if impacts.errors:
+    try:
+        impacts = estimate(model, tokens, zone)
+    except NoEcoLogitsFigures as reason:
         # Settings are checked at start-up, so this is a model or zone that
         # EcoLogits stopped knowing: say so rather than record nothing quietly.
         logger.error(
@@ -240,7 +352,7 @@ def _ecologits_estimate(
             model_key,
             provider,
             name,
-            "; ".join(str(e) for e in impacts.errors),
+            reason,
         )
         return None
     return Footprint(
@@ -306,14 +418,6 @@ def _range_dict(value: Any) -> Dict[str, float]:
     return {"min": low, "max": high}
 
 
-def _parameters(architecture: Any) -> Tuple[Dict[str, float], Dict[str, float]]:
-    """(active, total) parameters in billions; the same for a dense model."""
-    parameters = architecture.parameters
-    if hasattr(parameters, "active"):
-        return _range_dict(parameters.active), _range_dict(parameters.total)
-    return _range_dict(parameters), _range_dict(parameters)
-
-
 # The example call the admin screen's pop-up works the calculation through.
 # Estimates grow almost, not exactly, in proportion to output tokens, so the
 # pop-up shows one call of this size rather than a rate per token.
@@ -341,20 +445,10 @@ def _describe_ecologits_model(
     estimate used (config.json's zone, else the provider's default), and its
     estimate for the example call.
     """
-    from ecologits.electricity_mix_repository import electricity_mixes
-    from ecologits.model_repository import models
-    from ecologits.tracers.utils import PROVIDER_CONFIG_MAP
-
     provider, name = model
-    found = models.find_model(provider=provider, model_name=name)
-    if found is None:
-        raise ValueError(f"EcoLogits has no model {name!r} for provider {provider!r}")
-    datacenter = PROVIDER_CONFIG_MAP[provider]
-    used_zone = zone or datacenter.datacenter_location or "WOR"
-    mix = electricity_mixes.find_electricity_mix(zone=used_zone)
-    if mix is None:
-        raise ValueError(f"EcoLogits has no electricity mix for zone {used_zone!r}")
-    active, total = _parameters(found.architecture)
+    figures = _model_figures(model, zone)
+    found, datacenter, mix = figures.found, figures.datacenter, figures.mix
+    active, total = _parameter_counts(found.architecture)
     example = _ecologits_estimate(model, EXAMPLE_OUTPUT_TOKENS, zone, model_key)
     if example is None:
         raise ValueError(f"EcoLogits gave no estimate for {provider}/{name}")
@@ -362,8 +456,8 @@ def _describe_ecologits_model(
         "provider": provider,
         "model": name,
         "architecture": found.architecture.type.value,
-        "active_parameters_billion": active,
-        "total_parameters_billion": total,
+        "active_parameters_billion": _range_dict(active),
+        "total_parameters_billion": _range_dict(total),
         # EcoLogits flags models whose architecture was never published: their
         # size is EcoLogits' own estimate.
         "size_published": not any(
@@ -371,11 +465,11 @@ def _describe_ecologits_model(
         ),
         # A Hugging Face model's name is its page on the Hub.
         "model_card": (
-            f"https://huggingface.co/{name}" if provider == "huggingface_hub" else None
+            f"https://huggingface.co/{name}" if provider == _HUGGING_FACE else None
         ),
         "pue": _range_dict(datacenter.datacenter_pue),
         "onsite_water_l_per_kwh": _range_dict(datacenter.datacenter_wue),
-        "zone": used_zone,
+        "zone": figures.zone,
         "zone_from_config": zone is not None,
         "grid_gwp_kgco2eq_per_kwh": mix.gwp,
         "grid_water_l_per_kwh": mix.wue,
@@ -488,6 +582,12 @@ def validate_footprint_settings() -> None:
             if not provider or not model:
                 problems.append(
                     f"supported_llms.{key}.ecologits needs both provider and model"
+                )
+            elif provider not in ECOLOGITS_PROVIDERS:
+                problems.append(
+                    f"supported_llms.{key}.ecologits: EcoLogits has no provider "
+                    f"{provider!r}. Its providers are "
+                    f"{', '.join(sorted(ECOLOGITS_PROVIDERS))}"
                 )
             elif models.find_model(provider=provider, model_name=model) is None:
                 problems.append(

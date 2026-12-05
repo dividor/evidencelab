@@ -54,8 +54,8 @@ for a count by two dimensions:
 You can choose new row and column dimensions, click a cell to see matching
 documents, and use **Ask Claude about this cell** to discuss the result.
 **Open in Evidence Lab** opens the web Heatmapper with the grid settings the
-web page accepts. The web version may show different results when its search
-settings differ or a shared link cannot carry a filter value containing commas.
+web page accepts, including filter values that contain commas. The web
+version may show different results when its search settings differ.
 
 A grid can show up to four rows and six columns. Without a query, a cell
 counts indexed documents that match its filters. With a query, it shows

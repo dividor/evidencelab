@@ -1,5 +1,5 @@
 import React from 'react';
-import Plot from 'react-plotly.js';
+import Plot from '../../charts/Plot';
 import type { TestRun } from '../../../types/testing';
 
 interface RunPassRateChartProps {
@@ -65,14 +65,14 @@ const RunPassRateChart: React.FC<RunPassRateChartProps> = ({ runs }) => {
           plot_bgcolor: 'white',
           font: { size: 12, color: '#334155' },
           xaxis: {
-            title: 'Run number',
+            title: { text: 'Run number' },
             dtick: 1,
             tickformat: 'd',
             fixedrange: true,
             zeroline: false,
           },
           yaxis: {
-            title: 'Pass rate',
+            title: { text: 'Pass rate' },
             tickformat: ',.0%',
             range: [0, 1.05],
             fixedrange: true,

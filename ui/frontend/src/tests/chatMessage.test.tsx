@@ -1,23 +1,23 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
-jest.mock('react-markdown', () => {
-  const React = jest.requireActual('react');
+vi.mock('react-markdown', async () => {
+  const React = await vi.importActual<typeof import('react')>('react');
   return {
     __esModule: true,
     default: ({ children }: { children: React.ReactNode }) =>
       React.createElement('div', { 'data-testid': 'markdown' }, children),
   };
 });
-jest.mock('remark-gfm', () => ({
+vi.mock('remark-gfm', () => ({
   __esModule: true,
   default: () => {},
 }));
-jest.mock('../components/ratings/StarRating', () => ({
+vi.mock('../components/ratings/StarRating', () => ({
   __esModule: true,
   default: () => null,
 }));
-jest.mock('../components/assistant/ToolCallPanel', () => ({
+vi.mock('../components/assistant/ToolCallPanel', () => ({
   __esModule: true,
   ToolCallPanel: () => null,
 }));
@@ -41,11 +41,16 @@ const makeAssistantMessage = (overrides?: Partial<ChatMessage>): ChatMessage => 
   ...overrides,
 });
 
+const GLOBAL_FOOD_SECURITY_REPORT_2024 = 'Global Food Security Report 2024';
+const AI_SUMMARY_REFERENCES = '.ai-summary-references';
+const FOOD_SECURITY_IS_IMPORTANT_1 = 'Food security is important [1]. Nutrition too [2].';
+const ASSISTANT_REFS_TOGGLE = '.assistant-refs-toggle';
+
 const makeSources = (): SourceReference[] => [
   {
     chunkId: 'c1',
     docId: 'd1',
-    title: 'Global Food Security Report 2024',
+    title: GLOBAL_FOOD_SECURITY_REPORT_2024,
     text: 'Evidence shows that food security has improved...',
     score: 0.92,
     page: 15,
@@ -65,7 +70,7 @@ const makeSourcesWithoutIndex = (): SourceReference[] => [
   {
     chunkId: 'c1',
     docId: 'd1',
-    title: 'Global Food Security Report 2024',
+    title: GLOBAL_FOOD_SECURITY_REPORT_2024,
     text: 'Evidence shows that food security has improved...',
     score: 0.92,
     page: 15,
@@ -93,7 +98,7 @@ describe('ChatMessageComponent', () => {
     test('does not show references for user messages', () => {
       const msg = makeUserMessage({ sources: makeSources() });
       const { container } = render(<ChatMessageComponent message={msg} />);
-      expect(container.querySelector('.ai-summary-references')).not.toBeInTheDocument();
+      expect(container.querySelector(AI_SUMMARY_REFERENCES)).not.toBeInTheDocument();
     });
   });
 
@@ -112,50 +117,50 @@ describe('ChatMessageComponent', () => {
     test('does not show references section when no sources', () => {
       const msg = makeAssistantMessage({ sources: [] });
       const { container } = render(<ChatMessageComponent message={msg} />);
-      expect(container.querySelector('.ai-summary-references')).not.toBeInTheDocument();
+      expect(container.querySelector(AI_SUMMARY_REFERENCES)).not.toBeInTheDocument();
     });
 
     test('does not show references section when sources undefined', () => {
       const msg = makeAssistantMessage();
       const { container } = render(<ChatMessageComponent message={msg} />);
-      expect(container.querySelector('.ai-summary-references')).not.toBeInTheDocument();
+      expect(container.querySelector(AI_SUMMARY_REFERENCES)).not.toBeInTheDocument();
     });
 
     test('does not show references section when sources have no index', () => {
       const msg = makeAssistantMessage({ sources: makeSourcesWithoutIndex() });
       const { container } = render(<ChatMessageComponent message={msg} />);
-      expect(container.querySelector('.ai-summary-references')).not.toBeInTheDocument();
+      expect(container.querySelector(AI_SUMMARY_REFERENCES)).not.toBeInTheDocument();
     });
   });
 
   describe('Inline citations and references', () => {
     test('renders references toggle when content has citation markers and sources have indices', () => {
       const msg = makeAssistantMessage({
-        content: 'Food security is important [1]. Nutrition too [2].',
+        content: FOOD_SECURITY_IS_IMPORTANT_1,
         sources: makeSources(),
       });
       const { container } = render(<ChatMessageComponent message={msg} />);
-      expect(container.querySelector('.assistant-refs-toggle')).toBeInTheDocument();
+      expect(container.querySelector(ASSISTANT_REFS_TOGGLE)).toBeInTheDocument();
     });
 
     test('references toggle shows document count', () => {
       const msg = makeAssistantMessage({
-        content: 'Food security is important [1]. Nutrition too [2].',
+        content: FOOD_SECURITY_IS_IMPORTANT_1,
         sources: makeSources(),
       });
       const { container } = render(<ChatMessageComponent message={msg} />);
-      const toggle = container.querySelector('.assistant-refs-toggle');
+      const toggle = container.querySelector(ASSISTANT_REFS_TOGGLE);
       expect(toggle?.textContent).toContain('2 documents');
     });
 
     test('expands references list on toggle click', () => {
       const msg = makeAssistantMessage({
-        content: 'Food security is important [1]. Nutrition too [2].',
+        content: FOOD_SECURITY_IS_IMPORTANT_1,
         sources: makeSources(),
       });
       const { container } = render(<ChatMessageComponent message={msg} />);
 
-      const toggle = container.querySelector('.assistant-refs-toggle');
+      const toggle = container.querySelector(ASSISTANT_REFS_TOGGLE);
       expect(toggle).toBeInTheDocument();
       fireEvent.click(toggle!);
 
@@ -164,17 +169,17 @@ describe('ChatMessageComponent', () => {
 
     test('shows source titles in expanded references', () => {
       const msg = makeAssistantMessage({
-        content: 'Food security is important [1]. Nutrition too [2].',
+        content: FOOD_SECURITY_IS_IMPORTANT_1,
         sources: makeSources(),
       });
       const { container } = render(<ChatMessageComponent message={msg} />);
 
-      const toggle = container.querySelector('.assistant-refs-toggle');
+      const toggle = container.querySelector(ASSISTANT_REFS_TOGGLE);
       fireEvent.click(toggle!);
 
       const refGroups = container.querySelectorAll('.ai-summary-ref-group');
       expect(refGroups).toHaveLength(2);
-      expect(refGroups[0].textContent).toContain('Global Food Security Report 2024');
+      expect(refGroups[0].textContent).toContain(GLOBAL_FOOD_SECURITY_REPORT_2024);
       expect(refGroups[1].textContent).toContain('Nutrition Analysis');
     });
 
@@ -185,7 +190,7 @@ describe('ChatMessageComponent', () => {
       });
       const { container } = render(<ChatMessageComponent message={msg} />);
 
-      const toggle = container.querySelector('.assistant-refs-toggle');
+      const toggle = container.querySelector(ASSISTANT_REFS_TOGGLE);
       fireEvent.click(toggle!);
 
       const refLinks = container.querySelectorAll('.ai-summary-ref-link');
@@ -193,7 +198,7 @@ describe('ChatMessageComponent', () => {
     });
 
     test('calls onSourceClick when reference link is clicked', () => {
-      const onSourceClick = jest.fn();
+      const onSourceClick = vi.fn();
       const msg = makeAssistantMessage({
         content: 'Food security is important [1].',
         sources: makeSources(),
@@ -203,7 +208,7 @@ describe('ChatMessageComponent', () => {
       );
 
       // Expand references
-      const toggle = container.querySelector('.assistant-refs-toggle');
+      const toggle = container.querySelector(ASSISTANT_REFS_TOGGLE);
       fireEvent.click(toggle!);
 
       const refLink = container.querySelector('.ai-summary-ref-link');

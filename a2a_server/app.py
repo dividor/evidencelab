@@ -133,8 +133,10 @@ async def handle_a2a_request(
                 send, rpc_id, JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method}"
             )
     except Exception as exc:
+        # The traceback stays in the log: provider and database errors can
+        # carry addresses, deployments or SQL.
         logger.exception("A2A unhandled error for %s: %s", method, exc)
-        await _send_error(send, rpc_id, JSONRPC_INTERNAL_ERROR, str(exc))
+        await _send_error(send, rpc_id, JSONRPC_INTERNAL_ERROR, "Internal error")
 
 
 # ---------------------------------------------------------------------------

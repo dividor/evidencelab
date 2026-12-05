@@ -2,6 +2,11 @@ import { API_KEY } from '../config';
 import { getSessionId } from '../hooks/useActivityLogging';
 import { SummaryModelConfig, SourceReference, SearchToolCall } from '../types/api';
 import { SearchSettings } from '../types/auth';
+import type {
+  BriefSearchSettings,
+  BriefSearchSettingsValues,
+  BriefSourceFilters,
+} from '../components/brief/briefTypes';
 
 export interface AssistantUsage {
   llm_model?: string;
@@ -13,12 +18,21 @@ export interface AssistantDoneData {
   threadId?: string;
   messageId?: string;
   sectionWritten?: boolean;
+  // Why a Brief section ended with no text, as a sentence from the API; unset
+  // when the section was written or the API doesn't know why.
+  sectionUnwrittenReason?: string;
   // The agent run behind this turn (the Brief stores it with a section's
   // original output, for tracing).
   runId?: string;
   // The Brief writing rules that were off for this section (Group Settings >
   // Brief), stored with the section's run.
   briefRulesOff?: string[];
+  // The brief's sources (search filters) this section was written with, as
+  // the API labels them; stored with the section's run.
+  briefSourceFilters?: string[];
+  // The search and content settings this section was written with (the
+  // brief's own over its owner's group defaults); stored with the section's run.
+  briefSearchSettings?: BriefSearchSettingsValues;
   // Link to the LLM trace behind this turn, when the deployment traces calls.
   trace_url?: string;
   // Informational only: the backend records usage server-side against the
@@ -77,13 +91,18 @@ export interface BriefSectionPrompt {
   draft?: string;
   instruction?: string;
   published_after?: string;
-  voice_instructions?: string;
+  // The voice & tone profile; the API looks it up and refuses one the user cannot use.
+  voice_profile_id?: string;
 }
 
 // The survey run before a brief's outline; the API writes its prompt.
 export interface BriefSurveyPrompt {
   topic: string;
   instructions?: string;
+  // The new brief's sources and settings; the API checks them as when the
+  // brief is saved.
+  source_filters?: BriefSourceFilters;
+  search_settings?: BriefSearchSettings;
 }
 
 interface AssistantStreamOptions {
@@ -117,6 +136,8 @@ interface AssistantStreamOptions {
   // `query` is then the section heading.
   briefSection?: BriefSectionPrompt | null;
   briefSurvey?: BriefSurveyPrompt | null;
+  // Section research for a saved brief: the API applies that brief's sources.
+  briefId?: string | null;
   handlers: AssistantStreamHandlers;
   signal?: AbortSignal;
 }
@@ -211,7 +232,10 @@ const handleStreamedData = (
         messageId: streamedData.messageId,
         runId: streamedData.runId,
         briefRulesOff: streamedData.briefRulesOff,
+        briefSourceFilters: streamedData.briefSourceFilters,
+        briefSearchSettings: streamedData.briefSearchSettings,
         sectionWritten: streamedData.section_written,
+        sectionUnwrittenReason: streamedData.section_unwritten_reason,
         trace_url: streamedData.trace_url,
         usage: streamedData.usage,
       });
@@ -335,6 +359,7 @@ const buildRequestBody = ({
   introducesSubSections,
   briefSection,
   briefSurvey,
+  briefId,
 }: AssistantStreamOptions): string => {
   // Fold the per-request publish-date cutoff into the search_settings payload
   // (backend allows extra keys and applies it as a Qdrant range filter).
@@ -359,6 +384,7 @@ const buildRequestBody = ({
     introduces_sub_sections: introducesSubSections?.length ? introducesSubSections : undefined,
     brief_section: briefSection || undefined,
     brief_survey: briefSurvey || undefined,
+    brief_id: briefId || undefined,
   });
 };
 

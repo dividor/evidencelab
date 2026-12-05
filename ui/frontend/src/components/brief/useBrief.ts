@@ -29,6 +29,9 @@ import {
   SavedBrief,
   SectionRunDetail,
   VoiceProfile,
+  BriefSourceFilterInfo,
+  BriefSourceFilters,
+  BriefSearchSettings,
 } from './briefTypes';
 import {
   copyBrief as copyBriefRemote,
@@ -54,6 +57,17 @@ import {
   StoredBrief,
 } from './briefCitationsApi';
 import { errorText } from './briefErrors';
+import {
+  applyResearchOverrides,
+  carriedResearchFailure,
+  OutlineOverrides,
+  outlineInputs,
+  publishedAfterFor,
+  researchFocus,
+  researchRunMode,
+  sectionGuidance,
+  shownSectionText,
+} from './useBriefHelpers';
 import { listItemToStub, migrateLocalBriefs, remoteToRead } from './briefRemote';
 import { restoreBriefVersion as restoreBriefVersionRemote } from './briefVersionsApi';
 import {
@@ -155,6 +169,8 @@ const remoteCitationOp = (serverId: string, op: CitationOp): Promise<RemoteBrief
   }
 };
 
+const SAVE_FAILED = 'Could not save the brief.';
+
 /**
  * A new section from a template heading: its prompt becomes the section's
  * research guidance, and its voice and length override the brief defaults.
@@ -177,6 +193,20 @@ const introSubSectionsOf = (sections: BriefSection[], id: string): string[] | nu
   return subs.length ? subs : null;
 };
 
+const NO_SOURCE_INFO: BriefSourceFilterInfo = {
+  labels: [],
+  problems: [],
+  otherSources: [],
+  searchSettings: null,
+  settingLabels: [],
+};
+const sourceFiltersOf = (entry: BriefContentRead): BriefSourceFilters | null =>
+  entry.sourceFilters ?? null;
+const searchSettingsOf = (entry: BriefContentRead): BriefSearchSettings | null =>
+  entry.searchSettings ?? null;
+const sourceFilterInfoOf = (entry: BriefContentRead): BriefSourceFilterInfo =>
+  entry.sourceFilterInfo ?? NO_SOURCE_INFO;
+
 /** The working state of a brief that is saved (see toSavedBrief). */
 export interface BriefSnapshot {
   id: string;
@@ -189,6 +219,8 @@ export interface BriefSnapshot {
   voiceId: string | null;
   targetWords: number | null;
   instructions: string;
+  sourceFilters: BriefSourceFilters | null;
+  searchSettings: BriefSearchSettings | null;
 }
 
 /** The saved form of a brief: its structure and settings, as sent to the
@@ -233,6 +265,12 @@ export const toSavedBrief = (b: BriefSnapshot): SavedBrief => ({
   voiceId: b.voiceId,
   targetWords: b.targetWords ?? undefined,
   instructions: b.instructions.trim() || undefined,
+  // Sent as null when cleared, so the API drops them (it ignores null on a
+  // brief that never had sources).
+  sourceFilters: b.sourceFilters ?? null,
+  // Left out until the brief has its own: the API then uses the owner's group
+  // defaults. Briefs created since settings existed always have them.
+  searchSettings: b.searchSettings ?? undefined,
 });
 
 /** Everything a save would write except its timestamp, to tell whether a
@@ -443,6 +481,26 @@ export const useBrief = ({
     targetWordsRef.current = target;
     setTargetWordsState(target);
   }, []);
+  // The brief's sources (search filters), read by saves and the outline
+  // survey, so the ref is written together with the state.
+  const [sourceFilters, setSourceFiltersState] = useState<BriefSourceFilters | null>(null);
+  const sourceFiltersRef = useRef<BriefSourceFilters | null>(null);
+  const setSourceFilters = useCallback((value: BriefSourceFilters | null) => {
+    sourceFiltersRef.current = value;
+    setSourceFiltersState(value);
+  }, []);
+  // The brief's own search and content settings, read by saves and the
+  // outline survey like the sources. (searchSettings, above, are the Search
+  // page's, which a brief kept only in this browser researches with.)
+  const [briefSettings, setBriefSettingsState] = useState<BriefSearchSettings | null>(null);
+  const briefSettingsRef = useRef<BriefSearchSettings | null>(null);
+  const setBriefSettings = useCallback((value: BriefSearchSettings | null) => {
+    briefSettingsRef.current = value;
+    setBriefSettingsState(value);
+  }, []);
+  // The API's view of them: labels, fields the library no longer has, and
+  // sections written with other sources.
+  const [sourceFilterInfo, setSourceFilterInfo] = useState<BriefSourceFilterInfo>(NO_SOURCE_INFO);
   const historyRef = useRef(history);
   historyRef.current = history;
   // Group search settings, read at research time so the research callbacks stay
@@ -453,8 +511,6 @@ export const useBrief = ({
   searchSettingsRef.current = searchSettings;
   const briefVoiceIdRef = useRef(briefVoiceId);
   briefVoiceIdRef.current = briefVoiceId;
-  const voicesRef = useRef(voices);
-  voicesRef.current = voices;
   const canEditRef = useRef(canEdit);
   canEditRef.current = canEdit;
   // True once the current brief exists as a server row (remote mode).
@@ -473,14 +529,12 @@ export const useBrief = ({
     if (stage === 'seed') setTargetWords(groupTargetWords ?? null);
   }, [stage, groupTargetWords, setTargetWords]);
 
-  // Resolve the style instructions for a section: its own profile wins, else
-  // the brief default; null when neither is set (or the profile was deleted).
-  const voiceInstructionsFor = useCallback((sectionVoiceId?: string | null): string | null => {
-    const id = sectionVoiceId ?? briefVoiceIdRef.current;
-    if (!id) return null;
-    const profile = (voicesRef.current || []).find((v) => v.id === id);
-    return profile ? profile.instructions : null;
-  }, []);
+  // The voice & tone profile a section is written with: its own wins, else
+  // the brief default. The API looks it up and refuses one the user cannot use.
+  const voiceProfileFor = useCallback(
+    (sectionVoiceId?: string | null): string | null => sectionVoiceId ?? briefVoiceIdRef.current ?? null,
+    [],
+  );
 
   const refreshRemoteHistory = useCallback(async () => {
     const items = await listMyBriefs();
@@ -584,6 +638,7 @@ export const useBrief = ({
       }),
     );
     setReferences(read.references || []);
+    if (read.sourceFilterInfo) setSourceFilterInfo(read.sourceFilterInfo);
     setReferenceGroups(read.referenceGroups || []);
     setReferenceGroupingState(read.referenceGrouping || 'passage');
     setSourceCount(read.sourceCount || 0);
@@ -811,6 +866,8 @@ export const useBrief = ({
         voiceId: briefVoiceIdRef.current,
         targetWords: targetWordsRef.current,
         instructions: instructionsRef.current,
+        sourceFilters: sourceFiltersRef.current,
+        searchSettings: briefSettingsRef.current,
       }),
     [],
   );
@@ -864,6 +921,42 @@ export const useBrief = ({
   );
   citationsCallRef.current = citationsCall;
 
+  /** The open brief's server id for section research, saving it first when
+   *  the server doesn't know it yet: the API reads the brief's sources and
+   *  settings from the saved brief. Null for a brief kept in this browser only
+   *  (signed out), which has neither. */
+  const serverBriefIdForResearch = useCallback(async (): Promise<string | null> => {
+    const briefId = briefIdRef.current;
+    if (!remote || !briefId) return null;
+    const known = serverIdsRef.current.get(briefId);
+    if (known) return known;
+    return withBriefLock(async () => {
+      if (!serverIdsRef.current.get(briefId)) {
+        await saveRemoteOnceRef.current(snapshotSaved(briefId));
+      }
+      const serverId = serverIdsRef.current.get(briefId);
+      if (!serverId) throw new Error('The brief could not be saved');
+      return serverId;
+    });
+  }, [remote, withBriefLock, snapshotSaved]);
+
+  /** Save the open brief now and wait for the save. Section research reads
+   *  the brief's sources and settings from the saved brief, so a run that
+   *  changes them must not start before they are stored. False when the save
+   *  failed; the error is shown. A brief kept in this browser only has
+   *  nothing to save here. */
+  const saveBriefNow = useCallback(async (): Promise<boolean> => {
+    const briefId = briefIdRef.current;
+    if (!remote || !briefId) return true;
+    try {
+      await withBriefLock(() => saveRemoteOnceRef.current(snapshotSaved(briefId)));
+      return true;
+    } catch (e) {
+      setError(errorText(e, SAVE_FAILED));
+      return false;
+    }
+  }, [remote, withBriefLock, snapshotSaved]);
+
   /** One stored original of the open brief, for the Log. */
   const getSectionRunDetail = useCallback(
     async (sectionId: string, runId: string): Promise<SectionRunDetail> => {
@@ -896,7 +989,7 @@ export const useBrief = ({
       const run = () => {
         remoteSaveBusyRef.current = true;
         drain()
-          .catch((e) => setError(errorText(e, 'Could not save the brief.')))
+          .catch((e) => setError(errorText(e, SAVE_FAILED)))
           .finally(() => {
             remoteSaveBusyRef.current = false;
             // A save parked after the loop's last check (or while a save
@@ -935,7 +1028,7 @@ export const useBrief = ({
       .then((read) => {
         if (briefIdRef.current === id) applyRead(read);
       })
-      .catch((e) => setError(errorText(e, 'Could not save the brief.')));
+      .catch((e) => setError(errorText(e, SAVE_FAILED)));
   }, [remote, pushRemoteSave, snapshotSaved, citationsCall, applyRead]);
 
   // A new brief starts with no citation state of its own.
@@ -955,27 +1048,29 @@ export const useBrief = ({
     if (stage === 'seed' || !briefIdRef.current) return;
     const t = setTimeout(() => saveCurrent(), 500);
     return () => clearTimeout(t);
-  }, [stage, briefTitle, sections, numberHeadings, instructions, saveCurrent]);
+  }, [stage, briefTitle, sections, numberHeadings, instructions, sourceFilters, briefSettings, saveCurrent]);
 
   // ---- outline ----
   // Generate headings by first running a deep-research survey of the document
   // library for the topic (streaming the same SCAN/READ activity as section
   // research), then asking the model for headings grounded in what it found.
-  const generateOutline = useCallback(async (overrides?: {
-    topic?: string;
-    instructions?: string;
-    numHeadings?: number;
-  }) => {
+  const generateOutline = useCallback(async (overrides?: OutlineOverrides) => {
     // Overrides let callers (the New-brief modal) pass values set in the same
     // tick — the state updates land after this closure captured the old values.
-    const topic = (overrides?.topic ?? query).trim();
+    const inputs = outlineInputs(overrides, {
+      topic: query,
+      instructions,
+      numHeadings,
+      sourceFilters: sourceFiltersRef.current,
+      briefSettings: briefSettingsRef.current,
+    });
+    const { topic, guidance } = inputs;
     if (!topic) return;
     setError(null);
     setOutlineLoading(true);
     setGeneratingActivity([]);
     const controller = new AbortController();
     abortRef.current = controller;
-    const guidance = (overrides?.instructions ?? instructions).trim();
     let gathered: BriefSourceSample[] = [];
     let surveyError: string | null = null;
     // Allocate the new brief's activity id up front so the survey and outline
@@ -990,7 +1085,12 @@ export const useBrief = ({
         dataSource,
         // The API writes the survey prompt; the topic labels the Activity row.
         query: topic,
-        briefSurvey: { topic, instructions: guidance || undefined },
+        briefSurvey: {
+          topic,
+          instructions: guidance || undefined,
+          source_filters: inputs.sourceFilters,
+          search_settings: inputs.briefSettings,
+        },
         doneLabel: 'Document library surveyed',
         modelCombo,
         assistantModelConfig,
@@ -1022,7 +1122,7 @@ export const useBrief = ({
         dataSource,
         topic,
         instructions: guidance || null,
-        numHeadings: overrides?.numHeadings ?? numHeadings,
+        numHeadings: inputs.numHeadings,
         model: assistantModelConfig?.model ?? null,
         sources: gathered,
         activityId,
@@ -1174,7 +1274,7 @@ export const useBrief = ({
           dataSource,
           content: priorContent,
           instruction,
-          voiceInstructions: voiceInstructionsFor(section.voiceId),
+          voiceProfileId: voiceProfileFor(section.voiceId),
           documentInstructions: instructionsRef.current,
           sectionInstructions: section.guidance,
           targetWords: sectionTargetWords(section.targetWords, introChildTitles(sectionsRef.current, id), targetWordsRef.current),
@@ -1222,7 +1322,7 @@ export const useBrief = ({
       dataSource,
       updateSection,
       pushActivity,
-      voiceInstructionsFor,
+      voiceProfileFor,
       enrichSectionHighlights,
       citationsCall,
       applyRead,
@@ -1246,9 +1346,7 @@ export const useBrief = ({
       const idx = list.findIndex((s) => s.id === id);
       const section = list[idx];
       if (!section) return Promise.resolve(false);
-      const mode: SectionResearchMode = opts?.mode ?? 'generate';
-      const isRevise = mode === 'update';
-      const instruction = (opts?.instruction || '').trim() || null;
+      const { mode, isRevise, instruction } = researchRunMode(opts);
       // The current display text, for a revise to work from.
       const priorContent = section.content;
       const keepPrevious = isRevise || section.status === 'done' || section.revising;
@@ -1257,10 +1355,7 @@ export const useBrief = ({
         researchFailure: { mode, message, instruction },
       });
       // Update: only surface sources newer than the last time this section ran.
-      const publishedAfterIso =
-        mode === 'update' && section.lastResearchedAt
-          ? new Date(section.lastResearchedAt).toISOString()
-          : null;
+      const publishedAfterIso = publishedAfterFor(mode, section.lastResearchedAt);
       // Keep the current draft and its citations visible until the new run is saved.
       updateSection(
         id,
@@ -1269,7 +1364,7 @@ export const useBrief = ({
           : { status: 'researching', progress: 4, content: '', sources: [], activity: [] },
       );
       const briefTopic = queryRef.current.trim() || briefTitleRef.current;
-      const focus = context?.trim() || section.guidance?.trim() || null;
+      const focus = researchFocus(context, section.guidance);
       const subSections = introChildTitles(list, id, focus);
       const sectionTarget = sectionTargetWords(section.targetWords, subSections, targetWordsRef.current);
       // Set by onDone when the finished section overshoots its target; the
@@ -1279,9 +1374,10 @@ export const useBrief = ({
       let postRun: Promise<void> = Promise.resolve();
       let saved = false;
       let receivedOutcome = false;
-      return researchBriefSection({
+      const startResearch = (serverBriefId: string | null) => researchBriefSection({
         apiBaseUrl,
         dataSource,
+        briefId: serverBriefId,
         heading: section.title,
         // The whole brief with each written section's text, so the API keeps
         // this section in scope and doesn't duplicate the others.
@@ -1305,7 +1401,7 @@ export const useBrief = ({
         existingContent: isRevise ? priorContent : null,
         instruction,
         publishedAfterIso,
-        voiceInstructions: voiceInstructionsFor(section.voiceId),
+        voiceProfileId: voiceProfileFor(section.voiceId),
         targetWords: sectionTarget,
         introducesSubSections: subSections.length ? subSections : null,
         signal,
@@ -1318,7 +1414,14 @@ export const useBrief = ({
           onSources: (s) => {
             if (!keepPrevious) updateSection(id, { sources: s });
           },
-          onDone: ({ content, sources, runId, rulesOff }) => {
+          onDone: ({
+            content,
+            sources,
+            runId,
+            rulesOff,
+            sourceFilters: usedSources,
+            searchSettings: usedSettings,
+          }) => {
             receivedOutcome = true;
             if (signal.aborted) return;
             // A run that read sources but answered with process narration
@@ -1337,6 +1440,8 @@ export const useBrief = ({
               sources,
               runId,
               rulesOff,
+              sourceFilters: usedSources,
+              searchSettings: usedSettings,
               question: mode === 'generate' ? section.title : undefined,
               instruction: mode === 'generate' ? context || undefined : instruction || undefined,
               review: !!opts?.review,
@@ -1396,7 +1501,15 @@ export const useBrief = ({
             fail(m);
           },
         },
-      })
+      });
+      // A signed-in brief must be on the server before its research starts:
+      // the API reads its sources and settings from the saved brief, so a
+      // brief it doesn't know yet would be researched with the page's.
+      const knownBriefId = remote && briefIdRef.current
+        ? serverIdsRef.current.get(briefIdRef.current) ?? null
+        : null;
+      const waitsForSave = !knownBriefId && remote;
+      return (waitsForSave ? serverBriefIdForResearch().then(startResearch) : startResearch(knownBriefId))
         .then(() => {
           if (!signal.aborted && !receivedOutcome) {
             fail('Research ended before a draft was ready.');
@@ -1419,11 +1532,13 @@ export const useBrief = ({
       assistantModelConfig,
       updateSection,
       pushActivity,
-      voiceInstructionsFor,
+      voiceProfileFor,
       enrichSectionHighlights,
       condenseSection,
       citationsCall,
       applyRead,
+      serverBriefIdForResearch,
+      remote,
     ],
   );
   // researchOne re-runs itself for an introduction that came back with
@@ -1438,22 +1553,27 @@ export const useBrief = ({
       voiceId?: string | null;
       targetWords?: number | null;
       sectionIds?: readonly string[];
+      // The brief's filters and search settings, when the run changes them.
+      sourceFilters?: BriefSourceFilters | null;
+      briefSettings?: BriefSearchSettings | null;
     }) => {
-      if (overrides?.instructions !== undefined) {
-        instructionsRef.current = overrides.instructions;
-        setInstructions(overrides.instructions);
-      }
-      if (overrides?.voiceId !== undefined) {
-        briefVoiceIdRef.current = overrides.voiceId;
-        setBriefVoiceId(overrides.voiceId);
-      }
-      if (overrides?.targetWords !== undefined) setTargetWords(overrides.targetWords);
+      const sourcesChanged = applyResearchOverrides(overrides, {
+        setSourceFilters,
+        setBriefSettings,
+        setInstructions,
+        setBriefVoiceId,
+        setTargetWords,
+        instructionsRef,
+        briefVoiceIdRef,
+      });
       // Sub-sections before their introduction, so it can see what they say.
       const selected = overrides?.sectionIds;
       const ids = researchOrder(sectionsRef.current).filter((id) => !selected || selected.includes(id));
       if (!ids.length) return;
       const regeneratedText = new Map<string, string | undefined>(ids.map((id) => [id, undefined]));
       setError(null);
+      // The API researches with the filters and settings stored in the brief.
+      if (sourcesChanged && !(await saveBriefNow())) return;
       const total = ids.length;
       let processed = 0;
       const failedIds: string[] = [];
@@ -1466,7 +1586,7 @@ export const useBrief = ({
         // Each section carries its own author instructions (set in its Research
         // panel), so a document-wide run honours what the user typed per section.
         const section = sectionsRef.current.find((s) => s.id === id);
-        const saved = await researchOne(id, section?.guidance?.trim() || null, controller.signal, { regeneratedText });
+        const saved = await researchOne(id, sectionGuidance(section), controller.signal, { regeneratedText });
         if (!saved) regeneratedText.delete(id);
         if (controller.signal.aborted) return;
         if (!saved) failedIds.push(id);
@@ -1478,7 +1598,7 @@ export const useBrief = ({
         saveCurrent();
       }
     },
-    [researchOne, saveCurrent, setTargetWords],
+    [researchOne, saveBriefNow, saveCurrent, setBriefSettings, setSourceFilters, setTargetWords],
   );
 
   const retryFailedSections = useCallback(() => {
@@ -1577,7 +1697,7 @@ export const useBrief = ({
           dataSource,
           content: priorContent,
           instruction: instruction.trim(),
-          voiceInstructions: voiceInstructionsFor(section.voiceId),
+          voiceProfileId: voiceProfileFor(section.voiceId),
           documentInstructions: instructionsRef.current,
           sectionInstructions: section.guidance,
           targetWords: sectionTargetWords(section.targetWords, introChildTitles(sectionsRef.current, id), targetWordsRef.current),
@@ -1632,7 +1752,7 @@ export const useBrief = ({
       apiBaseUrl,
       dataSource,
       updateSection,
-      voiceInstructionsFor,
+      voiceProfileFor,
       enrichSectionHighlights,
       citationsCall,
       applyRead,
@@ -1763,24 +1883,21 @@ export const useBrief = ({
       setTargetWords(entry.targetWords ?? null);
       // Briefs saved before instructions were kept have none.
       setInstructions(entry.instructions ?? '');
+      setSourceFilters(sourceFiltersOf(entry));
+      setBriefSettings(searchSettingsOf(entry));
+      setSourceFilterInfo(sourceFilterInfoOf(entry));
       const previousFailures = access.canEdit ? readResearchFailures(entry.id) : new Map();
       const sections: BriefSection[] = entry.sections.map((h: BriefSectionRead) => ({
         ...makeSection(h.title, h.level),
         // Keep the saved id: comments anchor to it, and a fresh id each load
         // would orphan every thread.
         ...(h.id ? { id: h.id } : {}),
-        status: h.status === 'done' ? 'done' : 'pending',
-        progress: h.status === 'done' ? 100 : 0,
         // Shown as the API returned it: the renumbered text and the display
         // sources behind its numbers.
-        content: h.status === 'done' ? h.renumbered?.content || '' : '',
-        sources: h.status === 'done' ? h.renumbered?.sources || [] : [],
-        unresolved: h.renumbered?.unresolved || [],
+        ...shownSectionText(h),
         runs: h.runs || [],
         currentRunId: h.currentRunId ?? null,
-        researchFailure: previousFailures.get(h.id)?.currentRunId === (h.currentRunId ?? null)
-          ? previousFailures.get(h.id)
-          : undefined,
+        researchFailure: carriedResearchFailure(h, previousFailures),
         audit: h.audit || [],
         pendingReview: h.pendingReview ?? null,
         lastResearchedAt: h.lastResearchedAt,
@@ -1812,6 +1929,8 @@ export const useBrief = ({
             voiceId: entry.voiceId ?? null,
             targetWords: entry.targetWords ?? null,
             instructions: entry.instructions ?? '',
+            sourceFilters: sourceFiltersOf(entry),
+            searchSettings: searchSettingsOf(entry),
           }),
         ),
       );
@@ -1821,7 +1940,7 @@ export const useBrief = ({
       setHistoryOpen(false);
       resumeRef.current = entry.id;
     },
-    [setTargetWords],
+    [setTargetWords, setSourceFilters, setBriefSettings],
   );
 
   // Whether this tab is in the foreground; the opportunistic highlight backfill
@@ -2023,11 +2142,14 @@ export const useBrief = ({
     setError(null);
     setQuery('');
     setInstructions('');
+    setSourceFilters(null);
+    setBriefSettings(null);
+    setSourceFilterInfo(NO_SOURCE_INFO);
     setNumberHeadings(false);
     setBriefVoiceId(null);
     setCanEdit(true);
     setOwnerName(null);
-  }, [resetCitationState]);
+  }, [resetCitationState, setSourceFilters, setBriefSettings]);
 
   // Persist a title/content edit immediately (any non-seed stage).
   const commitEdits = useCallback(() => {
@@ -2084,6 +2206,15 @@ export const useBrief = ({
     numbers,
     query,
     instructions,
+    sourceFilters,
+    setSourceFilters,
+    // The brief's own search and content settings (null: group defaults).
+    briefSettings,
+    setBriefSettings,
+    sourceFilterInfo,
+    // The library a brief's sources are filters of: an opened brief's own, or
+    // the current one for a brief being created.
+    sourcesDataSource: briefDataSource ?? dataSource,
     numHeadings,
     numberHeadings,
     generatingActivity,

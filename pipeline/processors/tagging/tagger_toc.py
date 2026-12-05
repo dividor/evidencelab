@@ -81,7 +81,7 @@ def parse_toc(toc_text: str) -> List[Dict[str, Any]]:
 
 
 def build_normalized_title_to_indices(
-    toc_entries: List[Dict[str, Any]]
+    toc_entries: List[Dict[str, Any]],
 ) -> Dict[str, List[int]]:
     """Map normalized TOC titles to their indices."""
     mapping: Dict[str, List[int]] = {}

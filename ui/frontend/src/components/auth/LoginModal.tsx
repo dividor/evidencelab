@@ -3,7 +3,7 @@ import axios from 'axios';
 import API_BASE_URL from '../../config';
 import { useAuth } from '../../hooks/useAuth';
 import { useAutoSignIn } from '../../hooks/useAutoSignIn';
-import { AuthStatus, OAuthProvider } from '../../utils/oauthSignIn';
+import { AuthStatus, OAuthProvider, SignInFailure } from '../../utils/oauthSignIn';
 import OAuthButtons from './OAuthButtons';
 
 interface LoginModalProps {
@@ -21,15 +21,27 @@ interface LoginModalProps {
    */
   autoSignIn?: boolean;
   /**
-   * When true, say that the last sign-in could not be finished: the server
-   * already started it again once by itself, and that failed too.
+   * Why the last sign-in failed, if it did. "failed": it could not be finished
+   * (the server already started it again once by itself, and that failed too).
+   * "not_allowed": the account's email domain is not one this site allows; the
+   * provider buttons then ask for the account picker, so another account can
+   * be chosen.
    */
-  signInFailed?: boolean;
+  signInFailed?: SignInFailure | null;
 }
 
 /** Shown when the server gave up on a sign-in (see signInFailed). */
 export const SIGN_IN_FAILED_MESSAGE =
   "Your sign-in could not be finished. Please try again. If it keeps happening, contact the site's administrator.";
+
+/** Shown when the account's email domain is not one this site allows. */
+export const SIGN_IN_NOT_ALLOWED_MESSAGE =
+  "This site only lets in accounts from approved organisations, and that account isn't from one. Sign in with your organisation's account, or ask the site's administrator.";
+
+const SIGN_IN_FAILURE_MESSAGES: Record<SignInFailure, string> = {
+  failed: SIGN_IN_FAILED_MESSAGE,
+  not_allowed: SIGN_IN_NOT_ALLOWED_MESSAGE,
+};
 
 type TabMode = 'login' | 'register' | 'forgot' | 'reset';
 
@@ -178,13 +190,15 @@ interface MainAuthFormProps {
   onSubmit: (e: React.FormEvent) => void;
   onForgot: () => void;
   onOAuthError: (message: string) => void;
+  /** Ask the provider for its account picker (see OAuthButtons). */
+  pickAccount: boolean;
 }
 
 const MainAuthForm: React.FC<MainAuthFormProps> = ({
   mode, email, setEmail, password, setPassword,
   firstName, setFirstName, lastName, setLastName,
   loading, displaySuccess, authStatus,
-  onSubmit, onForgot, onOAuthError,
+  onSubmit, onForgot, onOAuthError, pickAccount,
 }) => {
   const showOAuth = authStatus.google_oauth_enabled || authStatus.microsoft_oauth_enabled;
   const showEmail = !authStatus.email_login_disabled;
@@ -202,6 +216,7 @@ const MainAuthForm: React.FC<MainAuthFormProps> = ({
         googleEnabled={authStatus.google_oauth_enabled}
         microsoftEnabled={authStatus.microsoft_oauth_enabled}
         onError={onOAuthError}
+        pickAccount={pickAccount}
       />
     )}
 
@@ -398,7 +413,7 @@ const LoginModal: React.FC<LoginModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
-  const [error, setError] = useState(signInFailed ? SIGN_IN_FAILED_MESSAGE : '');
+  const [error, setError] = useState(signInFailed ? SIGN_IN_FAILURE_MESSAGES[signInFailed] : '');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
   const authStatus = useAuthStatus(setError);
@@ -569,6 +584,7 @@ const LoginModal: React.FC<LoginModalProps> = ({
               onSubmit={mode === 'login' ? handleLogin : handleRegister}
               onForgot={() => switchMode('forgot')}
               onOAuthError={setError}
+              pickAccount={signInFailed === 'not_allowed'}
             />
           )}
         </div>

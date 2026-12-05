@@ -171,7 +171,7 @@ def log_superscript_detection(
 
 
 def flatten_superscripts(
-    superscripts: Dict[int, List[Tuple[str, str]]]
+    superscripts: Dict[int, List[Tuple[str, str]]],
 ) -> List[Tuple[str, str]]:
     """Flatten superscripts dict into a list of rules."""
     all_rules: List[Tuple[str, str]] = []

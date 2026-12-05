@@ -86,6 +86,8 @@ export interface SearchResult {
   translated_title?: string;
   translated_headings_display?: string;
   translated_language?: string;
+  /** Why the last translation request failed, ready to show the user. */
+  translation_error?: string;
   translatedSemanticMatches?: Array<{
     start: number;
     end: number;
@@ -247,6 +249,10 @@ export interface Facets {
   facets: Record<string, FacetValue[]>;  // core_field_name -> facet values
   filter_fields: Record<string, string>;  // core_field_name -> display label
   range_fields?: Record<string, RangeInfo>;  // numerical fields with min/max
+  // Only when asked for with count_documents=true: the searchable documents
+  // matching the filters sent, out of how many.
+  matching_documents?: number | null;
+  total_documents?: number | null;
 }
 
 export interface HighlightBox {

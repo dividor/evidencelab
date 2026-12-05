@@ -2,14 +2,19 @@ import sys
 from collections import Counter
 from types import ModuleType, SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from starlette.requests import Request
 
 from ui.backend import main as main_module
 from ui.backend.services import translation_service
-from ui.backend.services.translation_providers import TranslationDisabledError
+from ui.backend.services.translation_providers import (
+    TranslationDisabledError,
+    TranslationError,
+    TranslationProvider,
+)
 from ui.backend.utils import facet_helpers as facet_module
 from ui.backend.utils import filter_helpers as filter_helpers_module
 from ui.backend.utils.language_codes import LANGUAGE_CODES, LANGUAGE_NAMES
@@ -93,6 +98,105 @@ async def test_translate_disabled_returns_501(monkeypatch):
 
     assert exc.value.status_code == 501
     assert "disabled" in exc.value.detail
+
+
+class _RefusingProvider(TranslationProvider):
+    """A provider that is refused, as Google refuses GitHub's runners."""
+
+    name = "refusing"
+
+    def translate(self, text: str, source: str, target: str) -> str:
+        raise TranslationError("Google Translate refused: too many requests")
+
+
+class _EmptyProvider(TranslationProvider):
+    """A provider that answers with no text."""
+
+    name = "empty"
+
+    def translate(self, text: str, source: str, target: str) -> str:
+        return ""
+
+
+def _use_provider(monkeypatch, provider: TranslationProvider) -> None:
+    """The real ``translate_text`` runs; only the configured provider is fake."""
+    monkeypatch.setattr(
+        translation_service, "get_translation_provider", lambda: provider
+    )
+
+
+def _assert_translation_failed_response(exc: HTTPException) -> None:
+    assert exc.status_code == 502
+    assert exc.detail == "Translation failed. Please try again."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", [_RefusingProvider(), _EmptyProvider()])
+async def test_translate_when_provider_fails_then_502_without_internals(
+    monkeypatch, caplog, provider
+):
+    """The English text is never returned as the translation; the client gets
+    a short message, the provider's error goes to the server log."""
+    _use_provider(monkeypatch, provider)
+
+    request = _make_request(method="POST", path="/translate")
+    body = main_module.TranslateRequest(text="hello", target_language="fr")
+    with caplog.at_level("ERROR"):
+        with pytest.raises(HTTPException) as exc:
+            await main_module.translate(request, body)
+
+    _assert_translation_failed_response(exc.value)
+    assert provider.name in exc.value.__cause__.args[0]
+    assert "Translation failed" in caplog.text
+    assert provider.name in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_get_documents_when_translation_fails_then_502(monkeypatch):
+    class PgMock:
+        def get_paginated_documents(self, **kwargs):
+            return {
+                "documents": [
+                    {"title": "Doc", "full_summary": "Summary", "language": "en"}
+                ],
+                "total": 1,
+            }
+
+    monkeypatch.setattr(main_module, "get_pg_for_source", lambda _: PgMock())
+    _use_provider(monkeypatch, _RefusingProvider())
+
+    with pytest.raises(HTTPException) as exc:
+        await main_module.get_documents(target_language="fr")
+
+    _assert_translation_failed_response(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_get_document_chunks_when_translation_fails_then_502(monkeypatch):
+    import ui.backend.routes.documents as documents_routes
+
+    monkeypatch.setattr(
+        documents_routes, "get_pg_for_source", documents_routes.get_pg_for_source
+    )
+    monkeypatch.setattr(
+        documents_routes, "get_db_for_source", documents_routes.get_db_for_source
+    )
+    monkeypatch.setattr(
+        documents_routes,
+        "_document_chunks_sync",
+        lambda doc_id, data_source, target_language: (
+            [{"chunk_id": "c1", "text": "Chunk text"}],
+            True,
+        ),
+    )
+    _use_provider(monkeypatch, _EmptyProvider())
+
+    with pytest.raises(HTTPException) as exc:
+        await main_module.get_document_chunks(
+            "doc-1", data_source=None, target_language="fr"
+        )
+
+    _assert_translation_failed_response(exc.value)
 
 
 def test_root_endpoint():
@@ -459,13 +563,32 @@ async def test_search_endpoint(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_search_facet_values(monkeypatch):
-    monkeypatch.setattr(
-        main_module, "search_facet_values", lambda **kwargs: ["Org1", "Org2"]
-    )
+    db = _make_db_mock()
+    looked_up = []
+    searched = []
+
+    def fake_get_db(source):
+        looked_up.append(source)
+        return db
+
+    def fake_values(**kwargs):
+        searched.append(kwargs)
+        return ["Org1", "Org2"]
+
+    monkeypatch.setattr(main_module, "get_db_for_source", fake_get_db)
+    monkeypatch.setattr(main_module, "search_facet_values", fake_values)
     result = await main_module.search_facet_values_endpoint(
-        _make_request(path="/search/facet-values"), field="organization", q="org"
+        _make_request(path="/search/facet-values"),
+        field="organization",
+        q="org",
+        data_source="uneg",
     )
     assert result == ["Org1", "Org2"]
+    # The data source is looked up through get_db_for_source, which checks the
+    # user may use it, and that client is the one searched.
+    assert looked_up == ["uneg"]
+    assert searched[0]["db"] is db
+    assert searched[0]["data_source"] == "uneg"
 
 
 @pytest.mark.asyncio
@@ -515,8 +638,10 @@ async def test_get_facets(monkeypatch):
         language=None,
         data_source=None,
         q=None,
+        count_documents=False,
     )
     assert result.facets["organization"][0].value == "OrgA"
+    assert result.matching_documents is None
 
 
 @pytest.mark.asyncio
@@ -556,6 +681,14 @@ async def test_get_document_logs_missing_folder(monkeypatch):
     assert "No parsed folder" in result["error"]
 
 
+# Document write routes record the administrator in the audit log.
+ADMIN = SimpleNamespace(id="admin-1", email="admin@example.org", is_superuser=True)
+
+
+def _admin_request() -> Request:
+    return Request({"type": "http", "headers": [], "client": ("127.0.0.1", 1)})
+
+
 @pytest.mark.asyncio
 async def test_update_document_toc(monkeypatch):
     db = _make_db_mock()
@@ -564,9 +697,16 @@ async def test_update_document_toc(monkeypatch):
     db.update_document = lambda doc_id, payload: doc.update(payload)
     monkeypatch.setattr(main_module, "get_db_for_source", lambda _: db)
 
+    background = BackgroundTasks()
     result = main_module.update_document_toc(
-        "doc-1", main_module.TocUpdate(toc_classified="new")
+        "doc-1",
+        main_module.TocUpdate(toc_classified="new"),
+        _admin_request(),
+        background,
+        data_source=None,
+        admin=ADMIN,
     )
+    assert len(background.tasks) == 1
     assert result["success"] is True
     assert doc["sys_toc_classified"] == "new"
     assert doc["sys_user_edited_section_types"] is True
@@ -581,7 +721,12 @@ async def test_update_document_metadata(monkeypatch):
     monkeypatch.setattr(main_module, "get_db_for_source", lambda _: db)
 
     result = main_module.update_document_metadata(
-        "doc-1", main_module.DocumentMetadataUpdate(toc_approved=True)
+        "doc-1",
+        main_module.DocumentMetadataUpdate(toc_approved=True),
+        _admin_request(),
+        BackgroundTasks(),
+        data_source=None,
+        admin=ADMIN,
     )
     assert result["doc"]["toc_approved"] is True
 
@@ -603,7 +748,12 @@ async def test_update_document_metadata_uses_pg_when_no_update(monkeypatch):
     monkeypatch.setattr(main_module, "get_pg_for_source", lambda _: PgMock())
 
     result = main_module.update_document_metadata(
-        "doc-1", main_module.DocumentMetadataUpdate(toc_approved=True)
+        "doc-1",
+        main_module.DocumentMetadataUpdate(toc_approved=True),
+        _admin_request(),
+        BackgroundTasks(),
+        data_source=None,
+        admin=ADMIN,
     )
     assert result["doc"]["toc_approved"] is True
     assert calls["sys_fields"]["sys_toc_approved"] is True
@@ -668,7 +818,12 @@ async def test_reprocess_document_toc_enqueues(monkeypatch):
     task_module.reprocess_document_toc = SimpleNamespace(delay=lambda **_: task)
     monkeypatch.setitem(sys.modules, "pipeline.utilities.tasks", task_module)
 
-    result = await main_module.reprocess_document_toc("doc-1")
+    import ui.backend.routes.documents as documents_routes
+
+    monkeypatch.setattr(documents_routes, "record_admin_change", AsyncMock())
+    result = await main_module.reprocess_document_toc(
+        "doc-1", _admin_request(), data_source=None, admin=ADMIN
+    )
     assert result["task_id"] == "task-1"
 
 
@@ -696,7 +851,6 @@ async def test_queue_status(monkeypatch):
 async def test_reprocess_document_enqueues(monkeypatch):
     db = _make_db_mock()
     db.get_document = lambda doc_id: {"id": doc_id, "filepath": "/tmp/doc.pdf"}
-    db.delete_document_chunks = lambda doc_id: None
     db.update_document = lambda doc_id, payload: None
     monkeypatch.setattr(main_module, "get_db_for_source", lambda _: db)
 
@@ -705,7 +859,14 @@ async def test_reprocess_document_enqueues(monkeypatch):
     task_module.reprocess_document = SimpleNamespace(delay=lambda *args: task)
     monkeypatch.setitem(sys.modules, "pipeline.utilities.tasks", task_module)
 
-    result = main_module.reprocess_document("doc-1")
+    result = main_module.reprocess_document(
+        "doc-1",
+        _admin_request(),
+        BackgroundTasks(),
+        data_source=None,
+        admin=ADMIN,
+        replace_summary=False,
+    )
     assert result["task_id"] == "task-1"
 
 
@@ -991,14 +1152,17 @@ def test_language_codes_roundtrip():
 
 
 def test_normalize_language_filter_maps_names_to_codes():
-    assert filter_helpers_module.normalize_language_filter("English") == "en"
-    assert filter_helpers_module.normalize_language_filter("French,Spanish") == "fr,es"
+    assert filter_helpers_module.normalize_language_filter("English") == ["en"]
+    assert filter_helpers_module.normalize_language_filter("French,Spanish") == [
+        "fr",
+        "es",
+    ]
 
 
 def test_normalize_language_filter_passes_through_codes():
     """Unknown values (including raw codes) pass through unchanged."""
-    assert filter_helpers_module.normalize_language_filter("en") == "en"
-    assert filter_helpers_module.normalize_language_filter("Unknown") == "Unknown"
+    assert filter_helpers_module.normalize_language_filter("en") == ["en"]
+    assert filter_helpers_module.normalize_language_filter("Unknown") == ["Unknown"]
 
 
 def test_normalize_language_filter_none():

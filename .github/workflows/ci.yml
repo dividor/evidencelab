@@ -5,6 +5,14 @@ on:
     branches: [ main, 'release-*', copilot/** ]
   pull_request:
     branches: [ main, 'release-*' ]
+  # Every Monday, and by hand (Actions, CI, Run workflow), the security jobs
+  # scan main again: code-quality, security-scan, sbom and container-scan, with
+  # the same rules that block a pull request. A new advisory against code that
+  # hasn't changed then fails a run, and GitHub emails whoever last changed this
+  # schedule. The tests run only on pushes and pull requests.
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
 
 permissions: {}
 
@@ -17,12 +25,12 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -61,12 +69,12 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -74,11 +82,11 @@ jobs:
       - name: Install scanners
         run: pip install -r security-requirements.txt
 
-      # Python dependency vulnerability scanning
+      # Python dependency vulnerability scanning. Any known advisory against a
+      # package the requirements files install fails the build.
       - name: Run pip-audit
         run: |
-          pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt --desc on || true
-        continue-on-error: true
+          pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt --desc on
 
       # Python SAST with Bandit. Any high-severity finding fails the build,
       # with every check on. (pre-commit also fails on medium findings, with
@@ -103,36 +111,33 @@ jobs:
         working-directory: ui/frontend
         run: npm ci
 
-      - name: Run npm audit
+      # Fails on a high or critical advisory, dev dependencies included, the
+      # same level as the other scanners.
+      - name: Audit the web app dependencies
         working-directory: ui/frontend
-        run: |
-          npm audit --audit-level=high || true
-        continue-on-error: true
+        run: npm audit --audit-level=high
 
       - name: Audit the Heatmapper app dependencies
         run: npm audit --prefix mcp_server/resources/heatmap --audit-level=high
 
-      # Dockerfile linting
-      - name: Run Hadolint on main Dockerfile
+      # Dockerfile linting. Any warning fails the build.
+      - name: Run Hadolint on the Python image's Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: Dockerfile
           ignore: DL3008,DL3013,DL3042
-        continue-on-error: true
 
-      - name: Run Hadolint on backend Dockerfile
+      - name: Run Hadolint on the web image's Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
-          dockerfile: ui/backend/Dockerfile
+          dockerfile: ui/frontend/Dockerfile.prod
           ignore: DL3008,DL3013,DL3042
-        continue-on-error: true
 
-      - name: Run Hadolint on frontend Dockerfile
+      - name: Run Hadolint on the development web Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: ui/frontend/Dockerfile
           ignore: DL3008,DL3013,DL3042
-        continue-on-error: true
 
       # Secret scanning with Gitleaks
       - name: Run Gitleaks
@@ -152,12 +157,12 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -238,6 +243,10 @@ jobs:
       # trivy-action is pinned by commit, and Trivy itself by version: in
       # March 2026 the action's version tags were moved to code that stole CI
       # secrets (GHSA-69fq-xp46-6x23). Use an immutable release's commit.
+      # A high or critical finding in the API image that has a fixed version
+      # fails the build. Findings Debian has not fixed yet are listed in the
+      # log but cannot be acted on, so they do not fail it; the weekly run
+      # picks them up as soon as a fix is published.
       - name: Run Trivy on API image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -245,8 +254,8 @@ jobs:
           image-ref: 'evidencelab-api:scan'
           format: 'table'
           severity: 'CRITICAL,HIGH'
-          exit-code: '0'
-        continue-on-error: true
+          ignore-unfixed: true
+          exit-code: '1'
 
       # Any high or critical finding in the web image fails the build.
       - name: Run Trivy on UI image
@@ -259,6 +268,7 @@ jobs:
           exit-code: '1'
 
   tests:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     needs: code-quality
     env:
@@ -276,7 +286,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Cache pip packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -347,6 +357,10 @@ jobs:
       AUTH_SECRET_KEY: ${{ secrets.AUTH_SECRET_KEY }}
       KEY_ENCRYPTION_KEY: ${{ secrets.KEY_ENCRYPTION_KEY }}
       POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+      # Translation in this stack uses the project's Azure Foundry model
+      # (gpt-4.1-mini), not Google. The translation step below says why.
+      TRANSLATION_PROVIDER: llm
+      TRANSLATION_LLM_MODEL: gpt-4.1-mini
     steps:
       # Two commits deep, so the UX review can see this pull request's change
       # (`git diff HEAD^1 HEAD` on the pull request merged into its base).
@@ -396,6 +410,8 @@ jobs:
           AUTH_SECRET_KEY=${AUTH_SECRET_KEY}
           KEY_ENCRYPTION_KEY=${KEY_ENCRYPTION_KEY}
           POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+          TRANSLATION_PROVIDER=${TRANSLATION_PROVIDER}
+          TRANSLATION_LLM_MODEL=${TRANSLATION_LLM_MODEL}
           EOF
         working-directory: ${{ github.workspace }}
 
@@ -461,13 +477,19 @@ jobs:
         run: |
           docker compose exec -T pipeline /bin/bash -lc "API_BASE_URL=http://api:8000 UI_BASE_URL=http://ui:3000 pytest tests/integration -v -s --ignore=tests/integration/test_translation_integration.py"
 
-      # The translation tests call Google's free translate endpoint, which
-      # intermittently answers CI runners with an error page for hours at a
-      # time. They still run on every PR and report their result here, but a
-      # third-party outage must not block a merge, so this step cannot fail
-      # the job. A failure shows as a warning annotation on the run.
-      - name: Run translation integration tests (external service, non-blocking)
-        continue-on-error: true
+      # The translation tests send real text, including one over 5000
+      # characters that has to be split into pieces, to a real translation
+      # service and check that French comes back with the citation numbers
+      # intact. A failure here fails the job.
+      #
+      # The stack uses the LLM translation provider with gpt-4.1-mini on the
+      # project's Azure Foundry (TRANSLATION_PROVIDER and
+      # TRANSLATION_LLM_MODEL in the job's env above), using the
+      # AZURE_FOUNDRY_KEY the job already has. It does not use the stock
+      # default, Google's free translate page: Google refuses requests from
+      # GitHub's runners with "too many requests", so with Google these tests
+      # failed on every run.
+      - name: Run translation integration tests
         run: |
           docker compose exec -T pipeline /bin/bash -lc "API_BASE_URL=http://api:8000 UI_BASE_URL=http://ui:3000 pytest tests/integration/test_translation_integration.py -v -s"
 
@@ -489,7 +511,7 @@ jobs:
       - name: Set up Node.js for the UX review
         if: steps.ui-changes.outputs.scope != ''
         continue-on-error: true
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -544,7 +566,7 @@ jobs:
         if: ${{ false }}
         continue-on-error: true
         timeout-minutes: 30
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
         with:
           # Workload identity federation: the job's GitHub OIDC token is
           # exchanged for a short-lived token, so no API key is stored.
@@ -643,7 +665,7 @@ jobs:
           fetch-depth: 0
 
       - name: Fix the UX review's findings
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
         with:
           anthropic_federation_rule_id: ${{ vars.AI_REVIEW_FEDERATION_RULE_ID }}
           anthropic_organization_id: ${{ vars.AI_REVIEW_ORGANIZATION_ID }}
@@ -684,6 +706,7 @@ jobs:
     # Checks the cloud deployment templates: formatting, validity, and the
     # plan-only tests in deploy/<cloud>/tests (mocked providers, no cloud
     # account).
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     needs: code-quality
     strategy:
@@ -715,15 +738,16 @@ jobs:
         run: terraform test
 
   ui-tests:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     needs: tests
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -735,5 +759,15 @@ jobs:
         run: cp "${{ github.workspace }}/config.json" "${{ github.workspace }}/ui/frontend/src/config.json"
 
       - name: Run UI unit tests
-        run: npm test -- --watchAll=false
+        run: npm test
+        working-directory: ui/frontend
+
+      - name: Lint the web app
+        run: npm run lint
+        working-directory: ui/frontend
+
+      # Type check, production build, and the build's own checks (no inline
+      # script, source map, inline font or eval: scripts/check-build.js).
+      - name: Build the web app
+        run: npm run build
         working-directory: ui/frontend

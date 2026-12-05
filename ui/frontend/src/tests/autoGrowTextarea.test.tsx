@@ -85,7 +85,7 @@ describe('AutoGrowTextarea sizing', () => {
 
 describe('AutoGrowTextarea Enter handling', () => {
   const renderInForm = (props: Partial<React.ComponentProps<typeof AutoGrowTextarea>> = {}) => {
-    const onSubmit = jest.fn((e: React.FormEvent) => e.preventDefault());
+    const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
     render(
       <form onSubmit={onSubmit}>
         <AutoGrowTextarea value="query" onChange={() => undefined} {...props} />
@@ -119,7 +119,7 @@ describe('AutoGrowTextarea Enter handling', () => {
   });
 
   test('a caller onKeyDown still runs and can cancel the submit', () => {
-    const onKeyDown = jest.fn((e: React.KeyboardEvent) => e.preventDefault());
+    const onKeyDown = vi.fn((e: React.KeyboardEvent) => e.preventDefault());
     const onSubmit = renderInForm({ submitOnEnter: true, onKeyDown });
     fireEvent.keyDown(textarea(), { key: 'Enter' });
     expect(onKeyDown).toHaveBeenCalledTimes(1);

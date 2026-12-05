@@ -5,7 +5,7 @@ import { ToolCallPanel } from '../components/assistant/ToolCallPanel';
 import { AgentStatus } from '../components/assistant/AgentStatus';
 import { streamAssistantChat } from '../utils/assistantStream';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
+vi.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
 
 test('carries the stream and evidence gap from search progress into the search details', async () => {
   const originalFetch = global.fetch;
@@ -20,15 +20,15 @@ test('carries the stream and evidence gap from search progress into the search d
       reason: 'The first results listed delivery costs without the cost per cure.',
     }],
   };
-  const read = jest.fn()
+  const read = vi.fn()
     .mockResolvedValueOnce({ done: false, value: new TextEncoder().encode(
       `data: ${JSON.stringify(packet)}\n\ndata: {"type":"done","messageId":"test"}\n\n`
     ) })
     .mockResolvedValueOnce({ done: true });
-  global.fetch = jest.fn().mockResolvedValue({ ok: true, body: { getReader: () => ({ read }) } });
+  global.fetch = vi.fn().mockResolvedValue({ ok: true, body: { getReader: () => ({ read }) } });
   const handlers = {
-    onPhase: jest.fn(), onPlan: jest.fn(), onSearchStatus: jest.fn(), onToken: jest.fn(),
-    onSources: jest.fn(), onDone: jest.fn(), onError: jest.fn(),
+    onPhase: vi.fn(), onPlan: vi.fn(), onSearchStatus: vi.fn(), onToken: vi.fn(),
+    onSources: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
   };
 
   try {

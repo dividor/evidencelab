@@ -27,10 +27,14 @@ const makeBrief = (overrides: Partial<UseBriefReturn> = {}) =>
     canEdit: true,
     remote: true,
     stage: 'done',
+    sourceFilters: null,
+    sourceFilterInfo: { labels: [], problems: [], otherSources: [], searchSettings: null, settingLabels: [] },
+    sourcesDataSource: 'wfp',
+    setSourceFilters: vi.fn(),
     researching: (overrides.sections ?? [section]).some((s) => s.status === 'researching'),
-    openRegen: jest.fn(),
-    reviseSection: jest.fn(),
-    updateAll: jest.fn(),
+    openRegen: vi.fn(),
+    reviseSection: vi.fn(),
+    updateAll: vi.fn(),
     ...overrides,
   }) as UseBriefReturn;
 
@@ -42,17 +46,19 @@ const wholeBriefAskAi = 'Ask AI for the whole brief';
 const sectionAskAi = 'Ask AI for Findings';
 const getButton = (name: string) => screen.getByRole('button', { name, exact: true });
 
+const AI_GET_UPDATES_FOR_ALL = 'AI Get Updates for All Sections';
+
 test('the Brief header groups the existing whole-brief actions under Ask AI', () => {
   const brief = makeBrief();
-  const onRegenerateAll = jest.fn();
+  const onRegenerateAll = vi.fn();
   render(
     <BriefDocument
       brief={brief}
       showToc={false}
       onRegenerateAll={onRegenerateAll}
-      onOpenShare={jest.fn()}
-      onSaveTemplate={jest.fn()}
-      onExportWord={jest.fn()}
+      onOpenShare={vi.fn()}
+      onSaveTemplate={vi.fn()}
+      onExportWord={vi.fn()}
     />,
   );
   expect(screen.queryByRole('button', { name: 'Share', exact: true })).toBeNull();
@@ -68,13 +74,14 @@ test('the Brief header groups the existing whole-brief actions under Ask AI', ()
   expect(getButton(wholeBriefAskAi)).toHaveAttribute(EXPANDED, 'false');
 
   fireEvent.click(getButton(wholeBriefAskAi));
-  fireEvent.click(getButton('AI Get Updates for All Sections'));
+  fireEvent.click(getButton(AI_GET_UPDATES_FOR_ALL));
   expect(brief.updateAll).toHaveBeenCalledTimes(1);
 });
 
 test('the same viewport compacts toolbar actions when its available width shrinks', () => {
   const reports = new Map<Element, (width: number) => void>();
-  const measure = jest.spyOn(window, 'ResizeObserver').mockImplementation(callback => {
+  // A function, not an arrow function: the toolbar calls it with `new`.
+  const measure = vi.spyOn(window, 'ResizeObserver').mockImplementation(function (callback) {
     const observer = {
       observe: (target: Element) => {
         reports.set(target, width => {
@@ -86,14 +93,14 @@ test('the same viewport compacts toolbar actions when its available width shrink
             contentBoxSize: [size], devicePixelContentBoxSize: [size] }], observer);
         });
       },
-      unobserve: jest.fn(),
-      disconnect: jest.fn(),
+      unobserve: vi.fn(),
+      disconnect: vi.fn(),
     };
     return observer;
   });
   try {
     const brief = makeBrief();
-    const regenerate = jest.fn();
+    const regenerate = vi.fn();
     const { unmount } = render(<BriefDocument brief={brief} showToc={false} onRegenerateAll={regenerate} />);
     const toolbar = screen.getByRole('group', { name: 'Whole document actions' });
     const reportWidth = reports.get(toolbar);
@@ -102,7 +109,7 @@ test('the same viewport compacts toolbar actions when its available width shrink
     act(() => { reportWidth?.(1440); });
     fireEvent.click(getButton(REGENERATE_ALL));
     expect(regenerate).toHaveBeenCalledTimes(1);
-    fireEvent.click(getButton('AI Get Updates for All Sections'));
+    fireEvent.click(getButton(AI_GET_UPDATES_FOR_ALL));
     expect(brief.updateAll).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: wholeBriefAskAi })).toBeNull();
 
@@ -173,7 +180,7 @@ test('bulk updates are only offered when a section has finished researching', ()
   render(<BriefDocument brief={brief} showToc={false} />);
   fireEvent.click(getButton(wholeBriefAskAi));
   expect(getButton(REGENERATE_ALL)).toBeEnabled();
-  expect(screen.queryByRole('button', { name: 'AI Get Updates for All Sections' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: AI_GET_UPDATES_FOR_ALL })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: sectionAskAi })).not.toBeInTheDocument();
 });
 
@@ -194,8 +201,8 @@ test('view-only briefs do not offer Ask AI', () => {
 });
 
 test('More Actions opens Share and Export and disables export while busy', () => {
-  const onShare = jest.fn();
-  const onExport = jest.fn();
+  const onShare = vi.fn();
+  const onExport = vi.fn();
   const { rerender } = render(<BriefDocument brief={makeBrief()} showToc={false} onOpenShare={onShare} onExportWord={onExport} />);
   fireEvent.click(getButton(MORE_ACTIONS));
   fireEvent.click(getButton('Share'));

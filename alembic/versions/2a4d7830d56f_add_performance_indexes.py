@@ -60,8 +60,7 @@ def upgrade() -> None:
         # No, creating index on non-existent table fails.
         # Let's just use a DO block in SQL?
 
-        op.execute(
-            f"""
+        op.execute(f"""
             DO $$
             BEGIN
                 IF EXISTS (
@@ -90,15 +89,13 @@ def upgrade() -> None:
                 END IF;
             END
             $$;
-        """
-        )
+        """)
 
 
 def downgrade() -> None:
     tables = ["docs_uneg", "docs_wb", "docs_gcf"]
     for table in tables:
-        op.execute(
-            f"""
+        op.execute(f"""
             DO $$
             BEGIN
                 IF EXISTS (
@@ -113,5 +110,4 @@ def downgrade() -> None:
                 END IF;
             END
             $$;
-        """
-        )
+        """)

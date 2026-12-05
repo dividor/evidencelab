@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { DocsSection } from '../../utils/docsLocation';
 import { DocFolder, DocNode } from './useDocsContent';
 
@@ -27,9 +27,14 @@ const DocsSidebar = ({
   const activeFolder = tree.find((folder) => folder.children.some((doc) => doc.path === activePath));
   const searchLabel = section === 'admin' ? 'Search admin docs' : 'Search docs';
 
-  useEffect(() => {
-    if (activeFolder) setExpandedFolders((prev) => new Set(prev).add(activeFolder.title));
-  }, [activeFolder]);
+  // Open the folder holding the open article in the same render that shows it,
+  // not in an effect afterwards, so the sidebar never shows it collapsed first.
+  // Done once per folder, so a reader can still collapse it.
+  const [openedFolder, setOpenedFolder] = useState<string>();
+  if (activeFolder && activeFolder.title !== openedFolder) {
+    setOpenedFolder(activeFolder.title);
+    setExpandedFolders((prev) => new Set(prev).add(activeFolder.title));
+  }
 
   const toggleFolder = (title: string) => {
     setExpandedFolders((prev) => {

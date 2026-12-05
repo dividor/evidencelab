@@ -6,7 +6,6 @@ import './App.css';
 import './custom-theme.css';
 import API_BASE_URL, {
   AI_SUMMARY_ON,
-  API_KEY,
   SEARCH_SEMANTIC_HIGHLIGHTS,
   SEMANTIC_HIGHLIGHT_THRESHOLD,
   SEARCH_RESULTS_PAGE_SIZE,
@@ -28,6 +27,7 @@ import {
   DrilldownNode,
 } from './types/api';
 import { useDrilldownTree, AiSummarySnapshot } from './hooks/useDrilldownTree';
+import { requestTranslation, translationErrorMessage } from './utils/translation';
 import { Documents } from './components/Documents';
 import { Stats } from './components/Stats';
 import { Pipeline, Processing } from './components/Pipeline';
@@ -47,6 +47,7 @@ import { DocsSection, notifyDocsLocation } from './utils/docsLocation';
 import { CookieConsent } from './components/CookieConsent';
 import { getAnalyticsConsent } from './utils/analytics';
 import { resolveDefaultModelCombo } from './utils/defaultModelCombo';
+import { buildFacetParams, contentOnceLoaded, isBackendUnreachable, resolveModelCombo } from './appHelpers';
 import { applyDeploymentFacts, contactEmail } from './utils/deploymentText';
 import FeedbackButton from './components/feedback/FeedbackButton';
 import SavedResearchModal from './components/SavedResearchModal';
@@ -62,8 +63,11 @@ import AdminPanel from './components/admin/AdminPanel';
 import { AssistantTab } from './components/assistant/AssistantTab';
 import { WanderingSpinner } from './components/WanderingSpinner';
 import { BriefTab } from './components/brief/BriefTab';
+import { selectionFromSearch } from './components/brief/briefSources';
+import type { BriefSearchSettingsValues } from './components/brief/briefTypes';
 import { AuthGate } from './components/auth/AuthGate';
 import { DEFAULT_SECTION_TYPES, DEFAULT_FIELD_BOOST_FIELDS, buildSearchURL, getSearchStateFromURL } from './utils/searchUrl';
+import { filterValuesByField, joinFilterValues } from './utils/filterValues';
 import { streamAiSummary } from './utils/aiSummaryStream';
 import {
   highlightTextWithAPI,
@@ -83,11 +87,6 @@ const LoadResearchModalWrapper: React.FC<{
 }> = ({ show, onClose, onLoad }) => {
   if (!show) return null;
   return <SavedResearchModal onClose={onClose} onLoadResearch={onLoad} />;
-};
-
-const getCsrfToken = (): string | null => {
-  const match = document.cookie.match(/(?:^|;\s*)evidencelab_csrf=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : null;
 };
 
 // Type for datasource configuration
@@ -157,25 +156,6 @@ const buildSearchErrorMessage = (error: any): string => {
   return 'Search failed. Make sure the backend is running.';
 };
 
-const translateViaApi = async (text: string, targetLanguage: string, sourceLanguage?: string): Promise<string | null> => {
-  try {
-    const csrfToken = getCsrfToken();
-    const resp = await fetch(`${API_BASE_URL}/translate`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', ...(API_KEY ? { 'X-API-Key': API_KEY } : {}), ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) },
-      body: JSON.stringify({ text, target_language: targetLanguage, source_language: sourceLanguage })
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      return data.translated_text;
-    }
-  } catch (e) {
-    console.error('Translation failed', e);
-  }
-  return null;
-};
-
 const buildChunkTextForTranslation = (result: SearchResult): string => {
   if (result.chunk_elements && result.chunk_elements.length > 0) {
     return result.chunk_elements
@@ -194,8 +174,7 @@ const translateHeadings = async (
   if (!headings.length) {
     return undefined;
   }
-  const translated = await translateViaApi(headings.join(' > '), targetLanguage, sourceLanguage);
-  return translated ?? undefined;
+  return requestTranslation(headings.join(' > '), targetLanguage, sourceLanguage);
 };
 
 const updateResultsForChunk = (
@@ -218,6 +197,7 @@ const resetTranslationState = (
     translated_title: undefined,
     translated_headings_display: undefined,
     translated_language: undefined,
+    translation_error: undefined,
     highlightedText: undefined
   }));
 };
@@ -230,17 +210,20 @@ const setTranslationInProgress = (
   updateResultsForChunk(setResults, chunkId, (r) => ({
     ...r,
     translated_language: newLang,
+    translation_error: undefined,
     is_translating: true
   }));
 };
 
 const applyTranslationError = (
   setResults: React.Dispatch<React.SetStateAction<SearchResult[]>>,
-  chunkId: string
+  chunkId: string,
+  message: string
 ) => {
   updateResultsForChunk(setResults, chunkId, (r) => ({
     ...r,
     translated_language: undefined,
+    translation_error: message,
     is_translating: false
   }));
 };
@@ -249,15 +232,15 @@ const applyTranslationResult = (
   setResults: React.Dispatch<React.SetStateAction<SearchResult[]>>,
   result: SearchResult,
   newLang: string,
-  translatedTitle: string | null,
-  translatedText: string | null,
+  translatedTitle: string,
+  translatedText: string,
   translatedHeadings: string | undefined,
   translatedSemanticMatches: TextMatch[] | undefined
 ) => {
   updateResultsForChunk(setResults, result.chunk_id, (r) => ({
     ...r,
-    translated_title: translatedTitle ?? result.title,
-    translated_snippet: translatedText ?? result.text,
+    translated_title: translatedTitle,
+    translated_snippet: translatedText,
     translated_headings_display: translatedHeadings,
     translated_language: newLang,
     translatedSemanticMatches,
@@ -268,26 +251,20 @@ const applyTranslationResult = (
 const computeTranslatedSemanticMatches = async ({
   translatedText,
   translatedQuery,
-  originalText,
   originalQuery,
   semanticHighlightModelConfig,
 }: {
-  translatedText: string | null;
+  translatedText: string;
   translatedQuery: string | null;
-  originalText: string;
   originalQuery: string;
   semanticHighlightModelConfig: SummaryModelConfig | null;
 }): Promise<TextMatch[] | undefined> => {
-  if (!SEARCH_SEMANTIC_HIGHLIGHTS) {
-    return undefined;
-  }
-  const textForHighlight = translatedText ?? originalText;
-  if (!textForHighlight) {
+  if (!SEARCH_SEMANTIC_HIGHLIGHTS || !translatedText) {
     return undefined;
   }
   try {
     return await findSemanticMatches(
-      textForHighlight,
+      translatedText,
       translatedQuery ?? originalQuery,
       SEMANTIC_HIGHLIGHT_THRESHOLD,
       semanticHighlightModelConfig
@@ -529,11 +506,7 @@ function App() {
 
   const availableModelCombos = Object.keys(modelCombos);
   const defaultModelCombo = resolveDefaultModelCombo(availableModelCombos, modelCombos);
-  const resolvedModelCombo = (
-    selectedModelCombo && availableModelCombos.includes(selectedModelCombo)
-  )
-    ? selectedModelCombo
-    : (defaultModelCombo || 'Models');
+  const resolvedModelCombo = resolveModelCombo(selectedModelCombo, availableModelCombos, defaultModelCombo);
 
   const [selectedDomain, setSelectedDomain] = useState<string>(() => {
     // Initial state setup needs to handle empty config initially,
@@ -813,6 +786,7 @@ function App() {
   const [aiSummaryTranslatedText, setAiSummaryTranslatedText] = useState<string | null>(null);
   const [aiSummaryTranslatingLang, setAiSummaryTranslatingLang] = useState<string | null>(null);
   const [aiSummaryTranslatedLang, setAiSummaryTranslatedLang] = useState<string | null>(null);
+  const [aiSummaryTranslationError, setAiSummaryTranslationError] = useState<string | null>(null);
 
   // AI Summary Drilldown state (tree-based)
   const {
@@ -1057,6 +1031,35 @@ function App() {
 
   // Range filters for numerical fields (min/max inputs)
   const [rangeFilters, setRangeFilters] = useState<Record<string, { min: string; max: string }>>(initialSearchState.rangeFilters);
+  // The Search page's filters, offered as a new brief's sources.
+  const briefSearchSelection = useMemo(
+    () => selectionFromSearch(selectedFilters, rangeFilters),
+    [selectedFilters, rangeFilters],
+  );
+  // The Search page's settings that change what research finds; a new brief
+  // starts from them and keeps its own copy.
+  const briefSearchPageSettings = useMemo<BriefSearchSettingsValues>(
+    () => ({
+      denseWeight: searchDenseWeight,
+      keywordBoostShortQueries,
+      rerank: rerankEnabled,
+      recencyBoost: recencyBoostEnabled,
+      recencyWeight,
+      recencyScaleDays,
+      fieldBoost: fieldBoostEnabled,
+      fieldBoostFields,
+      wideSearch,
+      wideGroupSize,
+      wideLimit,
+      minChunkSize,
+      sectionTypes,
+    }),
+    [
+      searchDenseWeight, keywordBoostShortQueries, rerankEnabled, recencyBoostEnabled,
+      recencyWeight, recencyScaleDays, fieldBoostEnabled, fieldBoostFields, wideSearch,
+      wideGroupSize, wideLimit, minChunkSize, sectionTypes,
+    ],
+  );
 
   // Sync selectedFilters when facets load with new config-driven fields
   useEffect(() => {
@@ -1113,8 +1116,8 @@ function App() {
     setHeatmapFilters(prev => ({ ...prev, [key]: value || undefined }));
   };
 
-  const buildFilterValue = (values: string[]) =>
-    values.length > 0 ? values.join(',') : '';
+  // Commas inside a value are escaped so the API keeps it whole.
+  const buildFilterValue = (values: string[]) => joinFilterValues(values);
 
   const handleRemoveFilter = useCallback(
     (coreField: string, value: string) => {
@@ -1404,17 +1407,8 @@ function App() {
       const includeQuery = options?.includeQuery ?? false;
       const filtersToUse = options?.filtersOverride ?? filters;
       const queryToUse = options?.queryValue;
-      const params = new URLSearchParams();
-      // Add all filter values using core field names
-      for (const [field, value] of Object.entries(filtersToUse)) {
-        if (value) {
-          params.append(field, value);
-        }
-      }
-      params.append('data_source', dataSource);
-      if (includeQuery && queryToUse && queryToUse.trim()) {
-        params.append('q', queryToUse.trim());
-      }
+      // All filter values (core field names), the data source and the query.
+      const params = buildFacetParams(filtersToUse, dataSource, includeQuery ? queryToUse : undefined);
 
       const url = `${API_BASE_URL}/facets?${params}`;
       const response = await axios.get<Facets>(url);
@@ -1425,7 +1419,7 @@ function App() {
       setFacetsDataSource(dataSource);
     } catch (error: any) {
       console.error('Error loading facets:', error);
-      if (error?.response?.status === 502 || error?.response?.status === 503 || error?.response?.status === 504) {
+      if (isBackendUnreachable(error)) {
         console.warn('Backend server is unreachable (502 Bad Gateway). Facets will not be available until the backend is running.');
       }
     }
@@ -1545,7 +1539,7 @@ function App() {
       return;
     }
     setHeatmapSelectedFilters((prev) => ({ ...prev, published_year: nextYears }));
-    setHeatmapFilters((prev) => ({ ...prev, published_year: nextYears.join(',') }));
+    setHeatmapFilters((prev) => ({ ...prev, published_year: joinFilterValues(nextYears) }));
   }, [
     activeTab,
     facets,
@@ -1724,6 +1718,7 @@ function App() {
     setAiSummaryTranslatedText(null);
     setAiSummaryTranslatingLang(null);
     setAiSummaryTranslatedLang(null);
+    setAiSummaryTranslationError(null);
 
     const leanResults = streamResults.map((r) => ({
       chunk_id: r.chunk_id,
@@ -1827,6 +1822,7 @@ function App() {
     setAiSummaryTranslatedText(node.translatedText);
     setAiSummaryTranslatedLang(node.translatedLang);
     setAiSummaryTranslatingLang(null);
+    setAiSummaryTranslationError(null);
     setAiSummaryLoading(false);
   }, []);
 
@@ -2282,7 +2278,7 @@ function App() {
 
       // Log search activity (fire-and-forget, works for all users)
       if (USER_MODULE) {
-        logSearch(searchId, query, filters, data.results, {
+        logSearch(searchId, query, filterValuesByField(filters), data.results, {
           timing: { search_duration_ms: searchDurationMsRef.current },
         });
         activitySearchIdRef.current = searchId;
@@ -2371,7 +2367,7 @@ function App() {
       );
       window.history.pushState(null, '', withBasePath(searchParams ? `/?${searchParams}` : '/'));
     }
-  }, [query, performSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, performSearch]);
 
   // Activity logging: update summary when AI summary stream finishes
   // Track the searchId that was used for the activity POST, so the PATCH
@@ -2616,16 +2612,15 @@ function App() {
       const textToTranslate = buildChunkTextForTranslation(result);
       const [translatedTitle, translatedText, translatedQuery, translatedHeadings] =
         await Promise.all([
-          translateViaApi(result.title, newLang, originalLanguage),
-          translateViaApi(textToTranslate, newLang, originalLanguage),
-          query.trim() ? translateViaApi(query, newLang) : Promise.resolve(null),
+          requestTranslation(result.title, newLang, originalLanguage),
+          requestTranslation(textToTranslate, newLang, originalLanguage),
+          query.trim() ? requestTranslation(query, newLang) : Promise.resolve(null),
           translateHeadings(result.headings ?? [], newLang, originalLanguage)
         ]);
 
       const translatedSemanticMatches = await computeTranslatedSemanticMatches({
         translatedText,
         translatedQuery,
-        originalText: result.text,
         originalQuery: query,
         semanticHighlightModelConfig,
       });
@@ -2641,7 +2636,7 @@ function App() {
       );
     } catch (error) {
       console.error("Translation error", error);
-      applyTranslationError(setResults, result.chunk_id);
+      applyTranslationError(setResults, result.chunk_id, translationErrorMessage(error));
     }
   };
 
@@ -2650,18 +2645,21 @@ function App() {
       setAiSummaryTranslatedText(null);
       setAiSummaryTranslatingLang(null);
       setAiSummaryTranslatedLang(null);
+      setAiSummaryTranslationError(null);
       return;
     }
     if (aiSummaryTranslatedLang === newLang) {
       return;
     }
     setAiSummaryTranslatingLang(newLang);
+    setAiSummaryTranslationError(null);
     try {
-      const translated = await translateViaApi(aiSummary, newLang, 'en');
+      const translated = await requestTranslation(aiSummary, newLang, 'en');
       setAiSummaryTranslatedText(translated);
       setAiSummaryTranslatedLang(newLang);
     } catch (error) {
       console.error('AI summary translation error', error);
+      setAiSummaryTranslationError(translationErrorMessage(error));
     }
     setAiSummaryTranslatingLang(null);
   };
@@ -2730,9 +2728,9 @@ function App() {
     </div>
   );
 
-  const documentsTab = dataSourceLoading ? (
-    dataSourceLoadingContent
-  ) : (
+  const documentsTab = contentOnceLoaded(
+    dataSourceLoading,
+    dataSourceLoadingContent,
     <Documents
       key={`documents-${dataSource}`}
       dataSource={dataSource}
@@ -2740,19 +2738,19 @@ function App() {
       dataSourceConfig={currentDataSourceConfig}
       summaryModelConfig={summaryModelConfig}
       summaryGroupDefaults={groupDefaults}
-    />
+    />,
   );
 
-  const pipelineTab = dataSourceLoading ? (
-    pipelineLoadingContent
-  ) : (
-    <Pipeline key={`pipeline-${dataSource}`} dataSource={dataSource} />
+  const pipelineTab = contentOnceLoaded(
+    dataSourceLoading,
+    pipelineLoadingContent,
+    <Pipeline key={`pipeline-${dataSource}`} dataSource={dataSource} />,
   );
 
-  const processingTab = dataSourceLoading ? (
-    pipelineLoadingContent
-  ) : (
-    <Processing key={`processing-${dataSource}`} dataSource={dataSource} />
+  const processingTab = contentOnceLoaded(
+    dataSourceLoading,
+    pipelineLoadingContent,
+    <Processing key={`processing-${dataSource}`} dataSource={dataSource} />,
   );
 
   const handleNavigateToDocuments = (filter: { category: string; value: string }) => {
@@ -2776,14 +2774,14 @@ function App() {
     // So ensuring URL is correct before Documents mounts is key.
   };
 
-  const statsTab = dataSourceLoading ? (
-    dataSourceLoadingContent
-  ) : (
+  const statsTab = contentOnceLoaded(
+    dataSourceLoading,
+    dataSourceLoadingContent,
     <Stats
       key={`stats-${dataSource}`}
       dataSource={dataSource}
       onNavigateToDocuments={handleNavigateToDocuments}
-    />
+    />,
   );
 
   const activeFiltersCount = Object.values(filters).filter(Boolean).length;
@@ -2917,6 +2915,7 @@ function App() {
       aiSummaryTranslatedText={aiSummaryTranslatedText}
       aiSummaryTranslatingLang={aiSummaryTranslatingLang}
       aiSummaryTranslatedLang={aiSummaryTranslatedLang}
+      aiSummaryTranslationError={aiSummaryTranslationError}
       onAiSummaryLanguageChange={handleAiSummaryLanguageChange}
       aiDrilldownStackDepth={isDrilldown ? 1 : 0}
       aiDrilldownHighlight={drilldownHighlight}
@@ -3132,6 +3131,8 @@ function App() {
               briefTargetWords,
             }}
             onResultClick={handleResultClick}
+            searchSelection={briefSearchSelection}
+            searchPageSettings={briefSearchPageSettings}
           />
         ) : activeTab === 'brief' && <WanderingSpinner />}
         heatmapTab={heatmapTab}

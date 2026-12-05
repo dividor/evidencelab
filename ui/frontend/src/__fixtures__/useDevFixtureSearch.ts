@@ -76,13 +76,13 @@ export const applyDevFixture = (
 export const useDevFixtureSearch = (
   input: DevFixtureInput,
 ): DevFixtureOutput => {
-  const enabled = process.env.REACT_APP_DEV_FIXTURES === 'true';
+  const enabled = import.meta.env.REACT_APP_DEV_FIXTURES === 'true';
   const [data, setData] = useState<FixtureData | null>(null);
 
   useEffect(() => {
     // Dead-code-eliminated in prod: `enabled` is a build-time literal `false`
-    // when REACT_APP_DEV_FIXTURES is unset, so Terser strips the body below
-    // and webpack drops the dynamic-import chunk from the output.
+    // when REACT_APP_DEV_FIXTURES is unset, so the minifier strips the body
+    // below and Vite drops the dynamic-import chunk from the output.
     if (!enabled || data !== null) return;
     let cancelled = false;
     void import('./devFixtureData').then((mod) => {

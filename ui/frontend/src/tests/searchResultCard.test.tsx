@@ -43,9 +43,9 @@ describe('SearchResultCard', () => {
         result={result}
         query="finding"
         isSelected={false}
-        onClick={jest.fn()}
-        onOpenMetadata={jest.fn()}
-        onLanguageChange={jest.fn()}
+        onClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onLanguageChange={vi.fn()}
       />
     );
 
@@ -72,9 +72,9 @@ describe('SearchResultCard', () => {
         result={result}
         query="figure"
         isSelected={false}
-        onClick={jest.fn()}
-        onOpenMetadata={jest.fn()}
-        onLanguageChange={jest.fn()}
+        onClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onLanguageChange={vi.fn()}
       />
     );
 
@@ -84,7 +84,7 @@ describe('SearchResultCard', () => {
   });
 
   test('metadata button triggers metadata modal', () => {
-    const onOpenMetadata = jest.fn();
+    const onOpenMetadata = vi.fn();
     const result = buildResult({
       metadata: {
         toc_classified: '[H2] Contents | page 1',
@@ -96,9 +96,9 @@ describe('SearchResultCard', () => {
         result={result}
         query=""
         isSelected={false}
-        onClick={jest.fn()}
+        onClick={vi.fn()}
         onOpenMetadata={onOpenMetadata}
-        onLanguageChange={jest.fn()}
+        onLanguageChange={vi.fn()}
       />
     );
 
@@ -108,7 +108,7 @@ describe('SearchResultCard', () => {
   });
 
   test('the language picker has a name screen readers announce', () => {
-    const onLanguageChange = jest.fn();
+    const onLanguageChange = vi.fn();
     const result = buildResult();
 
     render(
@@ -116,13 +116,49 @@ describe('SearchResultCard', () => {
         result={result}
         query=""
         isSelected={false}
-        onClick={jest.fn()}
-        onOpenMetadata={jest.fn()}
+        onClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
         onLanguageChange={onLanguageChange}
       />
     );
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Language' }), { target: { value: 'fr' } });
     expect(onLanguageChange).toHaveBeenCalledWith(result, 'fr');
+  });
+
+  test('a failed translation is shown as an error, with the original text kept', () => {
+    const result = buildResult({
+      text: 'Original English text',
+      translation_error: 'Translation failed. Please try again.',
+    });
+
+    render(
+      <SearchResultCard
+        result={result}
+        query=""
+        isSelected={false}
+        onClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onLanguageChange={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Translation failed. Please try again.');
+    expect(screen.getByRole('combobox', { name: 'Language' })).toHaveValue('en');
+  });
+
+  test('no error is shown when translation has not failed', () => {
+    render(
+      <SearchResultCard
+        result={buildResult()}
+        query=""
+        isSelected={false}
+        onClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onLanguageChange={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

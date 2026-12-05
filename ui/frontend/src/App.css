@@ -4163,6 +4163,9 @@ h6,
 .ai-summary-ref-link {
   text-decoration: none;
   color: var(--gray-600);
+  /* One reference ("9 p.28") never splits across two lines: a split link's
+     box spans both lines, and its middle lands on the next reference. */
+  white-space: nowrap;
 }
 
 .ai-summary-ref-link:hover {
@@ -4178,7 +4181,8 @@ h6,
 
 .ai-summary-ref-group .ai-summary-citation,
 .ai-summary-ref-group .citation-doc-group {
-  font-size: 0.95em;
+  /* The number sits inside the group, so 0.95em twice came to 11.7 px. */
+  font-size: max(0.95em, 12px);
 }
 
 
@@ -5825,6 +5829,12 @@ li.ai-fact-active::before {
   color: var(--gray-500);
   margin-bottom: var(--spacing-md);
   line-height: 1.5;
+}
+
+/* The language picker on result cards and the AI summary is small text, but
+   it is still something to tap: at least 24 px tall (it was 20-21 px). */
+.result-language-selector select {
+  min-height: 24px;
 }
 
 .see-more-link {
@@ -11661,6 +11671,13 @@ a.admin-citation-clickable:hover {
   margin: 0 0 0.5rem;
   color: var(--brand-error, #b91c1c);
   font-size: 0.875rem;
+}
+
+/* A translation request that failed, shown under the language selector. */
+.translation-error {
+  margin: 0.25rem 0;
+  color: var(--brand-error, #b91c1c);
+  font-size: 0.8125rem;
 }
 
 .chat-input-wrapper:focus-within {

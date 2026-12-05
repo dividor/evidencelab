@@ -6,6 +6,7 @@ import { SearchResult, DrilldownNode, SummaryModelConfig } from '../types/api';
 import API_BASE_URL from '../config';
 import { LANGUAGES } from '../constants';
 import { RainbowText } from './RainbowText';
+import { TranslationErrorNotice } from './TranslationErrorNotice';
 import { AiSummaryWithCitations } from './AiSummaryWithCitations';
 import { AiSummaryReferences } from './AiSummaryReferences';
 import { DigDeeperPopover, DrilldownMode } from './DigDeeperPopover';
@@ -30,6 +31,8 @@ interface AiSummaryPanelProps {
   translatedLang?: string | null;
   isTranslating?: boolean;
   translatingLang?: string | null;
+  /** Why the last translation of the summary failed, ready to show. */
+  translationError?: string | null;
   onLanguageChange?: (newLang: string) => void;
   onToggleCollapsed: () => void;
   onToggleExpanded: () => void;
@@ -745,6 +748,7 @@ export const AiSummaryPanel = ({
   translatedLang,
   isTranslating,
   translatingLang,
+  translationError,
   onLanguageChange,
   onToggleCollapsed,
   onToggleExpanded,
@@ -868,7 +872,8 @@ export const AiSummaryPanel = ({
 
   const displaySummary = translatedSummary || aiSummary;
   const selectedLang = translatedLang || 'en';
-  const isDrilldown = (drilldownStackDepth || 0) > 0;
+  const stackDepth = drilldownStackDepth || 0;
+  const isDrilldown = stackDepth > 0;
   const hasGraph = drilldownTree && drilldownTree.children.length > 0;
   const showGraphView = viewMode === 'tree' && hasGraph && onDrilldownNavigate;
   const showGlobalView = viewMode === 'global' && globalSummary;
@@ -888,6 +893,7 @@ export const AiSummaryPanel = ({
           onLanguageChange={onLanguageChange}
           onToggleCollapsed={onToggleCollapsed}
         />
+        <TranslationErrorNotice message={translationError} />
         <SummaryHintText
           collapsed={aiSummaryCollapsed}
           summary={aiSummary}
@@ -902,7 +908,7 @@ export const AiSummaryPanel = ({
             viewMode={viewMode}
             hasGraph={!!hasGraph}
             globalSummaryLoading={globalSummaryLoading}
-            drilldownStackDepth={drilldownStackDepth || 0}
+            drilldownStackDepth={stackDepth}
             drilldownHighlight={drilldownHighlight}
             drilldownTree={drilldownTree}
             drilldownCurrentNodeId={drilldownCurrentNodeId}

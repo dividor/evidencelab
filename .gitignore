@@ -301,6 +301,8 @@ notebooks/output/
 *.tfvars
 !*.tfvars.example
 tfplan*
+# A remote state backend names a private bucket
+deploy/*/backend.tf
 
 # deploy/<cloud>/scripts/deploy.sh --demo writes its configuration here
 deploy/aws/.demo/

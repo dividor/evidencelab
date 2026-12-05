@@ -2,6 +2,8 @@ import { buildThreads } from '../components/brief/useBriefComments';
 import { fromRemote } from '../components/brief/briefCommentsApi';
 import type { BriefComment } from '../components/brief/briefCommentsApi';
 
+const TEXT_2026_08_12T10_00_00Z = '2026-08-12T10:00:00Z';
+
 const comment = (over: Partial<BriefComment> = {}): BriefComment => ({
   id: 'c1',
   briefId: 'b1',
@@ -15,8 +17,8 @@ const comment = (over: Partial<BriefComment> = {}): BriefComment => ({
   authorName: 'Ada',
   authorEmail: 'ada@x.org',
   isMine: false,
-  createdAt: '2026-08-12T10:00:00Z',
-  updatedAt: '2026-08-12T10:00:00Z',
+  createdAt: TEXT_2026_08_12T10_00_00Z,
+  updatedAt: TEXT_2026_08_12T10_00_00Z,
   ...over,
 });
 
@@ -35,7 +37,7 @@ describe('fromRemote', () => {
       author_name: 'Ada Lovelace',
       author_email: 'ada@x.org',
       is_mine: true,
-      created_at: '2026-08-12T10:00:00Z',
+      created_at: TEXT_2026_08_12T10_00_00Z,
       updated_at: '2026-08-12T11:00:00Z',
     });
     expect(mapped.briefId).toBe('b1');

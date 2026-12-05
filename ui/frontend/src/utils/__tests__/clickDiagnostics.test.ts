@@ -1,3 +1,4 @@
+import type { MockInstance } from 'vitest';
 import { fireEvent } from '@testing-library/dom';
 import {
   SLOW_PRESS_MS,
@@ -8,9 +9,9 @@ import {
 describe('clickDiagnostics', () => {
   let clock = 0;
   let uninstall: () => void;
-  let debugSpy: jest.SpyInstance;
-  let warnSpy: jest.SpyInstance;
-  let infoSpy: jest.SpyInstance;
+  let debugSpy: MockInstance;
+  let warnSpy: MockInstance;
+  let infoSpy: MockInstance;
 
   const press = (downOn: Element, upOn: Element, heldMs: number) => {
     fireEvent.mouseDown(downOn);
@@ -25,9 +26,9 @@ describe('clickDiagnostics', () => {
         <button id="save" class="dropdown-item primary"><span id="save-label">Saved Research</span></button>
         <p id="para">Some body text</p>
       </div>`;
-    debugSpy = jest.spyOn(console, 'debug').mockImplementation(() => {});
-    warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {});
+    debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
     uninstall = installClickDiagnostics({ now: () => clock });
   });
 

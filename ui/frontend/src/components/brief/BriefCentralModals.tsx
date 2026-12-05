@@ -1,7 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { BriefLengthControl } from './BriefLengthControl';
 import { IconPlus, IconSparkle } from './BriefIcons';
-import { BriefTemplate, BriefTemplateHeading, PROMPT_MAX_CHARS, VoiceProfile } from './briefTypes';
+import {
+  BriefSearchSettings,
+  BriefSearchSettingsValues,
+  BriefSourceFilterInfo,
+  BriefSourceFilters,
+  BriefTemplate,
+  BriefTemplateHeading,
+  PROMPT_MAX_CHARS,
+  VoiceProfile,
+} from './briefTypes';
+import { NewBriefFiltersField, useBriefFiltersDraft, useNewBriefFilters } from './BriefSourcesControls';
+import { SourceSelection } from './briefSources';
 import { BriefVoiceSelect } from './BriefVoiceSelect';
 import { AutoGrowTextarea } from '../AutoGrowTextarea';
 
@@ -47,7 +58,24 @@ export interface NewBriefSubmit {
   // Section length target in words; null = no target.
   targetWords: number | null;
   template: BriefTemplate | null;
+  // Search filters every section's research is limited to; null = the whole library.
+  sourceFilters: BriefSourceFilters | null;
+  // The new brief's search and content settings; null = a brief kept in this
+  // browser only, which researches with the Search page's.
+  searchSettings: BriefSearchSettings | null;
 }
+
+// What the New-brief modal starts with: the chosen template's brief-wide
+// prompt, voice and length, else none, with the group's default length when
+// the template sets no length.
+export const newBriefInitialValues = (
+  template: Pick<BriefTemplate, 'prompt' | 'voice_profile_id' | 'target_words'> | null,
+  defaultTargetWords: number | null | undefined,
+): { instructions: string; voiceId: string | null; targetWords: number | null } => ({
+  instructions: template?.prompt || '',
+  voiceId: template?.voice_profile_id ?? null,
+  targetWords: template?.target_words ?? defaultTargetWords ?? null,
+});
 
 export const BriefNewModal: React.FC<{
   templates: BriefTemplate[];
@@ -55,21 +83,40 @@ export const BriefNewModal: React.FC<{
   initialTemplateId?: string | null;
   // The group's default section length, if the team set one.
   defaultTargetWords?: number | null;
+  // The library the new brief's sources filter; absent = sources aren't
+  // offered (a brief kept in this browser only can't apply them).
+  sourcesDataSource?: string | null;
+  // The filters set on the Search page, offered as a starting point.
+  searchSelection?: SourceSelection | null;
+  // The Search page's settings: a new brief starts from them.
+  searchPageSettings?: BriefSearchSettingsValues | null;
   onSubmit: (args: NewBriefSubmit) => void;
   onClose: () => void;
-}> = ({ templates, voices, initialTemplateId, defaultTargetWords, onSubmit, onClose }) => {
+}> = ({
+  templates,
+  voices,
+  initialTemplateId,
+  defaultTargetWords,
+  sourcesDataSource,
+  searchSelection,
+  searchPageSettings,
+  onSubmit,
+  onClose,
+}) => {
   // A template brings its brief-wide prompt, voice and length with it; the
   // user can still change them here before creating the brief.
-  const initialTemplate = templates.find((t) => t.id === initialTemplateId) || null;
+  const initial = newBriefInitialValues(
+    templates.find((t) => t.id === initialTemplateId) || null,
+    defaultTargetWords,
+  );
   const [mode, setMode] = useState<'ai' | 'manual'>(initialTemplateId ? 'manual' : 'ai');
   const [title, setTitle] = useState('');
-  const [instructions, setInstructions] = useState(initialTemplate?.prompt || '');
-  const [voiceId, setVoiceId] = useState<string | null>(initialTemplate?.voice_profile_id ?? null);
+  const [instructions, setInstructions] = useState(initial.instructions);
+  const [voiceId, setVoiceId] = useState<string | null>(initial.voiceId);
   const [numHeadings, setNumHeadings] = useState(6);
-  const [targetWords, setTargetWords] = useState<number | null>(
-    initialTemplate?.target_words ?? defaultTargetWords ?? null,
-  );
+  const [targetWords, setTargetWords] = useState<number | null>(initial.targetWords);
   const [templateId, setTemplateId] = useState<string>(initialTemplateId || '');
+  const filters = useNewBriefFilters(searchPageSettings);
 
   const template = templates.find((t) => t.id === templateId) || null;
   const voice = voices.find((v) => v.id === voiceId) || null;
@@ -96,12 +143,14 @@ export const BriefNewModal: React.FC<{
       numHeadings,
       targetWords,
       template,
+      sourceFilters: filters.filters,
+      searchSettings: filters.savedSettings,
     });
   };
 
   return (
     <div className="brief-modal-overlay" onClick={onClose}>
-      <div className="brief-modal bc-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="brief-modal bc-modal bc-modal-pinned" onClick={(e) => e.stopPropagation()}>
         <div className="brief-modal-head">
           <div>
             <div className="brief-modal-title">New brief</div>
@@ -250,6 +299,11 @@ export const BriefNewModal: React.FC<{
             </>
           )}
 
+          <NewBriefFiltersField
+            dataSource={sourcesDataSource}
+            searchSelection={searchSelection}
+            state={filters}
+          />
           <div className="bc-field">
             <label className="brief-label brief-label-spaced" htmlFor="bc-new-length">
               Section length
@@ -259,15 +313,15 @@ export const BriefNewModal: React.FC<{
               About this many words per section. Sections that run long are condensed automatically.
             </div>
           </div>
-          <div className="bc-modal-actions">
-            <button className="brief-btn brief-btn-primary" onClick={submit} disabled={!title.trim() && mode === 'ai'}>
-              {mode === 'ai' ? <IconSparkle size={15} /> : <IconPlus />}
-              {mode === 'ai' ? 'Generate outline' : 'Create brief'}
-            </button>
-            <button className="brief-btn brief-btn-secondary" onClick={onClose}>
-              Cancel
-            </button>
-          </div>
+        </div>
+        <div className="bc-modal-actions bc-modal-footer">
+          <button className="brief-btn brief-btn-primary" onClick={submit} disabled={!title.trim() && mode === 'ai'}>
+            {mode === 'ai' ? <IconSparkle size={15} /> : <IconPlus />}
+            {mode === 'ai' ? 'Generate outline' : 'Create brief'}
+          </button>
+          <button className="brief-btn brief-btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
         </div>
       </div>
     </div>
@@ -395,12 +449,16 @@ export interface RegenAllSubmit {
   targetWords: number | null;
   // Clear each section's own profile so the chosen one applies document-wide.
   applyVoiceToAllSections: boolean;
+  // The brief's filters and search settings, sent only when they were changed
+  // in this dialog. The run then saves them with the brief before it starts.
+  sourceFilters?: BriefSourceFilters | null;
+  searchSettings?: BriefSearchSettings | null;
 }
 
 /**
  * Confirmation for the document-wide Regenerate All action. Every section is
  * re-researched from scratch, so the user gets a chance to steer the run with
- * guidance and a voice & tone profile before it starts.
+ * guidance, the brief's filters, and a voice & tone profile before it starts.
  */
 export const BriefRegenAllModal: React.FC<{
   voices: VoiceProfile[];
@@ -408,6 +466,12 @@ export const BriefRegenAllModal: React.FC<{
   instructions: string;
   targetWords: number | null;
   hasSectionVoices: boolean;
+  // The library the brief's filters choose from; absent for a brief kept in
+  // this browser only, which has no filters.
+  sourcesDataSource?: string | null;
+  // The brief's current filters, and how the API words them and its settings.
+  sourceFilters?: BriefSourceFilters | null;
+  sourceFilterInfo?: BriefSourceFilterInfo;
   onSubmit: (submit: RegenAllSubmit) => void;
   onClose: () => void;
 }> = ({
@@ -416,6 +480,9 @@ export const BriefRegenAllModal: React.FC<{
   instructions: initial,
   targetWords: initialTarget,
   hasSectionVoices,
+  sourcesDataSource,
+  sourceFilters,
+  sourceFilterInfo,
   onSubmit,
   onClose,
 }) => {
@@ -423,11 +490,17 @@ export const BriefRegenAllModal: React.FC<{
   const [voiceId, setVoiceId] = useState<string | null>(briefVoiceId);
   const [targetWords, setTargetWords] = useState<number | null>(initialTarget);
   const [applyToAll, setApplyToAll] = useState(false);
+  // The dialog's own copy: the brief changes only when the run is confirmed.
+  const filters = useBriefFiltersDraft({
+    filters: sourceFilters ?? null,
+    chips: sourceFilterInfo?.labels ?? [],
+    settings: sourceFilterInfo?.searchSettings ?? null,
+  });
   const selected = voices.find((v) => v.id === voiceId) || null;
 
   return (
     <div className="brief-modal-overlay" onClick={onClose}>
-      <div className="brief-modal bc-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="brief-modal bc-modal bc-modal-pinned" onClick={(e) => e.stopPropagation()}>
         <div className="brief-modal-head">
           <div>
             <div className="brief-modal-title">Regenerate all sections</div>
@@ -452,6 +525,7 @@ export const BriefRegenAllModal: React.FC<{
             maxLength={PROMPT_MAX_CHARS}
             placeholder="e.g. emphasise evidence since 2020, foreground cost-efficiency, flag where evidence is thin"
           />
+          <NewBriefFiltersField dataSource={sourcesDataSource} idPrefix="bc-regen-filters" state={filters} />
           <label className="brief-label brief-label-spaced" htmlFor="bc-regen-voice">
             Voice &amp; tone profile
           </label>
@@ -485,19 +559,27 @@ export const BriefRegenAllModal: React.FC<{
               </label>
             </>
           )}
-          <div className="bc-modal-actions">
-            <button
-              className="brief-btn brief-btn-primary"
-              onClick={() =>
-                onSubmit({ instructions, voiceId, targetWords, applyVoiceToAllSections: applyToAll })
-              }
-            >
-              <IconSparkle /> Regenerate all sections
-            </button>
-            <button className="brief-btn brief-btn-secondary" onClick={onClose}>
-              Cancel
-            </button>
-          </div>
+        </div>
+        <div className="bc-modal-actions bc-modal-footer">
+          <button
+            className="brief-btn brief-btn-primary"
+            onClick={() =>
+              onSubmit({
+                instructions,
+                voiceId,
+                targetWords,
+                applyVoiceToAllSections: applyToAll,
+                ...(filters.changed
+                  ? { sourceFilters: filters.filters, searchSettings: filters.savedSettings }
+                  : {}),
+              })
+            }
+          >
+            <IconSparkle /> Regenerate all sections
+          </button>
+          <button className="brief-btn brief-btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
         </div>
       </div>
     </div>

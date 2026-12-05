@@ -4,46 +4,50 @@ import { DocumentsTableRow } from '../components/documents/DocumentsTableRow';
 import API_BASE_URL from '../config';
 
 // Mock all the cell components
-jest.mock('../components/documents/DocumentActionsCell', () => ({
+vi.mock('../components/documents/DocumentActionsCell', () => ({
   DocumentActionsCell: () => <>Actions</>,
 }));
-jest.mock('../components/documents/DocumentChunksCell', () => ({
+vi.mock('../components/documents/DocumentChunksCell', () => ({
   DocumentChunksCell: () => <>Chunks</>,
 }));
-jest.mock('../components/documents/DocumentErrorCell', () => ({
+vi.mock('../components/documents/DocumentErrorCell', () => ({
   DocumentErrorCell: () => <>Error</>,
 }));
-jest.mock('../components/documents/DocumentFormatCell', () => ({
+vi.mock('../components/documents/DocumentFormatCell', () => ({
   DocumentFormatCell: () => <>Format</>,
 }));
-jest.mock('../components/documents/DocumentLinksCell', () => ({
+vi.mock('../components/documents/DocumentLinksCell', () => ({
   DocumentLinksCell: () => <>Links</>,
 }));
-jest.mock('../components/documents/DocumentMetadataCell', () => ({
+vi.mock('../components/documents/DocumentMetadataCell', () => ({
   DocumentMetadataCell: () => <>Metadata</>,
 }));
-jest.mock('../components/documents/DocumentStatusCell', () => ({
+vi.mock('../components/documents/DocumentStatusCell', () => ({
   DocumentStatusCell: () => <>Status</>,
 }));
-jest.mock('../components/documents/DocumentsSummaryCell', () => ({
+vi.mock('../components/documents/DocumentsSummaryCell', () => ({
   DocumentsSummaryCell: () => <>Summary</>,
 }));
-jest.mock('../components/documents/TaxonomyCell', () => ({
+vi.mock('../components/documents/TaxonomyCell', () => ({
   TaxonomyCell: () => <>Taxonomy</>,
 }));
+
+const IMG_DOC_TITLE_THUMBNAIL = 'img.doc-title-thumbnail';
+const DOC_TITLE_THUMBNAIL_PLACEHOLDER = '.doc-title-thumbnail-placeholder';
+const NO_PREVIEW = 'No preview';
 
 describe('DocumentsTableRow - Thumbnail Functionality', () => {
   const mockProps = {
     index: 0,
-    onOpenSummary: jest.fn(),
-    onOpenTaxonomyModal: jest.fn(),
-    onOpenToc: jest.fn(),
-    onOpenMetadata: jest.fn(),
-    onOpenTimeline: jest.fn(),
-    onOpenLogs: jest.fn(),
-    onViewChunks: jest.fn(),
-    onReprocess: jest.fn(),
-    onOpenQueue: jest.fn(),
+    onOpenSummary: vi.fn(),
+    onOpenTaxonomyModal: vi.fn(),
+    onOpenToc: vi.fn(),
+    onOpenMetadata: vi.fn(),
+    onOpenTimeline: vi.fn(),
+    onOpenLogs: vi.fn(),
+    onViewChunks: vi.fn(),
+    onReprocess: vi.fn(),
+    onOpenQueue: vi.fn(),
     reprocessingDocId: null,
     dataSource: 'uneg',
   };
@@ -64,7 +68,7 @@ describe('DocumentsTableRow - Thumbnail Functionality', () => {
       </table>
     );
 
-    const img = container.querySelector('img.doc-title-thumbnail');
+    const img = container.querySelector(IMG_DOC_TITLE_THUMBNAIL);
     expect(img).toBeInTheDocument();
     expect(img).toHaveAttribute(
       'src',
@@ -88,7 +92,7 @@ describe('DocumentsTableRow - Thumbnail Functionality', () => {
       </table>
     );
 
-    const img = container.querySelector('img.doc-title-thumbnail');
+    const img = container.querySelector(IMG_DOC_TITLE_THUMBNAIL);
     expect(img).toBeInTheDocument();
   });
 
@@ -108,12 +112,12 @@ describe('DocumentsTableRow - Thumbnail Functionality', () => {
       </table>
     );
 
-    const img = container.querySelector('img.doc-title-thumbnail');
+    const img = container.querySelector(IMG_DOC_TITLE_THUMBNAIL);
     expect(img).not.toBeInTheDocument();
 
-    const placeholder = container.querySelector('.doc-title-thumbnail-placeholder');
+    const placeholder = container.querySelector(DOC_TITLE_THUMBNAIL_PLACEHOLDER);
     expect(placeholder).toBeInTheDocument();
-    expect(placeholder).toHaveTextContent('No preview');
+    expect(placeholder).toHaveTextContent(NO_PREVIEW);
   });
 
   test('does NOT show thumbnail for error status', () => {
@@ -132,12 +136,12 @@ describe('DocumentsTableRow - Thumbnail Functionality', () => {
       </table>
     );
 
-    const img = container.querySelector('img.doc-title-thumbnail');
+    const img = container.querySelector(IMG_DOC_TITLE_THUMBNAIL);
     expect(img).not.toBeInTheDocument();
 
-    const placeholder = container.querySelector('.doc-title-thumbnail-placeholder');
+    const placeholder = container.querySelector(DOC_TITLE_THUMBNAIL_PLACEHOLDER);
     expect(placeholder).toBeInTheDocument();
-    expect(placeholder).toHaveTextContent('No preview');
+    expect(placeholder).toHaveTextContent(NO_PREVIEW);
   });
 
   test('shows "No preview" placeholder when thumbnail URL exists but fails to load', () => {
@@ -156,9 +160,9 @@ describe('DocumentsTableRow - Thumbnail Functionality', () => {
       </table>
     );
 
-    const placeholder = container.querySelector('.doc-title-thumbnail-placeholder');
+    const placeholder = container.querySelector(DOC_TITLE_THUMBNAIL_PLACEHOLDER);
     expect(placeholder).toBeInTheDocument();
-    expect(placeholder).toHaveTextContent('No preview');
+    expect(placeholder).toHaveTextContent(NO_PREVIEW);
   });
 
   test('uses doc.data_source if provided, falls back to dataSource prop', () => {
@@ -178,7 +182,7 @@ describe('DocumentsTableRow - Thumbnail Functionality', () => {
       </table>
     );
 
-    const img = container.querySelector('img.doc-title-thumbnail');
+    const img = container.querySelector(IMG_DOC_TITLE_THUMBNAIL);
     expect(img).toHaveAttribute(
       'src',
       `${API_BASE_URL}/document/test-doc-6/thumbnail?data_source=gcf`
@@ -199,10 +203,10 @@ describe('DocumentsTableRow - Thumbnail Functionality', () => {
       </table>
     );
 
-    const img = container.querySelector('img.doc-title-thumbnail');
+    const img = container.querySelector(IMG_DOC_TITLE_THUMBNAIL);
     expect(img).not.toBeInTheDocument();
 
-    const placeholder = container.querySelector('.doc-title-thumbnail-placeholder');
+    const placeholder = container.querySelector(DOC_TITLE_THUMBNAIL_PLACEHOLDER);
     expect(placeholder).toBeInTheDocument();
   });
 

@@ -14,7 +14,7 @@ mcp_server/        # Model Context Protocol server (port 8001) — Claude/ChatGP
 a2a_server/        # Agent-to-Agent protocol server (port 8001) — Google ADK, CrewAI
 ```
 
-**Stack:** Python 3.11, FastAPI, Celery + Redis, SQLAlchemy 2.0, Alembic, Qdrant (vector DB), PostgreSQL 16 (pgvector), React 18, TypeScript, LangChain/LangGraph.
+**Stack:** Python 3.12, FastAPI, Celery + Redis, SQLAlchemy 2.0, Alembic, Qdrant (vector DB), PostgreSQL 16 (pgvector), React 18, TypeScript, LangChain/LangGraph.
 
 **Key config files:**
 - `config.json` — central source of truth for datasources, models, pipeline settings, field mappings
@@ -36,7 +36,7 @@ Internet → Caddy (:443) → nginx in ui (:80) ─┬─ static assets (1yr cac
 Key files: `docker-compose.prod.yml`, `Caddyfile`, `ui/frontend/Dockerfile.prod`, `ui/frontend/nginx.conf`.
 
 Notes:
-- Frontend is a multi-stage build: `node:18-alpine` builds React → `nginx:alpine-slim` serves static files. `REACT_APP_*` env vars are **baked in at build time** — Docker rebuild required to change.
+- Frontend is a multi-stage build: `node:22-alpine` (pinned by digest) builds React with Vite → `nginx:alpine-slim` serves static files. `REACT_APP_*` env vars are **baked in at build time** (Vite's `envPrefix`, read through `src/config.ts` with `import.meta.env`) — Docker rebuild required to change.
 - Qdrant runs on the host via systemd (not in Docker) — containers connect via `host.docker.internal:6333`.
 - Pipeline service is commented out in prod compose by default.
 - API binds to `127.0.0.1:8000` — never publicly exposed.
@@ -54,6 +54,7 @@ Notes:
 | Every PR to `main` or `release-*` | build only, both platforms, no push; `build (amd64)` and `build (arm64)` are required checks |
 
 - Releases are tags on tested commits of `main` (CONTRIBUTING.md "Release Process"): no `rc/` or `release/` branches. `scripts/release/release_tags.py` decides the image names, notes and titles (tests: `tests/unit/test_release_tags.py`). A version tag needs `CHANGELOG.md`'s entry at the tagged commit, an image already published for that commit, and passing CI and Demo E2E runs for that commit (`release_tags.py check-tested`; building the image doesn't wait for them), or nothing is published. Re-tagging copies the index, so every name has the same digest.
+- **Every PR adds its own lines to `## [Unreleased]` at the top of `CHANGELOG.md`** (CONTRIBUTING.md "Changelog format"). Anything people already running Evidence Lab must do or check when they upgrade goes under **Breaking changes** in its `### Upgrade Notes`. A version tag is refused while `## [Unreleased]` still lists changes, because everything merged at the tagged commit is in the release.
 - Push credentials: GitHub environment `dockerhub` (only `main`, `release-*` and `v*` tags may use it), secrets `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` (Read & Write PAT), repo variable `DOCKERHUB_NAMESPACE=astrobagel`. The repo-level `DOCKERHUB_*` secrets are only for CI pull rate limits. A failed "Log in to Docker Hub" step means the token expired: the user creates a new one; never ask for it in chat.
 - **The web interface is deliberately not published.** Its build bakes in `REACT_APP_API_KEY` or the sign-in mode, `config.json` and branding, so a shared image either gets 401s from the API or exposes a key. `docker-compose.hub.yml` pulls the Python image, mounts `config.json` at `/app/config.json`, and builds the UI locally with the production build args. Don't add a UI image without runtime configuration, and never bake a key into a published image.
 - Releases before v1.6.5 were tagged before the workflow existed and have no images.
@@ -74,9 +75,11 @@ docker compose -f docker-compose.prod.yml up -d --build
 pytest tests/unit/ -v
 docker compose exec -T pipeline pytest tests/unit/ -v
 
-# Frontend tests
-cd ui/frontend && npm test -- --watchAll=false
-docker compose exec -e CI=true ui npm test -- --watchAll=false
+# Frontend tests (Vitest), lint and production build
+cd ui/frontend && npm test
+cd ui/frontend && npm run lint
+cd ui/frontend && npm run build   # type check, Vite build, copy-pdfjs, check-build
+docker compose exec -e CI=true ui npm test
 
 # Integration tests (requires full Docker stack)
 docker compose exec -T pipeline pytest tests/integration -v -s
@@ -212,6 +215,13 @@ Follow `SECURITY.md` protocols. Key rules:
 - Timing-safe comparison for credentials: `secrets.compare_digest()`.
 - Password history enforcement, account lockout after N failures, email domain whitelist for registration.
 
+### Dependency Advisories
+- **A critical or high advisory must never reach `main`.** Every dependency and image scanner fails CI on critical and high findings: pip-audit, Trivy on both images, npm audit of the Heatmapper app, and npm audit of the web app. `tests/unit/test_ci_scanners_block.py` fails if one goes back to only reporting. SECURITY.md's "Which checks block a merge" table must match.
+- **A scanner that only reports is a defect, fixed at once.** Never add `|| true`, `continue-on-error`, `--exit-zero` or a "reports only" step, and never leave one in place. Until December 2026 the web app's npm audit only reported, and a critical advisory in plotly.js, a library shipped to every user, sat unread with an ordinary fix available.
+- **Fix findings with real upgrades.** No npm `overrides` or `resolutions`, no `--force`, no audit exceptions or ignore-lists. If no fixed version exists upstream, stop and tell the user which advisory and package chain it is.
+- **Read the scan before describing it.** Run the scanner and read each finding's package chain and fixed version before saying it "comes from" a package, "has no fix" or "is build-time only". Use `npm audit --package-lock-only --json` and `pip-audit -r requirements.txt` (never `npm install` on the host).
+- **Run the audit when adding or upgrading a dependency.** A new critical or high finding blocks the change. A major upgrade that can change parsing, chunking or embeddings is compared before and after on real documents.
+
 ### Dangerous Functions
 - **NEVER use** `eval()`, `exec()`, or `subprocess.run(shell=True)`.
 
@@ -219,7 +229,7 @@ Follow `SECURITY.md` protocols. Key rules:
 All responses include: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (restricts camera/mic/geo), and `Content-Security-Policy` (hash-based scripts, no `unsafe-inline`). Sensitive endpoints (`/auth/`, `/users/`) add `Cache-Control: no-store`.
 
 ### PR Security Checklist
-Before submitting, verify: no hardcoded secrets, input validation in place, no dangerous functions (`eval`/`exec`/`shell=True`), pre-commit hooks pass (Bandit, Gitleaks, detect-secrets), no new warnings in CI (pip-audit, npm audit, Trivy), file ops validate paths, CORS not using wildcards, error responses sanitized, rate limiting on new endpoints.
+Before submitting, verify: no hardcoded secrets, input validation in place, no dangerous functions (`eval`/`exec`/`shell=True`), pre-commit hooks pass (Bandit, Gitleaks, detect-secrets), no critical or high findings from pip-audit, npm audit or Trivy (they block the merge; see Dependency Advisories), file ops validate paths, CORS not using wildcards, error responses sanitized, rate limiting on new endpoints.
 
 ## Code Patterns
 
@@ -270,6 +280,8 @@ Before submitting, verify: no hardcoded secrets, input validation in place, no d
 - PostgresClient uses mixins (`PostgresAdminMixin`, `PostgresDocMixin`, `PostgresChunkMixin`, `PostgresStatsMixin`) — look there for DB methods, not the base class.
 - Heading normalization is lossy: `_normalize_heading_items()` flattens various formats (string/list/dict) into a list of strings.
 - `code_metrics.py --fail-on-bad` runs in pre-commit — cognitive complexity > 20 will block your commit.
+- The web app builds with Vite and tests with Vitest (no Create React App). `index.html` is at `ui/frontend/`, the build goes to `build/`, and `scripts/check-build.js` fails the build on an inline script, source map, inline font or `eval`, which the CSP would block, and on Node's `global`, which browsers lack (`vite.config.ts` replaces it with `globalThis`: plotly.js uses it, and without that the page stopped on load). The package is ES modules (`"type": "module"`), so the build scripts in `scripts/` use `import`, not `require`. Test mocks reset before each test (`mockReset` in `vitest.config.ts`), and a function a `beforeEach` returns is run as a cleanup, so give hooks a `{ }` body.
+- The charts use `src/components/charts/Plot.tsx`, a plotly.js bundle with only the chart types the app draws; register a new type there. The full bundle's map charts call `eval`, which the CSP blocks.
 - nginx proxies `/mcp/*` and `/a2a/*` with 300s timeouts and disabled buffering — required for streaming connections.
-- The web pages have a strict Content-Security-Policy (`UI_CSP_POLICY`, filled in by `ui/frontend/render-nginx-conf.sh`): scripts and workers from the site only, plus Google Analytics. Never load a script, font or style from a CDN; bundle it (fonts come from `@fontsource`), or serve it from the site as `ui/frontend/scripts/copy-pdfjs.js` does for PDF.js (`/pdfjs/<version>/`, copied into `build/` by `postbuild` and served from `node_modules` by `src/setupProxy.js`; `useWasm: false`). Don't copy vendor files into `public/` or `src/`: the code-metrics hook scans them and lizard crashes on minified PDF.js. A deployment that needs an outside asset sets `UI_CSP_POLICY`.
+- The web pages have a strict Content-Security-Policy (`UI_CSP_POLICY`, filled in by `ui/frontend/render-nginx-conf.sh`): scripts and workers from the site only, plus Google Analytics. Never load a script, font or style from a CDN; bundle it (fonts come from `@fontsource`), or serve it from the site as `ui/frontend/scripts/copy-pdfjs.js` does for PDF.js (`/pdfjs/<version>/`, copied into `build/` by `postbuild` and served from `node_modules` by the development server, `scripts/dev-server.js`; `useWasm: false`). Don't copy vendor files into `public/` or `src/`: the code-metrics hook scans them and lizard crashes on minified PDF.js. A deployment that needs an outside asset sets `UI_CSP_POLICY`.
 - Qdrant runs on the host in production (systemd), not in Docker — connection is via `host.docker.internal:6333`.

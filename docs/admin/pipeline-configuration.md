@@ -126,8 +126,9 @@ To use a model, list its key in the data source's `dense_models` before the firs
 | `max_tokens` | int | Maximum output tokens |
 | `price_per_million` | object | Optional. US dollars per million tokens, `{"input": 0.8, "output": 3.2}`. Used to price the model's calls instead of Evidence Lab's built-in table (`ui/backend/utils/llm_costs.py`), so you can set the prices of your region or contract. |
 | `electricity_mix_zone` | string | Optional. Where the model runs, for its [estimated footprint](system-monitoring.md#environmental-footprint): an EcoLogits zone code, usually a country's three-letter ISO code (`"IRL"` for Ireland, `"DEU"` for Germany), or `"WOR"` for the world average. Without it, EcoLogits assumes the provider's own default, which is the USA for Anthropic, OpenAI and Google. An unknown code stops the api at start-up. |
-| `ecologits` | object | Optional. The EcoLogits model to estimate this model's footprint as, `{"provider": "anthropic", "model": "claude-haiku-4-5"}`, instead of Evidence Lab's built-in table (`ui/backend/utils/llm_footprint.py`). When it is a different model rather than the same one under another name, add `"assumption"`: a sentence saying why, which the LLM Usage tab shows with an **Assumed** badge. A model EcoLogits doesn't know stops the api at start-up. |
+| `ecologits` | object | Optional. The EcoLogits model to estimate this model's footprint as, `{"provider": "anthropic", "model": "claude-haiku-4-5"}`, instead of Evidence Lab's built-in table (`ui/backend/utils/llm_footprint.py`). `provider` is EcoLogits' name for whoever serves the model: `anthropic`, `cohere`, `google_genai`, `huggingface_hub`, `mistralai` or `openai`. `model` is the model's name in EcoLogits' list for that provider. When it is a different model rather than the same one under another name, add `"assumption"`: a sentence saying why, which the LLM Usage tab shows with an **Assumed** badge. A provider or model EcoLogits doesn't know stops the api at start-up. EcoLogits removes old models from its list from time to time, so check this setting when you upgrade. |
 | `supports_temperature` | bool | Optional. `false` for a model that refuses a temperature (on Bedrock, Claude Sonnet 5.5 answers "`temperature` is deprecated for this model"): it is then called without one, and the **Response variability** setting doesn't apply to it. Default: `true`. |
+| `supports_forced_tool_choice` | bool | Optional. `false` for a model that refuses a request naming the tool it must call (Claude Sonnet 5.5 and Claude Opus 5.5 answer "`tool_choice: type "tool" and "any" are not supported for this model`"). The Assistant and the Brief writer ask for their search plans and citation checks as a tool call, which is a reply in a fixed shape that Evidence Lab can read. They tell such a model to make that call without forcing it, and send a reply that lacks the call back to the model to correct. Without this setting the Assistant and the Brief writer fail with that error. Default: `true`. |
 
 Every model a group can choose in Group Settings > LLMs, and every model a combo names, needs a price when the [daily AI limit](system-monitoring.md#daily-ai-limit) is set: a `price_per_million`, or an entry in the built-in table.
 
@@ -253,6 +254,7 @@ How these entries work:
 - **One address for all Claude entries.** Every model with `"provider": "anthropic"` is sent to `ANTHROPIC_BASE_URL`. Without it, the calls go to Anthropic's own API, where the `-fast` deployment name does not exist. So a deployment uses either Foundry or Anthropic's API for these models, not both.
 - **The deployment name is the model.** A model that isn't deployed under that name fails with HTTP 404.
 - **Temperature.** Claude Haiku 5.5 and Claude Opus 5.5 refuse a temperature ("`temperature` is deprecated for this model"), so their entries set `"supports_temperature": false`, and the **Response variability** setting doesn't apply to them.
+- **Forced tool calls.** Claude Opus 5.5 refuses a request that names the tool it must call ("`tool_choice: type "tool" and "any" are not supported for this model`"), so its entry sets `"supports_forced_tool_choice": false`. Claude Haiku 4.5 and Claude Haiku 5.5 accept such a request.
 - **Spending.** The [daily AI limit](system-monitoring.md#daily-ai-limit) counts these calls at the prices above. A Haiku 5.5 call with a prompt over 100,000 tokens costs more than the entry's price, so the limit undercounts it. Azure itself sends budget alerts but does not stop calls.
 
 ---
@@ -333,9 +335,13 @@ Each datasource is a named entry under `datasources`. The key is a human-readabl
 | `data_subdir` | string | Directory name under `data/` (e.g., `"uneg"`). Also used as the internal identifier for collections. |
 | `field_mapping` | object | Maps your metadata fields to Evidence Lab's internal fields |
 | `example_queries` | string[] | Suggested queries shown on the homepage |
-| `default_filter_fields` | object | Filters shown in the search sidebar (field name → display label) |
+| `default_filter_fields` | object | Filters shown in the search sidebar (field name → display label). A brief's filters use the same fields, plus the taxonomy filters (see [Filters and settings](../using-evidence-lab/brief.md#filters-and-settings) in the Brief guide). If you remove a field that saved briefs use, those briefs show it as no longer available, and they can't be researched until it is removed from them. |
 | `metadata_panel_fields` | object | Fields shown in the document metadata panel |
 | `pipeline` | object | Processing pipeline configuration (see below) |
+
+#### Which data source a request uses when it names none
+
+Most requests name their data source. When one doesn't, such as an MCP or A2A client that leaves it out, Evidence Lab uses the deployment's only data source. With several data sources, set `DEFAULT_DATA_SOURCE` in `.env` to the `data_subdir` of the one to use (for example `DEFAULT_DATA_SOURCE=uneg`). Without it, such a request is refused with a 400 that lists the valid sources. The setting does not give anyone access: a signed-in user still needs a group that grants the source.
 
 #### Field Mapping
 
@@ -442,7 +448,7 @@ When a placeholder resolves to `null`, both it and its preceding flag are cleanl
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `max_tokens` | int | **Yes** | Maximum token count per chunk |
-| `min_substantive_size` | int | No (default: 100) | Minimum character count to keep a chunk |
+| `min_substantive_size` | int | No (default: 100) | Minimum number of characters a chunk needs to be kept. A shorter chunk is dropped unless it holds a list item, a heading, a caption or footnotes. The stock `config.json` sets 50. A change applies to documents processed after it |
 | `tokenizer` | string | **Yes** | Tokenizer model ID for counting tokens |
 
 #### Summarize

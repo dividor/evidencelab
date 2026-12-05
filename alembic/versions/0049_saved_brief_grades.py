@@ -29,15 +29,11 @@ def _repair(section, check):
 
 def upgrade():
     conn = op.get_bind()
-    ids = conn.scalars(
-        sa.text(
-            """
+    ids = conn.scalars(sa.text("""
         SELECT id FROM brief_citation_checks WHERE status = 'completed'
         AND summary_stats->>'claim_record_version' = '1'
         AND (summary_stats->'section_counts'->>'error')::integer > 0
-    """
-        )
-    ).all()
+    """)).all()
     for check_id in ids:
         _repair_check(conn, check_id)
 
@@ -52,12 +48,10 @@ def _repair_check(conn, check_id):
     from ui.backend.services.saved_brief_evaluation import section_status
 
     sections, stats = conn.execute(
-        sa.text(
-            """
+        sa.text("""
         SELECT section_results, summary_stats FROM brief_citation_checks
         WHERE id = :id FOR UPDATE
-    """
-        ),
+    """),
         {"id": check_id},
     ).one()
     changed = False
@@ -78,12 +72,10 @@ def _repair_check(conn, check_id):
         stats[key] = counts[key]
     stats.update(section_summary(sections))
     conn.execute(
-        sa.text(
-            """
+        sa.text("""
         UPDATE brief_citation_checks SET section_results = :sections, summary_stats = :stats
         WHERE id = :id
-    """
-        ).bindparams(
+    """).bindparams(
             sa.bindparam("sections", type_=JSONB),
             sa.bindparam("stats", type_=JSONB),
         ),

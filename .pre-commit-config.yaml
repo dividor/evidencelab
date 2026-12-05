@@ -1,13 +1,13 @@
 # Pre-commit hooks for code quality
 # See https://pre-commit.com for more information
 
-# Pin Python hooks to 3.11 (the project runtime per CLAUDE.md). Without
+# Pin Python hooks to 3.12 (the project runtime per CLAUDE.md). Without
 # this, pre-commit auto-selects whichever `python3` it finds on PATH first,
 # which on macOS dev machines is often the system 3.9 — and several hooks
 # (mypy, bandit) plus the codebase itself use PEP 604 union syntax that
 # only works on Python 3.10+.
 default_language_version:
-  python: python3.11
+  python: python3.12
 
 repos:
   # General file formatting
@@ -27,10 +27,10 @@ repos:
 
   # Python code formatting with Black
   - repo: https://github.com/psf/black
-    rev: 24.1.1
+    rev: 26.10.1
     hooks:
       - id: black
-        language_version: python3.11
+        language_version: python3.12
 
   # Import sorting
   - repo: https://github.com/pycqa/isort
@@ -78,21 +78,20 @@ repos:
         exclude: ^(tests/|alembic/|analysis/prototypes/|pipeline/integration/)
 
   # Dockerfile linting with Hadolint
-  # Ignored rules:
-  # - DL3007: Using latest for internal base images (evidencelab-ai-base)
-  # - DL3008/DL3013: Pin versions in apt/pip (handled by requirements.txt)
-  # - DL3015: --no-install-recommends (info level, minor)
-  # - DL3018: Pin versions in apk (info level)
+  # The same three ignored rules as CI's Hadolint steps (.github/workflows/ci.yml):
+  # - DL3008/DL3013: Pin versions in apt/pip (pip versions are pinned in
+  #   requirements.txt; apt takes Debian's current security fixes)
   # - DL3042: Avoid cache dir (handled differently)
-  # - DL3059: Multiple RUN (info level, build optimization)
   - repo: https://github.com/hadolint/hadolint
-    rev: v2.12.0
+    rev: v2.15.1
     hooks:
       - id: hadolint-docker
         # The upstream hook entry has no image tag, so it silently floats to
         # ghcr.io latest regardless of rev; pin the image to match rev.
-        entry: ghcr.io/hadolint/hadolint:v2.12.0 hadolint
-        args: ['--ignore', 'DL3007', '--ignore', 'DL3008', '--ignore', 'DL3013', '--ignore', 'DL3015', '--ignore', 'DL3018', '--ignore', 'DL3042', '--ignore', 'DL3059']
+        # Keep this the version CI's hadolint-action runs, so a commit that
+        # passes here passes CI (tests/unit/test_ci_scanners_block.py).
+        entry: ghcr.io/hadolint/hadolint:v2.15.1 hadolint
+        args: ['--ignore', 'DL3008', '--ignore', 'DL3013', '--ignore', 'DL3042']
 
   # Secret scanning with detect-secrets
   - repo: https://github.com/Yelp/detect-secrets

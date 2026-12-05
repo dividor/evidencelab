@@ -321,7 +321,7 @@ def _sample_documents(
 
 
 def _load_entries_and_labels(
-    payload: Dict[str, Any]
+    payload: Dict[str, Any],
 ) -> Tuple[List[Dict[str, Any]], Dict[int, str]]:
     toc_classified = payload.get("sys_toc_classified") or payload.get("toc_classified")
     if not isinstance(toc_classified, str) or not toc_classified.strip():

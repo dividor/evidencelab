@@ -51,7 +51,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Cache pip packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -213,9 +213,17 @@ jobs:
       # ----------------------------------------------------------------
       # Diagnostics on failure
       # ----------------------------------------------------------------
+      # The job log shows the last 200 lines of each service; the artifact
+      # below keeps every line, so a failure early in the run still shows
+      # its cause.
       - name: Dump service logs
         if: failure()
-        run: docker compose logs --tail=200
+        run: |
+          mkdir -p /tmp/demo-e2e-logs
+          for service in $(docker compose ps --all --services); do
+            docker compose logs --no-color "$service" > "/tmp/demo-e2e-logs/$service.log"
+          done
+          docker compose logs --tail=200
 
       - name: Upload service logs
         if: failure()

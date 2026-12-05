@@ -18,13 +18,9 @@ from ui.backend.auth.schemas import (
     VoiceProfileUpdate,
 )
 from ui.backend.routes.brief_central import _list_columns, _to_list_item
-from ui.backend.routes.brief_library import (
-    _copy_name,
-    _headings_json,
-    _template_read,
-    _voice_ids,
-)
+from ui.backend.routes.brief_library import _copy_name, _headings_json, _template_read
 from ui.backend.services.brief_sharing import owner_name
+from ui.backend.services.brief_voices import template_voice_ids
 
 pytestmark = pytest.mark.unit
 
@@ -260,10 +256,10 @@ class TestLibraryHelpers:
                 BriefTemplateHeading(title="B"),
             ]
         )
-        assert _voice_ids(headings, brief_voice) == {brief_voice, section_voice}
+        assert template_voice_ids(headings, brief_voice) == {brief_voice, section_voice}
 
     def test_voice_ids_empty_when_none_named(self):
-        assert _voice_ids([{"title": "A", "sub": False}], None) == set()
+        assert template_voice_ids([{"title": "A", "sub": False}], None) == set()
 
     def test_headings_are_stored_as_plain_json(self):
         voice = uuid.uuid4()

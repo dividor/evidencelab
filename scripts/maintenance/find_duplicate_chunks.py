@@ -5,6 +5,7 @@ Find duplicate chunks in both PostgreSQL and Qdrant for the same document.
 Checks for chunks that share the same sys_text content within a single doc_id.
 Also compares chunk counts between Postgres and Qdrant per document.
 """
+
 import argparse
 import os
 import sys
@@ -30,16 +31,14 @@ def find_postgres_duplicates(data_source: str, verbose: bool = False):
             print(f"Total chunks: {total:,}")
 
             # Find docs with duplicate chunk text
-            cur.execute(
-                f"""
+            cur.execute(f"""
                 SELECT doc_id, md5(sys_text), COUNT(*) AS cnt
                 FROM {table}
                 WHERE sys_text IS NOT NULL
                 GROUP BY doc_id, md5(sys_text)
                 HAVING COUNT(*) > 1
                 ORDER BY cnt DESC
-            """
-            )
+            """)
             dupes = cur.fetchall()
 
             if not dupes:

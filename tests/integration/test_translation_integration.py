@@ -1,14 +1,17 @@
-"""Integration tests for translation against the real translation service.
+"""Integration tests for translation against a real translation service.
 
 The unit tests in ``tests/unit/test_translation.py`` use a fake provider, so
-they cannot catch real-service constraints — most importantly its hard
-5000-character per-request cap, which silently broke AI-summary translation
-(the bare except in ``translate_text`` returned the original English with a
-200). These tests exercise the real service end-to-end, including an
-AI-summary-sized text, so a regression in the chunked-translation path or a
-service behaviour change is caught in CI rather than by users.
+they cannot catch real-service constraints, such as Google's hard
+5000-character cap on one request, or a provider dropping the citation and
+paragraph markers. These tests send real text, including an AI-summary-sized
+text that must be split into pieces, to whichever provider
+``TRANSLATION_PROVIDER`` selects. A provider failure raises
+``TranslationFailedError``, so it fails the test instead of passing the
+English text back as the translation.
 
-Requires outbound network access (runs in the integration job / Docker stack).
+CI runs them with ``TRANSLATION_PROVIDER=llm`` on the project's Azure Foundry
+(see the integration job in ``.github/workflows/ci.yml``). Requires outbound
+network access and that provider's credentials.
 """
 
 import pytest
@@ -39,16 +42,17 @@ async def test_search_chunk_sized_text_translates():
 async def test_ai_summary_sized_text_translates_beyond_5000_chars():
     """An AI-summary-sized text (over the 5000-char cap) fully translates.
 
-    This is the exact case that used to fail: GoogleTranslator rejects
-    requests of 5000+ characters, and the failure was silently swallowed,
-    returning the original English text.
+    This is the case that once failed: Google rejects requests of 5000+
+    characters, and the error was swallowed, returning the original English
+    text. The text is split into pieces under the cap, and every piece must
+    come back translated.
     """
     long_text = "## Key findings\n\n" + _PARAGRAPH * 26
     assert len(long_text) > 5000  # sanity: must exercise the chunked path
 
     out = await translate_text(long_text, "fr", "en")
 
-    # Actually translated — not the silently-returned original.
+    # Actually translated, not the original English.
     assert out != long_text
     assert "évaluation" in out.lower() or "scolarisation" in out.lower()
     # Citations and paragraph structure survive chunking and restore.

@@ -15,17 +15,14 @@ depends_on = None
 
 def upgrade() -> None:
     # Account lockout columns on the users table
-    op.execute(
-        """
+    op.execute("""
         ALTER TABLE users
         ADD COLUMN IF NOT EXISTS failed_login_attempts INTEGER NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ
-        """
-    )
+        """)
 
     # Audit log — immutable, append-only table for security events
-    op.execute(
-        """
+    op.execute("""
         CREATE TABLE IF NOT EXISTS audit_log (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             timestamp TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -35,8 +32,7 @@ def upgrade() -> None:
             ip_address VARCHAR(45),
             details JSONB
         )
-        """
-    )
+        """)
     op.execute(
         "CREATE INDEX IF NOT EXISTS ix_audit_log_timestamp " "ON audit_log(timestamp)"
     )

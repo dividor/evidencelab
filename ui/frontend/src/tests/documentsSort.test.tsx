@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
@@ -5,17 +6,17 @@ import axios from 'axios';
 import { Documents } from '../components/Documents';
 import { useDocumentsReload } from '../components/documents/documentsUtils';
 
-// jest.mock calls are hoisted above the imports by babel-jest.
-jest.mock('react-markdown', () => {
-  const React = jest.requireActual('react');
+// Vitest moves vi.mock calls above the imports.
+vi.mock('react-markdown', async () => {
+  const React = await vi.importActual<typeof import('react')>('react');
   return {
     __esModule: true,
     default: ({ children }: { children: React.ReactNode }) =>
       React.createElement('div', null, children),
   };
 });
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
 const SORT_BY_YEAR = 'Sort by year';
 const OLDER_REPORT = 'Older report';
@@ -75,7 +76,7 @@ describe('useDocumentsReload', () => {
   const filters: Record<string, string> = {};
 
   test('refetches when the sort field or direction changes', () => {
-    const load = jest.fn();
+    const load = vi.fn();
     const { rerender } = renderHook(
       ({ field, dir }: { field: string; dir: 'asc' | 'desc' }) =>
         useDocumentsReload(1, null, filters, load, 10, field, dir),
@@ -91,9 +92,9 @@ describe('useDocumentsReload', () => {
   test('does not refetch when the loader identity changes but inputs do not', () => {
     const { rerender } = renderHook(
       ({ load }: { load: () => void }) => useDocumentsReload(1, null, filters, load, 10, 'title', 'asc'),
-      { initialProps: { load: jest.fn() } },
+      { initialProps: { load: vi.fn() } },
     );
-    const second = jest.fn();
+    const second = vi.fn();
     rerender({ load: second });
     expect(second).not.toHaveBeenCalled();
   });

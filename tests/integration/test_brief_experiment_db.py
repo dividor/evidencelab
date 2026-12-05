@@ -296,16 +296,14 @@ async def test_missing_draft_migration_updates_only_unwritten_brief_results_and_
                 ids,
             )
             await conn.execute(
-                text(
-                    """
+                text("""
                 INSERT INTO test_results VALUES
                 (:run,'fail',0,jsonb_build_object('capability','brief','written',false),
                     '[{"type":"brief_length"}]',NULL),
                 (:run,'fail',0.5,jsonb_build_object('capability','brief','written',true,
                     'summary','A draft'),'[]',NULL),
                 (:run,'pass',1,jsonb_build_object('capability','search'),'[]',NULL)
-            """
-                ),
+            """),
                 ids,
             )
 

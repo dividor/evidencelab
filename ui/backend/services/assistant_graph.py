@@ -22,6 +22,7 @@ from ui.backend.services.brief_section_prompt import (
     brief_introduction_headings,
     brief_section_prompt_default,
 )
+from ui.backend.services.brief_sources import PreparedSourceFilters
 from ui.backend.services.search import map_field_to_storage, search_chunks
 
 logger = logging.getLogger(__name__)
@@ -95,8 +96,11 @@ class SearchTracker:
         reranker_model: Optional[str] = None,
         search_settings: Optional[Dict[str, Any]] = None,
         prior_sources: Optional[List[Dict[str, Any]]] = None,
+        source_filters: Optional[PreparedSourceFilters] = None,
     ):
         self.data_source = data_source
+        # A Brief's sources: every search is limited to them (see brief_sources).
+        self.source_filters = source_filters
         self.reranker_model = reranker_model
         self.search_settings = search_settings or {}
         self.per_query: List[Dict[str, Any]] = []
@@ -306,11 +310,30 @@ class SearchTracker:
             if meta.get("map_country"):
                 r["country"] = meta["map_country"]
 
+    def _query_narrowing(self, query: str) -> Dict[str, Any]:
+        """Filters for metadata values the query names (field boost), minus the
+        fields a Brief's sources already decide: the user's choice wins there."""
+        if not self._field_boost_enabled or not any(
+            w >= 1 for w in (self._field_boost_fields or {}).values()
+        ):
+            return {}
+        from ui.backend.services.search_models import exclusive_candidate_filters
+
+        narrowing = exclusive_candidate_filters(
+            query, self._field_boost_fields, self._resolve_known_values()
+        )
+        chosen = self.source_filters.fields if self.source_filters else frozenset()
+        return {k: v for k, v in (narrowing or {}).items() if k not in chosen}
+
     def search(self, query: str) -> List[Dict[str, Any]]:
         """Search the configured collection and keep stable result numbers."""
         kwargs = self._build_search_kwargs()
 
-        def candidates(filters=None):
+        # A Brief's sources limit every search, including the narrowed one below.
+        base = dict(self.source_filters.filters) if self.source_filters else {}
+
+        def candidates(extra=None):
+            filters = {**base, **(extra or {})}
             return search_chunks(
                 query=query,
                 limit=self.RESULTS_PER_SEARCH,
@@ -322,20 +345,10 @@ class SearchTracker:
             )
 
         points = candidates()
-        filters = {}
-        if self._field_boost_enabled and any(
-            w >= 1 for w in (self._field_boost_fields or {}).values()
-        ):
-            from ui.backend.services.search_models import exclusive_candidate_filters
-
-            filters = exclusive_candidate_filters(
-                query, self._field_boost_fields, self._resolve_known_values()
-            )
-            if filters:
-                # Include metadata matches in the ranked pool alongside matches in titles or text.
-                points = list(
-                    {p.id: p for p in [*candidates(filters), *points]}.values()
-                )
+        filters = self._query_narrowing(query)
+        if filters:
+            # Include metadata matches in the ranked pool alongside matches in titles or text.
+            points = list({p.id: p for p in [*candidates(filters), *points]}.values())
         points = self._apply_field_boost(points, query)
         if kwargs.get("wide_search"):
             points = _spread_across_documents(points, self.RESULTS_PER_SEARCH)
@@ -435,13 +448,18 @@ def build_research_agent(
     check_citations: bool = True,
     citation_llm=None,
     brief_rules: BriefRules = ALL_ON,
+    source_filters: Optional[PreparedSourceFilters] = None,
+    force_tool_choice: bool = True,
+    citation_force_tool_choice: bool = True,
 ) -> tuple:
     """Build the same evidence workflow with the selected research budget."""
     default_searches, default_per_stream = assistant_search_defaults(deep_research)
     settings = assistant_settings or AssistantSettings()
     searches, per_stream = settings.search_limits(deep_research)
     max_queries = searches if searches is not None else default_searches
-    tracker = SearchTracker(data_source, reranker_model, search_settings, prior_sources)
+    tracker = SearchTracker(
+        data_source, reranker_model, search_settings, prior_sources, source_filters
+    )
     template = assistant_prompt_templates.get_template("assistant_research_planner.j2")
     planner = template.render(
         deep_research=deep_research,
@@ -500,5 +518,7 @@ def build_research_agent(
         check_citations=check_citations,
         citation_llm=citation_llm,
         brief_rules=brief_rules,
+        force_tool_choice=force_tool_choice,
+        citation_force_tool_choice=citation_force_tool_choice,
     )
     return agent, tracker, max_queries

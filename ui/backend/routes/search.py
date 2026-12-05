@@ -1,7 +1,7 @@
 import asyncio
 import os
 import time
-from typing import Annotated, Any, Dict, List, Optional, Union
+from typing import Annotated, Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -13,6 +13,7 @@ from pipeline.db import (
     get_taxonomy_filter_fields,
     resolve_data_source,
 )
+from pipeline.db.moderation import exclude_hidden
 from pipeline.utilities.text_cleaning import clean_text
 from ui.backend.auth.optional_user import optional_session, resolve_optional_user
 from ui.backend.routes.highlight import infer_paragraphs_from_bboxes
@@ -45,9 +46,10 @@ from ui.backend.utils.filter_helpers import (
     build_needed_fields,
     collect_range_bounds,
     expand_multivalue_filters,
+    filter_match,
     normalize_language_filter,
+    parse_filter_values,
     resolve_storage_field,
-    split_filter_values,
 )
 
 RATE_LIMIT_SEARCH, RATE_LIMIT_DEFAULT, RATE_LIMIT_AI = get_rate_limits()
@@ -376,30 +378,20 @@ def _search_result_metadata(document: Dict[str, Any]) -> Dict[str, Any]:
     return metadata
 
 
-def _filter_match(value: Any) -> Union[qmodels.MatchAny, qmodels.MatchValue]:
-    """Qdrant match for a filter value: ``MatchAny`` when the value is a list or
-    a comma-joined multi-select (values OR within a field), else ``MatchValue``.
-    """
-    if isinstance(value, (list, tuple, set)):
-        return qmodels.MatchAny(any=[str(item) for item in value])
-    multi_values = split_filter_values(value)
-    if multi_values:
-        return qmodels.MatchAny(any=multi_values)
-    return qmodels.MatchValue(value=value)
-
-
 def _build_facet_filter(core_filters: Dict[str, Any], data_source: Optional[str]):
     """Build a Qdrant filter from core filter fields for restricting facet counts."""
     facet_conditions: List[qmodels.Condition] = []
 
     for core_field, value in core_filters.items():
-        if not value or core_field.endswith("_min") or core_field.endswith("_max"):
+        if core_field.endswith("_min") or core_field.endswith("_max"):
+            continue
+        if not parse_filter_values(value):
             continue
         storage_field = resolve_storage_field(core_field, data_source)
-        if core_field == "published_year" and not isinstance(value, (list, tuple, set)):
-            value = str(value)
+        if core_field == "published_year":
+            value = [str(year) for year in parse_filter_values(value)]
         facet_conditions.append(
-            qmodels.FieldCondition(key=storage_field, match=_filter_match(value))
+            qmodels.FieldCondition(key=storage_field, match=filter_match(value))
         )
 
     for sf, bounds in collect_range_bounds(core_filters, data_source).items():
@@ -473,37 +465,14 @@ def perform_title_search(
         raise server_error(e, "Title Search failed", logger) from e
 
 
-# Above this many comma-separated parts a title filter is matched part by part
-# only, instead of trying every contiguous run of parts.
-_MAX_TITLE_PARTS = 50
-
-
-def _title_candidates(title_filter: str) -> List[str]:
-    """Exact-title candidates encoded in a comma-joined title filter.
-
-    The UI joins multi-select filter values with commas, but display titles
-    themselves often contain commas (``"…, 2016-2021"``), so the filter cannot
-    simply be split. Every contiguous run of the comma-split parts is rejoined
-    (with and without the space after the comma) and offered as a candidate, so
-    both ``"Title A,Title B"`` and a single ``"Region, 2016-2020"`` resolve to
-    the titles the user picked.
-    """
-    parts = [part.strip() for part in title_filter.split(",") if part.strip()]
-    candidates = {title_filter.strip(), *parts}
-    if len(parts) <= _MAX_TITLE_PARTS:
-        for start in range(len(parts)):
-            for end in range(start + 2, len(parts) + 1):
-                candidates.add(", ".join(parts[start:end]))
-                candidates.add(",".join(parts[start:end]))
-    return sorted(candidate for candidate in candidates if candidate)
-
-
-def _resolve_title_doc_ids(pg, title_filter: str) -> List[str]:
-    """doc_ids for a title filter: exact display titles (one or several, as
-    picked in the UI) unioned with the partial substring match of the raw value
-    that API callers rely on."""
-    doc_ids = set(pg.fetch_doc_ids_by_exact_titles(_title_candidates(title_filter)))
-    doc_ids.update(pg.fetch_doc_ids_by_title(title_filter))
+def _resolve_title_doc_ids(pg, title_filter: Any) -> List[str]:
+    """doc_ids for a title filter: the exact display titles selected (one or
+    several; a comma inside a title arrives as ``\\,``), unioned with the
+    partial match of each title that API callers rely on."""
+    titles = parse_filter_values(title_filter)
+    doc_ids = set(pg.fetch_doc_ids_by_exact_titles(titles))
+    for title in titles:
+        doc_ids.update(pg.fetch_doc_ids_by_title(title))
     return sorted(doc_ids)
 
 
@@ -529,7 +498,7 @@ def _handle_title_filter(
             results=[],
             total=0,
             query=q,
-            filters={"title": [title_filter]},
+            filters={"title": [str(t) for t in parse_filter_values(title_filter)]},
         )
     core_filters.pop("title", None)
     intersect_doc_id_filter(core_filters, title_doc_ids)
@@ -539,16 +508,13 @@ def _handle_title_filter(
 def _build_filters_response(
     core_filters: Dict[str, Any], title_filter: Optional[str]
 ) -> Dict[str, List[str]]:
-    filters_response: Dict[str, List[str]] = {}
-    for key, value in core_filters.items():
-        if value is None:
-            filters_response[key] = []
-        elif isinstance(value, list):
-            filters_response[key] = [str(item) for item in value]
-        else:
-            filters_response[key] = [value]
+    """The applied filters as display values: one list of values per field."""
+    filters_response: Dict[str, List[str]] = {
+        key: [str(item) for item in parse_filter_values(value)]
+        for key, value in core_filters.items()
+    }
     if title_filter:
-        filters_response["title"] = [title_filter]
+        filters_response["title"] = [str(t) for t in parse_filter_values(title_filter)]
     return filters_response
 
 
@@ -892,7 +858,7 @@ def _build_metadata_filter_condition(
     it is resolved to a doc_id constraint by ``_handle_title_filter``.
     """
     return qmodels.Filter(
-        must=[qmodels.FieldCondition(key=storage_field, match=_filter_match(value))]
+        must=[qmodels.FieldCondition(key=storage_field, match=filter_match(value))]
     )
 
 
@@ -920,7 +886,7 @@ def _build_docsearch_filters(
     allowed_ids = set(indexed_doc_ids)
     doc_id_constraint = core_filters.pop("doc_id", None)
     if doc_id_constraint is not None:
-        requested = {i for i in str(doc_id_constraint).split(",") if i}
+        requested = {str(i) for i in parse_filter_values(doc_id_constraint)}
         allowed_ids &= requested
 
     for core_field, value in core_filters.items():
@@ -978,7 +944,43 @@ def _format_document_result(
     )
 
 
-DOCSEARCH_DEFAULT_LIMIT = 50000
+def _docsearch_max_results() -> int:
+    """DOCSEARCH_MAX_RESULTS: the most documents one document search returns,
+    and how many it returns when the request doesn't say. The Heatmapper asks
+    for every matching document, so it must cover the largest library."""
+    raw = os.environ.get("DOCSEARCH_MAX_RESULTS", "50000")
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(
+            f"DOCSEARCH_MAX_RESULTS must be a whole number of documents, not {raw!r}"
+        ) from None
+    if value < 1:
+        raise ValueError(f"DOCSEARCH_MAX_RESULTS must be at least 1, not {value}")
+    return value
+
+
+DOCSEARCH_DEFAULT_LIMIT = _docsearch_max_results()
+
+
+def count_matching_documents(*, core_filters, source, db, pg) -> Tuple[int, int]:
+    """Searchable documents matching ``core_filters``, and how many there are in
+    all, using the same filters as /docsearch. Hidden documents don't count."""
+    indexed_doc_ids = _get_indexed_doc_ids(pg, source)
+    if not indexed_doc_ids:
+        return 0, 0
+
+    def count(filters: Dict[str, Any]) -> int:
+        combined = _build_docsearch_filters("", filters, indexed_doc_ids, db)
+        return db.client.count(
+            collection_name=db.documents_collection,
+            count_filter=exclude_hidden(combined),
+            exact=True,
+        ).count
+
+    filters = dict(core_filters)
+    resolve_docsearch_filters(filters, db, pg, source)
+    return count(filters), count({})
 
 
 def find_document_points(*, q, limit, core_filters, source, db, pg):
@@ -1010,7 +1012,12 @@ async def docsearch(
         "",
         description="Search query for document title/summary (empty for filter-only)",
     ),
-    limit: int = Query(DOCSEARCH_DEFAULT_LIMIT, description="Maximum results"),
+    limit: int = Query(
+        DOCSEARCH_DEFAULT_LIMIT,
+        ge=1,
+        le=DOCSEARCH_DEFAULT_LIMIT,
+        description="Maximum results, at most DOCSEARCH_MAX_RESULTS",
+    ),
     # Core field names (mapped to source fields internally)
     organization: Optional[str] = Query(None, description="Filter by organization"),
     title: Optional[str] = Query(None, description="Filter by title (partial match)"),
@@ -1094,19 +1101,33 @@ async def search_facet_values_endpoint(
     Used for server-side filtering in the facet UI.
     """
     try:
-        source = resolve_data_source(data_source)
-
-        # Use simple dense search (or native Facet API) to find values
-        results = search_facet_values(
-            field=field,
-            query=q,
-            limit=limit,
-            dense_weight=dense_weight,
-            data_source=source,
+        # The Qdrant client is synchronous; inline it would hold the event loop.
+        return await run_in_threadpool(
+            _facet_values_sync, field, q, limit, dense_weight, data_source
         )
-        return results
     except Exception as e:
         raise server_error(e, "Facet search error", logger) from e
+
+
+def _facet_values_sync(
+    field: str,
+    q: str,
+    limit: int,
+    dense_weight: Optional[float],
+    data_source: Optional[str],
+) -> List[Dict[str, Any]]:
+    """Blocking body of :func:`search_facet_values_endpoint`; runs in a worker
+    thread. get_db_for_source checks that the data source is configured and
+    that the user may use it."""
+    source = resolve_data_source(data_source)
+    return search_facet_values(
+        field=field,
+        query=q,
+        limit=limit,
+        dense_weight=dense_weight,
+        db=get_db_for_source(source),
+        data_source=source,
+    )
 
 
 def read_filter_facets(*, source, db, pg, fields, core_filters) -> Facets:
@@ -1139,6 +1160,10 @@ async def get_facets(
     q: Optional[str] = Query(
         None, description="Search query to filter facets by search results"
     ),
+    count_documents: bool = Query(
+        False,
+        description="Also count the searchable documents matching these filters",
+    ),
 ):
     """
     Get facet counts for all filterable fields.
@@ -1164,6 +1189,7 @@ async def get_facets(
             language,
         )
         add_dynamic_filters(core_filters, request.query_params, source)
+        selected = {k: v for k, v in core_filters.items() if v is not None}
         # Country/theme/… payloads may be "; "-joined; match the joined values too.
         await run_in_threadpool(
             expand_multivalue_filters,
@@ -1173,7 +1199,7 @@ async def get_facets(
         )
         title_filter = core_filters.get("title")
         if title_filter and q:
-            title_doc_ids = pg.fetch_doc_ids_by_title(title_filter)
+            title_doc_ids = _resolve_title_doc_ids(pg, title_filter)
             if not title_doc_ids:
                 return Facets(
                     facets={},
@@ -1214,7 +1240,7 @@ async def get_facets(
             )
 
         build_needed_fields(filter_fields_config, source)
-        return await run_in_threadpool(
+        facets = await run_in_threadpool(
             read_filter_facets,
             source=source,
             db=db,
@@ -1222,6 +1248,15 @@ async def get_facets(
             fields=filter_fields_config,
             core_filters=core_filters,
         )
+        if count_documents:
+            facets.matching_documents, facets.total_documents = await run_in_threadpool(
+                count_matching_documents,
+                core_filters=selected,
+                source=source,
+                db=db,
+                pg=pg,
+            )
+        return facets
 
     except ValueError as e:
         logger.error(f"Facets validation error: {e}")

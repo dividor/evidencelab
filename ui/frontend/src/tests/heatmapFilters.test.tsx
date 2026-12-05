@@ -1,17 +1,21 @@
+import type { MockInstance } from 'vitest';
 import React from 'react';
 import axios from 'axios';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { HeatmapTabContent } from '../components/app/HeatmapTabContent';
 import { Facets } from '../types/api';
+import { splitFilterValues } from '../utils/filterValues';
 
 // The real FiltersPanel is rendered here: these tests exercise the side
 // filters (checkboxes, "Clear filters") that feed the heatmap's cell requests.
-jest.mock('../components/SearchResultsList', () => ({
+vi.mock('../components/SearchResultsList', () => ({
   SearchResultsList: () => <div>Search Results</div>,
 }));
 
 const GENERATE_HEATMAP = 'Generate Heatmap';
+const SDG1_LABEL = 'SDG1 - No Poverty';
+const GIRLS_EDUCATION = 'girls education';
 const TUNE_QUERY = /Tune your heatmap using a search query/;
 const GRID_QUERY_PLACEHOLDER = 'Add a search query to filter the results for your heatmap ...';
 
@@ -43,7 +47,7 @@ const baseProps = {
   facetsDataSource: 'wfp',
   filtersExpanded: true,
   onToggleFiltersExpanded: noop,
-  onClearFilters: jest.fn(),
+  onClearFilters: vi.fn(),
   facets: buildFacets(),
   filters: {},
   selectedFilters: {},
@@ -111,7 +115,7 @@ const baseProps = {
   onLanguageChange: noop,
 };
 
-const cellRequestParams = (getSpy: jest.SpyInstance) =>
+const cellRequestParams = (getSpy: MockInstance) =>
   getSpy.mock.calls
     .map(([url]) => String(url))
     .filter((url) => /\/(doc)?search\?/.test(url))
@@ -153,8 +157,8 @@ describe('Heatmap side filters', () => {
   });
 
   test('a side-panel selection is sent with every cell request and "Clear filters" removes it', async () => {
-    const getSpy = jest.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const getSpy = vi.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
@@ -194,16 +198,16 @@ describe('Heatmap side filters', () => {
     // Run 2 (filter only): scores 0.5/0.4 → nothing above 0.74 → empty cells.
     // Run 3 (new query): same scores → cutoff recomputed (0.48) → one document.
     let scores = [0.9, 0.5, 0.1];
-    const getSpy = jest.spyOn(axios, 'get').mockImplementation((url) =>
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) =>
       /\/search\?/.test(String(url))
         ? Promise.resolve(resultsWithScores(scores))
         : Promise.resolve({ data: [] })
     );
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       const { container } = render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
-      setGridQuery('girls education');
+      setGridQuery(GIRLS_EDUCATION);
 
       fireEvent.click(screen.getByRole('button', { name: GENERATE_HEATMAP }));
       await waitFor(() => expect(cellTexts(container)).toEqual(['1', '1']));
@@ -226,16 +230,16 @@ describe('Heatmap side filters', () => {
   });
 
   test('the sensitivity moved by hand is kept for a filter-only re-run', async () => {
-    const getSpy = jest.spyOn(axios, 'get').mockImplementation((url) =>
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) =>
       /\/search\?/.test(String(url))
         ? Promise.resolve(resultsWithScores([0.9, 0.5, 0.1]))
         : Promise.resolve({ data: [] })
     );
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       const { container } = render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
-      setGridQuery('girls education');
+      setGridQuery(GIRLS_EDUCATION);
       fireEvent.click(screen.getByRole('button', { name: GENERATE_HEATMAP }));
       await waitFor(() => expect(cellTexts(container)).toEqual(['1', '1']));
 
@@ -260,14 +264,14 @@ describe('Heatmap side filters', () => {
     // Regression: the modal listed SDGs by their clean name while the axis and
     // the selection used the raw "sdg1 - SDG1 - …" value, so ticking a goal
     // appended a name that never matched and every column stayed.
-    const getSpy = jest.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const getSpy = vi.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
       fireEvent.change(screen.getByLabelText('Rows'), { target: { value: 'region' } });
       fireEvent.change(screen.getByLabelText('Columns'), { target: { value: 'tag_sdg' } });
-      await waitFor(() => expect(screen.getAllByText('SDG1 - No Poverty').length).toBeGreaterThan(0));
+      await waitFor(() => expect(screen.getAllByText(SDG1_LABEL).length).toBeGreaterThan(0));
 
       fireEvent.click(screen.getByRole('button', { name: 'Filter United Nations Sustainable Development Goals' }));
       // Everything starts selected; clear, then keep a single goal.
@@ -307,7 +311,7 @@ describe('Heatmap cell request failures', () => {
   test('a rate-limited cell is retried after Retry-After and loads without an error', async () => {
     // One 429 per cell (two cells), then success: the grid completes cleanly.
     const limitedUrls = new Set<string>();
-    const getSpy = jest.spyOn(axios, 'get').mockImplementation((url) => {
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) => {
       const key = String(url);
       if (!/\/(doc)?search\?/.test(key)) return Promise.resolve({ data: [] });
       if (!limitedUrls.has(key)) {
@@ -316,11 +320,11 @@ describe('Heatmap cell request failures', () => {
       }
       return Promise.resolve(resultsWithScores([0.9, 0.5]));
     });
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     try {
       const { container } = render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
-      setGridQuery('girls education');
+      setGridQuery(GIRLS_EDUCATION);
       fireEvent.click(screen.getByRole('button', { name: GENERATE_HEATMAP }));
       await waitFor(() => expect(cellTexts(container)).toEqual(['1', '1']));
       await waitFor(() => expect(screen.getByRole('button', { name: GENERATE_HEATMAP })).toBeEnabled());
@@ -334,13 +338,13 @@ describe('Heatmap cell request failures', () => {
   });
 
   test('a server error is not retried and the message says how many cells failed', async () => {
-    const getSpy = jest.spyOn(axios, 'get').mockImplementation((url) =>
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) =>
       /\/(doc)?search\?/.test(String(url))
         ? Promise.reject(axiosFailure(500))
         : Promise.resolve({ data: [] })
     );
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
-    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
@@ -357,13 +361,13 @@ describe('Heatmap cell request failures', () => {
   });
 
   test('cells that stay rate limited report the rate limit', async () => {
-    const getSpy = jest.spyOn(axios, 'get').mockImplementation((url) =>
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) =>
       /\/(doc)?search\?/.test(String(url))
         ? Promise.reject(axiosFailure(429, { 'retry-after': '0' }))
         : Promise.resolve({ data: [] })
     );
-    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({ data: {} });
-    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       render(<HeatmapTabContent {...baseProps} />);
       await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
@@ -377,6 +381,101 @@ describe('Heatmap cell request failures', () => {
       getSpy.mockRestore();
       postSpy.mockRestore();
       errorSpy.mockRestore();
+    }
+  });
+});
+
+// Regression: names with commas (SDG9, SDG16, "Congo, Dem. Rep.") were sent raw,
+// and the API split them on the comma, so their cells and filters matched nothing.
+describe('Heatmap values that contain commas', () => {
+  const SDG16 = 'SDG16 - Peace, Justice and Strong Institutions';
+  const SDG16_SENT = 'SDG16 - Peace\\, Justice and Strong Institutions';
+  const CONGO = 'Congo, Dem. Rep.';
+
+  const commaFacets = (): Facets => {
+    const facets = buildFacets();
+    return {
+      ...facets,
+      facets: {
+        ...facets.facets,
+        tag_sdg: [{ value: SDG16, count: 2 }, { value: SDG1_LABEL, count: 3 }],
+        country: [{ value: CONGO, count: 4 }, { value: 'Kenya', count: 2 }],
+      },
+    };
+  };
+
+  const mockRequests = () => ({
+    getSpy: vi.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } }),
+    postSpy: vi.spyOn(axios, 'post').mockResolvedValue({ data: {} }),
+  });
+
+  test('a column value with a comma is sent whole, escaped, in its cell requests', async () => {
+    window.history.replaceState(null, '', '/heatmap?hm_row=document_type&hm_col=tag_sdg');
+    const { getSpy, postSpy } = mockRequests();
+    try {
+      render(<HeatmapTabContent {...baseProps} facets={commaFacets()} />);
+      const generate = screen.getByRole('button', { name: GENERATE_HEATMAP });
+      await waitFor(() => expect(generate).toBeEnabled());
+      fireEvent.click(generate);
+      await waitFor(() =>
+        expect(cellRequestParams(getSpy).map((p) => p.get('tag_sdg'))).toContain(SDG16_SENT)
+      );
+      const sent = cellRequestParams(getSpy).map((p) => p.getAll('tag_sdg'));
+      expect(sent).toContainEqual([SDG16_SENT]);
+      expect(sent).toContainEqual([SDG1_LABEL]);
+    } finally {
+      getSpy.mockRestore();
+      postSpy.mockRestore();
+    }
+  });
+
+  test('side-panel values with commas are sent escaped and kept in the link', async () => {
+    window.history.replaceState(null, '', '/heatmap');
+    const { getSpy, postSpy } = mockRequests();
+    try {
+      render(<HeatmapTabContent {...baseProps} facets={commaFacets()} />);
+      await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
+      openCountryFilter();
+      fireEvent.click(screen.getByLabelText(/Congo, Dem\. Rep\./));
+      fireEvent.click(screen.getByLabelText(/Kenya/));
+
+      fireEvent.click(screen.getByRole('button', { name: GENERATE_HEATMAP }));
+      await waitFor(() => expect(cellRequestParams(getSpy).length).toBeGreaterThan(0));
+      for (const params of cellRequestParams(getSpy)) {
+        expect(splitFilterValues(params.get('country')).sort()).toEqual([CONGO, 'Kenya']);
+        expect(params.get('country')).toContain('Congo\\, Dem. Rep.');
+      }
+      const linkCountry = new URLSearchParams(window.location.search).get('country');
+      expect(splitFilterValues(linkCountry).sort()).toEqual([CONGO, 'Kenya']);
+    } finally {
+      getSpy.mockRestore();
+      postSpy.mockRestore();
+    }
+  });
+
+  test('a shared link with an escaped value restores that selection', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      `/heatmap?country=${encodeURIComponent('Congo\\, Dem. Rep.')}`
+    );
+    const { getSpy, postSpy } = mockRequests();
+    try {
+      render(<HeatmapTabContent {...baseProps} facets={commaFacets()} />);
+      await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
+      openCountryFilter();
+      await waitFor(() =>
+        expect(
+          (screen.getByRole('checkbox', { name: /Congo, Dem\. Rep\./ }) as HTMLInputElement).checked
+        ).toBe(true)
+      );
+      expect((screen.getByRole('checkbox', { name: /Kenya/ }) as HTMLInputElement).checked).toBe(false);
+      // One chip for the whole name, not one per comma-separated piece.
+      expect(screen.getAllByRole('button', { name: /^Remove .* filter$/ })).toHaveLength(1);
+      expect(screen.getByRole('button', { name: `Remove ${CONGO} filter` })).toBeInTheDocument();
+    } finally {
+      getSpy.mockRestore();
+      postSpy.mockRestore();
     }
   });
 });

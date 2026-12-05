@@ -10,6 +10,8 @@ interface OAuthButtonsProps {
   microsoftEnabled?: boolean;
   /** Called with a message when the provider's sign-in page cannot be reached. */
   onError: (message: string) => void;
+  /** Ask the provider for its account picker instead of signing in the account it knows. */
+  pickAccount?: boolean;
 }
 
 const OAuthButtons: React.FC<OAuthButtonsProps> = ({
@@ -17,13 +19,14 @@ const OAuthButtons: React.FC<OAuthButtonsProps> = ({
   googleEnabled = true,
   microsoftEnabled = true,
   onError,
+  pickAccount = false,
 }) => {
   if (!googleEnabled && !microsoftEnabled) {
     return null;
   }
 
   const handleOAuth = (provider: OAuthProvider) => {
-    startOAuthSignIn(provider).catch((err: Error) => onError(err.message));
+    startOAuthSignIn(provider, { pickAccount }).catch((err: Error) => onError(err.message));
   };
 
   const handleGoogle = () => handleOAuth('google');

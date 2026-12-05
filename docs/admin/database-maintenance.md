@@ -97,6 +97,7 @@ QDRANT_HOST=localhost python scripts/sync/db/restore_qdrant.py \
 | Script | Purpose |
 |--------|---------|
 | `scripts/fixes/prune_orphaned_docs.py` | Remove DB records for documents whose files no longer exist on disk |
+| `scripts/fixes/bring_brief_voices.py` | For the owners you name with `--owner <email>`, give their existing briefs and templates the voice & tone profiles they use. A profile the owner cannot use is replaced by their own copy, and the owner's profiles are shared with the readers of their shared briefs and templates. Briefs copied or shared before voices went with them need this. It only reports until you add `--apply`. Run it in the API container. |
 | `scripts/maintenance/update_uneg_data.py` | Deduplicate PDFs, align metadata, stage new files |
 | `scripts/sync/db/dump_postgres.py` | Dump Postgres to backup directory |
 | `scripts/sync/db/dump_qdrant.py` | Dump Qdrant collections to snapshots |

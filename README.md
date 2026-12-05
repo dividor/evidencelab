@@ -1,7 +1,7 @@
 # Evidence Lab
 
 [![CI](https://github.com/dividor/evidencelab/actions/workflows/ci.yml/badge.svg)](https://github.com/dividor/evidencelab/actions/workflows/ci.yml)
-[![Python Version](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Python Version](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/12335/badge)](https://www.bestpractices.dev/projects/12335)
 
@@ -572,8 +572,9 @@ See [`.env.example`](.env.example) for the full list of auth-related settings in
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `FIRST_SUPERUSER_EMAIL` | *(empty)* | Email of the account to auto-promote to admin on startup |
-| `AUTH_ALLOWED_EMAIL_DOMAINS` | *(empty — open)* | Comma-separated whitelist of allowed email domains |
+| `FIRST_SUPERUSER_EMAIL` | *(empty)* | Email of the account to make an admin on startup, once it has verified its address |
+| `AUTH_SESSION_MAX_AGE` | `43200` (12 hours) | The longest one sign-in lasts, however active the person is; `0` turns the limit off |
+| `AUTH_ALLOWED_EMAIL_DOMAINS` | *(empty — open)* | Comma-separated list of the email domains allowed to have an account, for password registration and Google or Microsoft sign-in |
 | `AUTH_MIN_PASSWORD_LENGTH` | `8` | Minimum password length |
 | `AUTH_COOKIE_SECURE` | `true` | Set to `false` for non-HTTPS local dev |
 | `AUTH_RATE_LIMIT_MAX` | `10` | Max login attempts per IP per window |

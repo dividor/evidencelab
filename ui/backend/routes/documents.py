@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import unquote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from qdrant_client.http import models as qmodels
@@ -19,10 +19,13 @@ from pipeline.utilities.text_cleaning import clean_text
 from ui.backend.auth.optional_user import resolve_optional_user
 from ui.backend.schemas import DocumentMetadataUpdate, TocUpdate
 from ui.backend.services import translation_service
+from ui.backend.services.admin_audit import record_admin_change
 from ui.backend.services.ai_daily_limit import AiDailyLimitReached
+from ui.backend.services.data_source_grants import check_request_grant
 from ui.backend.services.translation_providers import (
     TranslationConfigError,
     TranslationDisabledError,
+    TranslationFailedError,
 )
 from ui.backend.utils.app_limits import get_rate_limits
 from ui.backend.utils.app_state import (
@@ -33,7 +36,8 @@ from ui.backend.utils.app_state import (
 )
 from ui.backend.utils.document_utils import normalize_document_payload
 from ui.backend.utils.documents_sys_merge import merge_sys_data_for_doc
-from ui.backend.utils.errors import server_error
+from ui.backend.utils.errors import server_error, translation_failed
+from ui.backend.utils.filter_helpers import parse_filter_values
 
 RATE_LIMIT_SEARCH, RATE_LIMIT_DEFAULT, RATE_LIMIT_AI = get_rate_limits()
 celery_app = pipeline_tasks.app
@@ -185,9 +189,12 @@ def _build_document_filters(
     ocr_applied: Optional[str] = None,
 ) -> Dict[str, Any]:
     def _split_or_single(val: str) -> Any:
-        """Return a list if comma-separated, else a single string."""
-        parts = [v.strip() for v in val.split(",") if v.strip()]
-        return parts if len(parts) > 1 else val
+        """Return the selected values as a list when several, else the one value.
+
+        A comma inside a value arrives as ``\\,`` (see ``parse_filter_values``).
+        """
+        parts = parse_filter_values(val)
+        return parts if len(parts) > 1 else (parts[0] if parts else val)
 
     filters: Dict[str, Any] = {}
     if organization:
@@ -199,11 +206,9 @@ def _build_document_filters(
     if toc_approved is not None:
         filters["toc_approved"] = toc_approved
     if sdg:
-        filters["sdg"] = [s.strip() for s in sdg.split(",") if s.strip()]
+        filters["sdg"] = parse_filter_values(sdg)
     if cross_cutting_theme:
-        filters["cross_cutting_theme"] = [
-            c.strip() for c in cross_cutting_theme.split(",") if c.strip()
-        ]
+        filters["cross_cutting_theme"] = parse_filter_values(cross_cutting_theme)
     if language:
         filters["language"] = _split_or_single(language)
     if file_format:
@@ -211,7 +216,7 @@ def _build_document_filters(
     if status:
         filters["status"] = _split_or_single(status)
     if title:
-        filters["title"] = title
+        filters["title"] = _split_or_single(title)
     if search:
         filters["search"] = search
     if ocr_applied and isinstance(ocr_applied, str):
@@ -364,6 +369,8 @@ async def get_documents(
 
     except (TranslationDisabledError, TranslationConfigError) as exc:
         raise _translation_unavailable(exc)
+    except TranslationFailedError as exc:
+        raise translation_failed(exc, logger) from exc
     except AiDailyLimitReached:
         raise
     except Exception as e:
@@ -514,13 +521,16 @@ def get_document_logs(
         return {"logs": "", "error": f"Error getting logs: {str(e)}"}
 
 
-@router.put("/document/{doc_id}/toc", dependencies=_ADMIN_ONLY)
+@router.put("/document/{doc_id}/toc")
 def update_document_toc(
     doc_id: str,
     toc_update: TocUpdate,
+    request: Request,
+    background: BackgroundTasks,
     data_source: Optional[str] = Query(
         None, description="Data source (e.g., 'uneg', 'gcf')"
     ),
+    admin: Any = Depends(require_document_admin),
 ):
     """Update the toc_classified field for a document"""
     # Declared sync on purpose: the body uses the synchronous Postgres and
@@ -536,6 +546,14 @@ def update_document_toc(
         doc["sys_toc_classified"] = toc_update.toc_classified
         doc["sys_user_edited_section_types"] = True
         db.update_document(doc_id, doc)
+        background.add_task(
+            record_admin_change,
+            "document_toc_edited",
+            admin,
+            request,
+            doc_id=doc_id,
+            data_source=data_source,
+        )
 
         logger.info(f"Updated TOC for document {doc_id} (user edited)")
         return {"success": True, "message": "TOC updated successfully"}
@@ -543,13 +561,16 @@ def update_document_toc(
         raise server_error(e, "TOC update error", logger) from e
 
 
-@router.patch("/documents/{doc_id}", dependencies=_ADMIN_ONLY)
+@router.patch("/documents/{doc_id}")
 def update_document_metadata(
     doc_id: str,
     update: DocumentMetadataUpdate,
+    request: Request,
+    background: BackgroundTasks,
     data_source: Optional[str] = Query(
         None, description="Data source (e.g., 'uneg', 'gcf')"
     ),
+    admin: Any = Depends(require_document_admin),
 ):
     """
     Update arbitrary document metadata fields.
@@ -580,6 +601,15 @@ def update_document_metadata(
                     sys_fields={"sys_toc_approved": update.toc_approved},
                 )
             doc = normalize_document_payload(doc)
+            background.add_task(
+                record_admin_change,
+                "document_edited",
+                admin,
+                request,
+                doc_id=doc_id,
+                data_source=data_source,
+                changes=update.model_dump(exclude_unset=True),
+            )
             logger.info(
                 f"Updated metadata for document {doc_id}: {update.dict(exclude_unset=True)}"
             )
@@ -636,6 +666,8 @@ async def get_document_chunks(
         raise
     except (TranslationDisabledError, TranslationConfigError) as exc:
         raise _translation_unavailable(exc)
+    except TranslationFailedError as exc:
+        raise translation_failed(exc, logger) from exc
     except AiDailyLimitReached:
         raise
     except Exception as e:
@@ -700,12 +732,14 @@ def _document_chunks_sync(
     return formatted_chunks, needs_translation
 
 
-@router.post("/documents/{doc_id}/reprocess-toc", dependencies=_ADMIN_ONLY)
+@router.post("/documents/{doc_id}/reprocess-toc")
 async def reprocess_document_toc(
     doc_id: str,
+    request: Request,
     data_source: Optional[str] = Query(
         None, description="Data source (e.g., 'uneg', 'gcf')"
     ),
+    admin: Any = Depends(require_document_admin),
 ):
     """Reprocess TOC classification for a document and update chunk tags.
 
@@ -721,6 +755,14 @@ async def reprocess_document_toc(
         )
         logger.info(
             f"Triggered background TOC reprocess for doc {doc_id}, task_id={task.id}"
+        )
+        await record_admin_change(
+            "document_toc_reprocess_started",
+            admin,
+            request,
+            doc_id=doc_id,
+            data_source=resolved_source,
+            task_id=task.id,
         )
 
         return {
@@ -762,12 +804,53 @@ async def get_queue_status():
         return {"error": str(e), "active": {}, "reserved": {}, "scheduled": {}}
 
 
-@router.post("/documents/{doc_id}/reprocess", dependencies=_ADMIN_ONLY)
+QUEUE_UNAVAILABLE = (
+    "The processing queue can't be reached, so the document was not queued. "
+    "Nothing about it has changed. Try again later."
+)
+
+
+def _queue_reprocess(
+    db: Any,
+    stored: Dict[str, Any],
+    doc_id: str,
+    filepath: str,
+    source: str,
+    replace_summary: bool,
+) -> Any:
+    """Mark the document queued and hand it to the pipeline worker.
+
+    Its passages stay as they are: the indexer deletes them itself just
+    before it writes the new ones, so the document stays searchable while it
+    waits, and keeps them if the job never runs or fails before indexing. If
+    the job can't be queued, the document gets back the status it had and the
+    caller gets 503.
+    """
+    reset: Dict[str, Any] = {"sys_status": "queued", "sys_error_message": None}
+    if replace_summary:
+        reset[SUMMARY_USER_SET_FIELD] = False
+    previous = {key: stored.get(key) for key in reset}
+    db.update_document(doc_id, reset)
+
+    # The Celery worker runs in the pipeline container.
+    task_module = sys.modules.get("pipeline.utilities.tasks", pipeline_tasks)
+    try:
+        return task_module.reprocess_document.delay(doc_id, filepath, source)
+    except Exception as exc:
+        db.update_document(doc_id, previous)
+        logger.exception("Reprocessing %s could not be queued", doc_id)
+        raise HTTPException(status_code=503, detail=QUEUE_UNAVAILABLE) from exc
+
+
+@router.post("/documents/{doc_id}/reprocess")
 def reprocess_document(
     doc_id: str,
+    request: Request,
+    background: BackgroundTasks,
     data_source: Optional[str] = Query(
         None, description="Data source (e.g., 'uneg', 'gcf')"
     ),
+    admin: Any = Depends(require_document_admin),
     replace_summary: bool = Query(
         False,
         description=(
@@ -779,32 +862,34 @@ def reprocess_document(
     """
     Reprocess a document through the full pipeline (parse, summarize, tag, index).
 
-    Resets status, deletes chunks, and enqueues task for pipeline worker.
+    Marks the document queued and hands it to the pipeline worker. Its
+    passages are not touched here (see _queue_reprocess).
     """
     # Declared sync on purpose: the body uses the synchronous Postgres and
     # Qdrant clients, so FastAPI runs it in the threadpool instead of
     # holding the event loop and stalling every other request.
     source = resolve_data_source(data_source)
     db = get_db_for_source(source)
-    doc = db.get_document(doc_id)
-    doc = normalize_document_payload(doc) if doc else doc
-    if not doc:
+    stored = db.get_document(doc_id)
+    if not stored:
         raise HTTPException(status_code=404, detail="Document not found")
+    doc = normalize_document_payload(stored)
 
     filepath = doc.get("filepath")
     if not filepath:
         raise HTTPException(status_code=400, detail="Document has no filepath")
 
-    # Prepare document for reprocessing
-    db.delete_document_chunks(doc_id)
-    reset: Dict[str, Any] = {"sys_status": "queued", "sys_error_message": None}
-    if replace_summary:
-        reset[SUMMARY_USER_SET_FIELD] = False
-    db.update_document(doc_id, reset)
-
-    # Enqueue task for Celery worker (runs in pipeline container)
-    task_module = sys.modules.get("pipeline.utilities.tasks", pipeline_tasks)
-    task = task_module.reprocess_document.delay(doc_id, filepath, source)
+    task = _queue_reprocess(db, stored, doc_id, filepath, source, replace_summary)
+    background.add_task(
+        record_admin_change,
+        "document_reprocess_started",
+        admin,
+        request,
+        doc_id=doc_id,
+        data_source=source,
+        replace_summary=replace_summary,
+        task_id=task.id,
+    )
 
     return {
         "success": True,
@@ -925,13 +1010,17 @@ async def serve_file(file_path: str):
         # Verify the resolved path is under the allowed base directory
         allowed_base = (app_root / "data").resolve()
         try:
-            full_path.relative_to(allowed_base)
+            relative = full_path.relative_to(allowed_base)
         except ValueError:
             # Path is not under the allowed base directory
             logger.warning(
                 f"Path traversal attempt blocked (outside data dir): {file_path}"
             )
             raise HTTPException(status_code=403, detail="Access denied")
+
+        # The first folder under data/ is the data source's storage name
+        # (data_subdir): a signed-in user sees only their groups' images.
+        check_request_grant(relative.parts[0] if relative.parts else "")
 
         # Verify file extension is allowed
         if full_path.suffix.lower() not in ALLOWED_FILE_EXTENSIONS:
