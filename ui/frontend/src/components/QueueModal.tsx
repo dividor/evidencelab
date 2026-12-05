@@ -1,6 +1,8 @@
+import { WanderingSpinner } from './WanderingSpinner';
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../config';
+import { pollOneAtATime } from '../utils/pollOneAtATime';
 
 interface QueueModalProps {
     isOpen: boolean;
@@ -88,7 +90,7 @@ const QueueTaskList = ({
 
 const QueueModalBody = ({ data }: { data: QueueData | null }) => {
     if (!data) {
-        return <div>Loading...</div>;
+        return <WanderingSpinner label="Loading queue" compact />;
     }
 
     if (data.error) {
@@ -190,9 +192,8 @@ const QueueModal: React.FC<QueueModalProps> = ({ isOpen, onClose, dataSource }) 
     useEffect(() => {
         if (isOpen) {
             fetchQueueStatus();
-            // Auto-refresh every 3 seconds
-            const interval = setInterval(fetchQueueStatus, 3000);
-            return () => clearInterval(interval);
+            // Refresh 3 seconds after each answer, and not in a hidden tab.
+            return pollOneAtATime(fetchQueueStatus, 3000);
         }
     }, [isOpen]);
 

@@ -6,7 +6,6 @@ import html
 import json
 import logging
 import re
-import sys
 import uuid as uuid_mod
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -15,10 +14,8 @@ from jinja2 import Environment, FileSystemLoader
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import HumanMessage, SystemMessage
 
-# Add utils to path for imports
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-from utils.llm_factory import get_llm, message_text  # noqa: E402
-from utils.tracing import get_trace_recorder  # noqa: E402
+from utils.llm_factory import get_llm, message_text, resolve_effective_model_key
+from utils.tracing import get_trace_recorder
 
 logger = logging.getLogger(__name__)
 
@@ -31,12 +28,15 @@ def summarize_usage_metadata(
 
     The handler accumulates per-model usage as a nested dict; we sum
     across whichever models the LLM reported (typically just one) so a
-    single PATCH call carries the totals plus the configured ``model_key``
-    (the user-facing key from ``supported_llms``).
+    single PATCH call carries the totals plus the ``supported_llms`` key of
+    the model the call used. That key is what the usage is priced by, so
+    ``model_key`` is resolved to it whether the caller named the model by
+    key, by the provider's model id, or not at all (the default model).
     """
     payload: Dict[str, Any] = {}
-    if model_key:
-        payload["llm_model"] = model_key
+    llm_key = resolve_effective_model_key(model_key)
+    if llm_key:
+        payload["llm_model"] = llm_key
     try:
         per_model = handler.usage_metadata or {}
     except Exception:  # pragma: no cover - handler API surface
@@ -77,6 +77,10 @@ _brief_revise_system_template = jinja_env.get_template("brief_revise_system.j2")
 _brief_revise_user_template = jinja_env.get_template("brief_revise_user.j2")
 
 
+def default_summary_prompt() -> str:
+    return _system_template.render()
+
+
 def render_prompt(
     query: str,
     results: List[Dict[str, Any]],
@@ -99,7 +103,7 @@ def render_prompt(
     top_results = results[:max_results]
 
     # Render prompts from templates (use override if provided)
-    system_prompt = system_prompt_override or _system_template.render()
+    system_prompt = system_prompt_override or default_summary_prompt()
     user_prompt = _user_template.render(query=query, results=top_results)
 
     # Combine into full prompt
@@ -136,7 +140,7 @@ async def stream_ai_summary(
         top_results = results[:max_results]
 
         # Render prompts from templates (use override if provided)
-        system_prompt = system_prompt_override or _system_template.render()
+        system_prompt = system_prompt_override or default_summary_prompt()
         user_prompt = _user_template.render(query=query, results=top_results)
 
         logger.info(
@@ -250,7 +254,7 @@ async def generate_ai_summary_with_usage(
         top_results = results[:max_results]
 
         # Render prompts from templates (use override if provided)
-        system_prompt = system_prompt_override or _system_template.render()
+        system_prompt = system_prompt_override or default_summary_prompt()
         user_prompt = _user_template.render(query=query, results=top_results)
 
         logger.info(
@@ -459,6 +463,10 @@ async def revise_brief_section(
     max_tokens: int | None = None,
     voice_instructions: str | None = None,
     introduces_sub_sections: List[str] | None = None,
+    writing_guide: str | None = None,
+    document_instructions: str | None = None,
+    section_instructions: str | None = None,
+    target_words: int | None = None,
 ) -> tuple[str, Dict[str, Any]]:
     """Surgically revise one brief section's markdown per an instruction.
 
@@ -477,8 +485,14 @@ async def revise_brief_section(
     # revised section verbatim. The user template disables autoescape in-place
     # ({% autoescape false %}), so pass the values as plain strings; unescape
     # entities already baked into stored content by renders predating this fix.
+    from ui.backend.services.brief_section_prompt import brief_section_prompt_default
+
     system_prompt = _brief_revise_system_template.render()
     user_prompt = _brief_revise_user_template.render(
+        writing_guide=writing_guide or brief_section_prompt_default(),
+        document_instructions=document_instructions,
+        section_instructions=section_instructions,
+        target_words=target_words,
         instruction=html.unescape(instruction.strip()),
         content=html.unescape(content),
         voice_instructions=(

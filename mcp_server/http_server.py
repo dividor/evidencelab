@@ -28,12 +28,17 @@ from mcp_server.consent import (
     handle_complete_get,
     handle_complete_post,
 )
+from mcp_server.data_source_access import limit_to_principal
 from mcp_server.oauth import (
+    MAX_REGISTRATION_BYTES,
     build_authorize_redirect,
     exchange_token,
     get_metadata,
+    public_mcp_url,
     register_client,
 )
+from ui.backend.services.ai_daily_limit import validate_ai_daily_limit_setting
+from ui.backend.utils.llm_footprint import validate_footprint_settings
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +127,56 @@ def _get_client_ip(scope: dict) -> str:
     return client[0] if client else "unknown"
 
 
+async def _read_body_up_to(request: Request, limit: int) -> bytes | None:
+    """The request's body, or None as soon as it is known to exceed *limit* bytes."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        return None
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > limit:
+            return None
+    return bytes(body)
+
+
+def _parse_registration(raw: bytes) -> object:
+    """The registration request's JSON; None when it isn't JSON (then refused)."""
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+
+async def _handle_register(scope, receive, send) -> None:
+    """Dynamic client registration (RFC 7591), reading at most MAX_REGISTRATION_BYTES."""
+    raw = await _read_body_up_to(Request(scope, receive), MAX_REGISTRATION_BYTES)
+    if raw is None:
+        status_code, result = 413, {
+            "error": "invalid_client_metadata",
+            "error_description": (
+                f"The registration request is larger than {MAX_REGISTRATION_BYTES} bytes"
+            ),
+        }
+    else:
+        status_code, result = register_client(
+            _parse_registration(raw), _get_client_ip(scope)
+        )
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status_code,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"cache-control", b"no-store"),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": json.dumps(result).encode()})
+
+
 class MCPApp:
     """Minimal ASGI app that routes /mcp to the session manager."""
 
@@ -177,10 +232,10 @@ class MCPApp:
 
         # OAuth 2.0 Protected Resource Metadata (RFC 9728)
         if path == "/.well-known/oauth-protected-resource":
-            base_url = os.environ.get("APP_BASE_URL", "https://evidencelab.ai")
+            resource_url = public_mcp_url()
             resource_meta = {
-                "resource": f"{base_url}/mcp",
-                "authorization_servers": [f"{base_url}/mcp"],
+                "resource": resource_url,
+                "authorization_servers": [resource_url],
                 "bearer_methods_supported": ["header"],
             }
             body = json.dumps(resource_meta).encode()
@@ -232,23 +287,7 @@ class MCPApp:
 
         # Dynamic client registration (RFC 7591)
         if path == "/register" and method == "POST":
-            request = Request(scope, receive)
-            req_body = await request.body()
-            client_data = json.loads(req_body) if req_body else {}
-            client_ip = _get_client_ip(scope)
-            status_code, result = register_client(client_data, client_ip)
-            body = json.dumps(result).encode()
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": status_code,
-                    "headers": [
-                        (b"content-type", b"application/json"),
-                        (b"cache-control", b"no-store"),
-                    ],
-                }
-            )
-            await send({"type": "http.response.body", "body": body})
+            await _handle_register(scope, receive, send)
             return
 
         # Authorization endpoint (GET)
@@ -357,6 +396,7 @@ class MCPApp:
                         a2a_auth_info or {"type": "unknown", "user_id": "unknown"}
                     )
                     request_client_ip.set(_get_client_ip(scope))
+                    await limit_to_principal(a2a_auth_info)
                 except PermissionError as exc:
                     logger.warning("A2A auth DENIED: %s", exc)
                     body = json.dumps({"detail": str(exc)}).encode()
@@ -383,14 +423,14 @@ class MCPApp:
         if path in ("/mcp", "/mcp/"):
             # Log incoming request details
             req_headers = dict(scope.get("headers", []))
-            auth_hdr = req_headers.get(b"authorization", b"").decode()
+            auth_hdr = req_headers.get(b"authorization", b"")
             api_key_hdr = req_headers.get(b"x-api-key", b"").decode()
             content_type = req_headers.get(b"content-type", b"").decode()
             logger.info(
                 "MCP %s %s | auth=%r api_key=%s content_type=%s",
                 method,
                 scope.get("path", ""),
-                auth_hdr[:40] + "..." if len(auth_hdr) > 40 else auth_hdr,
+                "present" if auth_hdr else "absent",
                 "present" if api_key_hdr else "absent",
                 content_type,
             )
@@ -404,6 +444,7 @@ class MCPApp:
                         principal or {"type": "unknown", "user_id": "unknown"}
                     )
                     request_client_ip.set(_get_client_ip(scope))
+                    await limit_to_principal(principal or {})
                     logger.info("MCP auth OK: %s", principal)
                 except PermissionError as exc:
                     logger.warning("MCP auth DENIED: %s", exc)
@@ -411,8 +452,7 @@ class MCPApp:
                     origin = dict(scope.get("headers", [])).get(b"origin", b"").decode()
                     # Return 401 with WWW-Authenticate to trigger
                     # the client's OAuth discovery flow (MCP spec).
-                    base_url = os.environ.get("APP_BASE_URL", "https://evidencelab.ai")
-                    resource_url = f"{base_url}/mcp"
+                    resource_url = public_mcp_url().rstrip("/")
                     headers = _add_cors_headers(
                         [
                             (b"content-type", b"application/json"),
@@ -467,6 +507,10 @@ class MCPApp:
             return
 
         try:
+            # A malformed daily AI limit stops the server here, not at the
+            # first assistant call.
+            validate_ai_daily_limit_setting()
+            validate_footprint_settings()
             self._cm = session_manager.run()
             await self._cm.__aenter__()
             self._started = True

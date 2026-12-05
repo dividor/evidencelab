@@ -23,9 +23,9 @@ const renderList = (props: Partial<React.ComponentProps<typeof SearchResultsList
       query="alpha"
       hasSearchRun
       selectedDoc={null}
-      onResultClick={jest.fn()}
-      onOpenMetadata={jest.fn()}
-      onLanguageChange={jest.fn()}
+      onResultClick={vi.fn()}
+      onOpenMetadata={vi.fn()}
+      onLanguageChange={vi.fn()}
       {...props}
     />,
   );
@@ -92,10 +92,10 @@ describe('SearchResultsList grouped by document', () => {
   });
 
   test('an expansion command from the header expands or collapses every row and reports the state', () => {
-    const onAllExpandedChange = jest.fn();
+    const onAllExpandedChange = vi.fn();
     const props = {
       results: RESULTS, minScore: 0, loading: false, query: 'alpha', hasSearchRun: true, selectedDoc: null,
-      onResultClick: jest.fn(), onOpenMetadata: jest.fn(), onLanguageChange: jest.fn(), groupByDocument: true,
+      onResultClick: vi.fn(), onOpenMetadata: vi.fn(), onLanguageChange: vi.fn(), groupByDocument: true,
       onAllExpandedChange,
     };
     const view = render(<SearchResultsList {...props} />);
@@ -132,9 +132,9 @@ describe('SearchResultsList grouped by document', () => {
           query="alpha"
           hasSearchRun
           selectedDoc={null}
-          onResultClick={jest.fn()}
-          onOpenMetadata={jest.fn()}
-          onLanguageChange={jest.fn()}
+          onResultClick={vi.fn()}
+          onOpenMetadata={vi.fn()}
+          onLanguageChange={vi.fn()}
           groupByDocument
         />,
       );
@@ -155,9 +155,9 @@ describe('SearchResultsList grouped by document', () => {
         query="alpha"
         hasSearchRun
         selectedDoc={null}
-        onResultClick={jest.fn()}
-        onOpenMetadata={jest.fn()}
-        onLanguageChange={jest.fn()}
+        onResultClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onLanguageChange={vi.fn()}
         groupByDocument
       />,
     );
@@ -195,9 +195,9 @@ describe('SearchResultsList grouped by document', () => {
         query="alpha"
         hasSearchRun
         selectedDoc={null}
-        onResultClick={jest.fn()}
-        onOpenMetadata={jest.fn()}
-        onLanguageChange={jest.fn()}
+        onResultClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onLanguageChange={vi.fn()}
         groupByDocument
         groupSortBy="date"
       />,
@@ -207,7 +207,7 @@ describe('SearchResultsList grouped by document', () => {
   });
 
   test('expanding a row requests semantic highlights for its excerpts once', () => {
-    const onRequestHighlight = jest.fn();
+    const onRequestHighlight = vi.fn();
     renderList({ groupByDocument: true, onRequestHighlight });
     expect(onRequestHighlight).not.toHaveBeenCalled();
     fireEvent.click(row(DOC_A));
@@ -221,7 +221,7 @@ describe('SearchResultsList grouped by document', () => {
   });
 
   test('already highlighted excerpts are not requested when their row expands', () => {
-    const onRequestHighlight = jest.fn();
+    const onRequestHighlight = vi.fn();
     renderList({
       groupByDocument: true,
       onRequestHighlight,

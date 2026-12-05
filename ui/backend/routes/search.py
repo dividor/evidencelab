@@ -1,9 +1,9 @@
 import asyncio
 import os
 import time
-from typing import Any, Dict, List, Optional, Union
+from typing import Annotated, Any, Dict, List, Optional, Tuple, Union
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from qdrant_client.http import models as qmodels
 
@@ -13,9 +13,17 @@ from pipeline.db import (
     get_taxonomy_filter_fields,
     resolve_data_source,
 )
+from pipeline.db.moderation import exclude_hidden
 from pipeline.utilities.text_cleaning import clean_text
+from ui.backend.auth.optional_user import optional_session, resolve_optional_user
 from ui.backend.routes.highlight import infer_paragraphs_from_bboxes
 from ui.backend.schemas import Facets, FacetValue, SearchResponse, SearchResult
+from ui.backend.services.filter_resolution import (
+    intersect_doc_id_filter,
+    resolve_chunk_search_filters,
+    resolve_docsearch_filters,
+)
+from ui.backend.services.llm_choice import EMBEDDING, user_group_choice
 from ui.backend.services.search import (
     get_search_facets,
     scroll_filtered_chunks,
@@ -30,11 +38,8 @@ from ui.backend.utils.document_utils import (
     map_core_field_to_storage,
     normalize_document_payload,
 )
-from ui.backend.utils.facet_helpers import (
-    build_facets_from_db,
-    doc_ids_from_pg_field,
-    doc_ids_from_pg_jsonb,
-)
+from ui.backend.utils.errors import server_error, value_error_detail
+from ui.backend.utils.facet_helpers import build_facets_from_db
 from ui.backend.utils.filter_helpers import (
     add_dynamic_filters,
     build_core_filters_from_params,
@@ -51,143 +56,6 @@ SEARCH_MAX_LIMIT = get_search_max_limit()
 MAX_CONCURRENT_SEARCHES = int(os.environ.get("MAX_CONCURRENT_SEARCHES", "8"))
 search_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SEARCHES)
 router = APIRouter()
-
-
-# Sentinel doc_id that matches no document. Used when a document-level filter
-# resolves to an empty set, so the filter yields zero results rather than being
-# silently dropped (which would return everything).
-_NO_MATCH_DOC_ID = "00000000-0000-0000-0000-000000000000"
-
-
-def _intersect_doc_id_filter(core_filters: Dict[str, Any], doc_ids: List[str]) -> None:
-    """AND a doc_id constraint into ``core_filters``, intersecting any existing one.
-
-    Multiple document-level filters (e.g. region and language) each resolve to a
-    set of doc_ids; intersecting them makes the filters combine with AND. An
-    empty result collapses to ``_NO_MATCH_DOC_ID`` so no chunks are returned.
-    """
-    new_ids = {str(d) for d in doc_ids if d}
-    existing = core_filters.get("doc_id")
-    if existing is not None:
-        existing_ids = {d for d in str(existing).split(",") if d}
-        new_ids &= existing_ids
-    core_filters["doc_id"] = ",".join(sorted(new_ids)) if new_ids else _NO_MATCH_DOC_ID
-
-
-def _convert_language_to_doc_ids(core_filters: Dict[str, Any], pg) -> None:
-    """Replace language filter with a doc_id filter (language is not on chunks).
-
-    The resolved doc_ids are intersected with any existing doc_id constraint so
-    document-level filters combine with AND, and a language that matches no
-    document pins the sentinel id so the search returns nothing instead of
-    silently dropping the filter.
-    """
-    lang = core_filters.pop("language", None)
-    if not lang:
-        return
-    lang_code = normalize_language_filter(lang)
-    if not lang_code:
-        return
-    doc_ids = pg.fetch_doc_ids_by_language(lang_code.split(","))
-    _intersect_doc_id_filter(core_filters, doc_ids)
-
-
-def _convert_region_to_doc_ids(core_filters: Dict[str, Any], pg) -> None:
-    """Replace region filter with a doc_id filter (region is doc-level only).
-
-    Region metadata lives only on documents, not chunks, so a region selection
-    is resolved to its matching documents and applied as a doc_id constraint on
-    the chunk search. The constraint is intersected with any existing doc_id
-    filter (e.g. from a language filter) so document-level filters combine
-    with AND.
-    """
-    region = core_filters.pop("region", None)
-    if not region:
-        return
-    doc_ids = pg.fetch_doc_ids_by_region(region)
-    _intersect_doc_id_filter(core_filters, doc_ids)
-
-
-def _resolve_pg_filter_fields(core_filters: Dict[str, Any], pg, source: str) -> None:
-    """Resolve filter fields whose data lives in PostgreSQL — not the Qdrant
-    document payload — to a ``doc_id`` constraint.
-
-    Document search (used by Heatmapper's attribute mode) filters the Qdrant
-    document collection, but several filterable fields are faceted from
-    PostgreSQL: ``language`` (the ``sys_language`` column) and ``src_*`` fields
-    (the ``src_doc_raw_metadata`` JSONB). Filtering those against the Qdrant
-    payload returns wrong/zero counts, so resolve each to its matching doc_ids
-    here — the same source the facet counts come from — and AND them together.
-    ``region`` is resolved the same way as in chunk search: its payload value is
-    a ``"; "``-joined string and region names contain commas, so only the
-    PostgreSQL containment lookup handles multi-region documents and
-    multi-select correctly. Qdrant-resident fields (document_type,
-    published_year, organization, country, …) are left in ``core_filters`` as
-    payload filters.
-    """
-    language = core_filters.pop("language", None)
-    if language:
-        _intersect_doc_id_filter(
-            core_filters,
-            doc_ids_from_pg_field(pg, "sys_language", str(language).split(",")),
-        )
-
-    _convert_region_to_doc_ids(core_filters, pg)
-    _convert_src_fields_to_doc_ids(core_filters, pg, source)
-
-
-def _resolve_chunk_search_filters(
-    core_filters: Dict[str, Any], db, pg, source: str
-) -> None:
-    """Resolve document-level filters for the chunk search, in place.
-
-    Language, region and ``src_*`` fields are doc-level only (``src_*`` is only
-    sparsely stamped onto chunks); each becomes a doc_id constraint so they
-    intersect (AND) instead of dropping documents whose chunks lack the value.
-    Multi-valued payload fields are then expanded to their "; "-joined forms.
-    Every step queries PostgreSQL or Qdrant synchronously, so the routes call
-    this through ``run_in_threadpool`` to keep the event loop free.
-    """
-    _convert_language_to_doc_ids(core_filters, pg)
-    _convert_region_to_doc_ids(core_filters, pg)
-    _convert_src_fields_to_doc_ids(core_filters, pg, source)
-    expand_multivalue_filters(db, core_filters, source)
-
-
-def _resolve_docsearch_filters(
-    core_filters: Dict[str, Any], db, pg, source: str
-) -> None:
-    """Resolve document search filters, in place (blocking; see
-    :func:`_resolve_chunk_search_filters`)."""
-    _resolve_pg_filter_fields(core_filters, pg, source)
-    expand_multivalue_filters(db, core_filters, source)
-
-
-def _convert_src_fields_to_doc_ids(
-    core_filters: Dict[str, Any], pg, source: str
-) -> None:
-    """Resolve ``src_*`` filters to a ``doc_id`` constraint.
-
-    ``src_*`` field values live in the ``docs.src_doc_raw_metadata`` JSONB, not on
-    chunks nor in the Qdrant document payload (they are only sparsely stamped onto
-    chunks, so a chunk/payload filter silently drops most matching documents). Both
-    chunk search (``/search``) and document search (``/docsearch``) must therefore
-    resolve them to the matching doc_ids — the same source the facet counts come
-    from — and AND them with any existing doc_id constraint.
-    """
-    src_field_mapping = get_src_field_mapping(source) or {}
-    for core_field in list(core_filters.keys()):
-        if not core_field.startswith("src_"):
-            continue
-        raw_key = src_field_mapping.get(core_field)
-        if not raw_key:
-            continue
-        values = [
-            v.strip() for v in str(core_filters.pop(core_field)).split(",") if v.strip()
-        ]
-        _intersect_doc_id_filter(
-            core_filters, doc_ids_from_pg_jsonb(pg, raw_key, values)
-        )
 
 
 def _build_core_filters(
@@ -486,11 +354,7 @@ def _build_search_results(
                     else None
                 ),
                 language=normalized_doc.get("language"),
-                metadata={
-                    k: v
-                    for k, v in normalized_doc.items()
-                    if k not in ("abstractive_summary",)
-                },
+                metadata=_search_result_metadata(normalized_doc),
             )
         )
 
@@ -498,6 +362,19 @@ def _build_search_results(
             break
 
     return filtered_results
+
+
+def _search_result_metadata(document: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep document metadata useful to readers without nested storage copies."""
+    metadata = {
+        key: value for key, value in document.items() if key != "abstractive_summary"
+    }
+    system_data = metadata.get("sys_data")
+    if isinstance(system_data, dict) and "sys_data" in system_data:
+        metadata["sys_data"] = {
+            key: value for key, value in system_data.items() if key != "sys_data"
+        }
+    return metadata
 
 
 def _filter_match(value: Any) -> Union[qmodels.MatchAny, qmodels.MatchValue]:
@@ -520,7 +397,7 @@ def _build_facet_filter(core_filters: Dict[str, Any], data_source: Optional[str]
         if not value or core_field.endswith("_min") or core_field.endswith("_max"):
             continue
         storage_field = resolve_storage_field(core_field, data_source)
-        if core_field == "published_year":
+        if core_field == "published_year" and not isinstance(value, (list, tuple, set)):
             value = str(value)
         facet_conditions.append(
             qmodels.FieldCondition(key=storage_field, match=_filter_match(value))
@@ -594,8 +471,7 @@ def perform_title_search(
         return response_data
 
     except Exception as e:
-        logger.error(f"Title Search failed: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Title Search failed", logger) from e
 
 
 # Above this many comma-separated parts a title filter is matched part by part
@@ -657,7 +533,7 @@ def _handle_title_filter(
             filters={"title": [title_filter]},
         )
     core_filters.pop("title", None)
-    _intersect_doc_id_filter(core_filters, title_doc_ids)
+    intersect_doc_id_filter(core_filters, title_doc_ids)
     return None
 
 
@@ -745,6 +621,37 @@ def _apply_post_retrieval_boosts(
     if deduplicate:
         results = _deduplicate_results(results)
     return results
+
+
+def prepare_chunk_results(
+    *,
+    pg,
+    db,
+    results,
+    data_source,
+    source,
+    limit,
+    min_chunk_size,
+    query,
+    field_boost,
+    field_boost_fields,
+    auto_min_score,
+    deduplicate,
+):
+    """Build and rank the same display results for Search and Heatmapper."""
+    built = _fetch_and_build_results(pg, results, data_source, limit, min_chunk_size)
+    if built is None:
+        return None
+    return _apply_post_retrieval_boosts(
+        built,
+        query,
+        field_boost,
+        field_boost_fields,
+        auto_min_score,
+        deduplicate,
+        db,
+        source,
+    )
 
 
 def _split_facet_values(raw_counts) -> List[str]:
@@ -860,6 +767,8 @@ async def search(
         description="Comma-separated core field names to boost (e.g. 'country,organization'). "
         "Each field gets a 0.5 weight multiplier.",
     ),
+    user: Annotated[Any, Depends(resolve_optional_user)] = None,
+    session: Annotated[Any, Depends(optional_session)] = None,
 ):
     """
     Perform semantic search over document chunks.
@@ -870,6 +779,7 @@ async def search(
 
     t_start = time.time()
     source = resolve_data_source(data_source if isinstance(data_source, str) else None)
+    model = await user_group_choice(session, user, EMBEDDING) or model
     db = get_db_for_source(source)
     pg = get_pg_for_source(source)
 
@@ -884,7 +794,7 @@ async def search(
         )
         add_dynamic_filters(core_filters, request.query_params, source)
         await run_in_threadpool(
-            _resolve_chunk_search_filters,
+            resolve_chunk_search_filters,
             core_filters=core_filters,
             db=db,
             pg=pg,
@@ -933,22 +843,23 @@ async def search(
 
         t2 = time.time()
         effective_limit = wide_limit * wide_group_size if wide_search else limit
-        filtered_results = _fetch_and_build_results(
-            pg, results, data_source, effective_limit, min_chunk_size
+        filtered_results = await run_in_threadpool(
+            prepare_chunk_results,
+            pg=pg,
+            db=db,
+            results=results,
+            data_source=data_source,
+            source=source,
+            limit=effective_limit,
+            min_chunk_size=min_chunk_size,
+            query=q,
+            field_boost=field_boost,
+            field_boost_fields=field_boost_fields,
+            auto_min_score=auto_min_score,
+            deduplicate=deduplicate,
         )
         if filtered_results is None:
             return SearchResponse(results=[], total=0, query=q, filters={})
-
-        filtered_results = _apply_post_retrieval_boosts(
-            filtered_results,
-            q,
-            field_boost,
-            field_boost_fields,
-            auto_min_score,
-            deduplicate,
-            db,
-            source,
-        )
 
         t3 = time.time()
         logger.info("[TIMING] post_build: %.3fs", t3 - t2)
@@ -963,8 +874,7 @@ async def search(
         )
 
     except Exception as e:
-        logger.exception("Search error", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Search error", logger) from e
 
 
 def _get_indexed_doc_ids(pg, source: str) -> List[str]:
@@ -1069,6 +979,66 @@ def _format_document_result(
     )
 
 
+def _docsearch_max_results() -> int:
+    """DOCSEARCH_MAX_RESULTS: the most documents one document search returns,
+    and how many it returns when the request doesn't say. The Heatmapper asks
+    for every matching document, so it must cover the largest library."""
+    raw = os.environ.get("DOCSEARCH_MAX_RESULTS", "50000")
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(
+            f"DOCSEARCH_MAX_RESULTS must be a whole number of documents, not {raw!r}"
+        ) from None
+    if value < 1:
+        raise ValueError(f"DOCSEARCH_MAX_RESULTS must be at least 1, not {value}")
+    return value
+
+
+DOCSEARCH_DEFAULT_LIMIT = _docsearch_max_results()
+
+
+def count_matching_documents(*, core_filters, source, db, pg) -> Tuple[int, int]:
+    """Searchable documents matching ``core_filters``, and how many there are in
+    all, using the same filters as /docsearch. Hidden documents don't count."""
+    indexed_doc_ids = _get_indexed_doc_ids(pg, source)
+    if not indexed_doc_ids:
+        return 0, 0
+
+    def count(filters: Dict[str, Any]) -> int:
+        combined = _build_docsearch_filters("", filters, indexed_doc_ids, db)
+        return db.client.count(
+            collection_name=db.documents_collection,
+            count_filter=exclude_hidden(combined),
+            exact=True,
+        ).count
+
+    filters = dict(core_filters)
+    resolve_docsearch_filters(filters, db, pg, source)
+    return count(filters), count({})
+
+
+def find_document_points(*, q, limit, core_filters, source, db, pg):
+    """Select indexed document hits using the same filters as /docsearch."""
+    indexed_doc_ids = _get_indexed_doc_ids(pg, source)
+    if not indexed_doc_ids:
+        return [], None, SearchResponse(results=[], total=0, query=q, filters={})
+    resolve_docsearch_filters(core_filters, db, pg, source)
+    title_filter = core_filters.get("title")
+    early_response = _handle_title_filter(pg=pg, core_filters=core_filters, q=q)
+    if early_response:
+        return [], title_filter, early_response
+    combined_filter = _build_docsearch_filters(q, core_filters, indexed_doc_ids, db)
+    if combined_filter is None:
+        return (
+            [],
+            title_filter,
+            SearchResponse(results=[], total=0, query=q, filters={}),
+        )
+    results = db._scroll_documents(query_filter=combined_filter, end_idx=limit)
+    return results[:limit], title_filter, None
+
+
 @router.get("/docsearch", response_model=SearchResponse)
 @limiter.limit(RATE_LIMIT_SEARCH)
 async def docsearch(
@@ -1077,7 +1047,12 @@ async def docsearch(
         "",
         description="Search query for document title/summary (empty for filter-only)",
     ),
-    limit: int = Query(50000, description="Maximum results"),
+    limit: int = Query(
+        DOCSEARCH_DEFAULT_LIMIT,
+        ge=1,
+        le=DOCSEARCH_DEFAULT_LIMIT,
+        description="Maximum results, at most DOCSEARCH_MAX_RESULTS",
+    ),
     # Core field names (mapped to source fields internally)
     organization: Optional[str] = Query(None, description="Filter by organization"),
     title: Optional[str] = Query(None, description="Filter by title (partial match)"),
@@ -1100,47 +1075,30 @@ async def docsearch(
     pg = get_pg_for_source(source)
 
     try:
-        indexed_doc_ids = _get_indexed_doc_ids(pg, source)
-        if not indexed_doc_ids:
-            return SearchResponse(results=[], total=0, query=q, filters={}, facets=None)
-
         core_filters = _build_core_filters(
             organization, title, published_year, document_type, country, language
         )
         add_dynamic_filters(core_filters, request.query_params, source)
-        # Fields faceted from PostgreSQL (language, region, src_* JSONB) aren't
-        # on the Qdrant document payload — resolve them to a doc_id constraint
-        # so Heatmapper counts match the facets, then expand "; "-joined
-        # payload values. Both query the databases, hence the threadpool.
-        await run_in_threadpool(
-            _resolve_docsearch_filters,
+        results, title_filter, early_response = await run_in_threadpool(
+            find_document_points,
+            q=q,
+            limit=limit,
             core_filters=core_filters,
+            source=source,
             db=db,
             pg=pg,
-            source=source,
-        )
-
-        title_filter = core_filters.get("title")
-        early_response = await run_in_threadpool(
-            _handle_title_filter, pg=pg, core_filters=core_filters, q=q
         )
         if early_response:
             return early_response
 
-        combined_filter = _build_docsearch_filters(q, core_filters, indexed_doc_ids, db)
-        if combined_filter is None:
-            return SearchResponse(results=[], total=0, query=q, filters={})
-
-        results = await run_in_threadpool(
-            db._scroll_documents, query_filter=combined_filter, end_idx=limit
+        doc_ids = [str(point.id) for point in results if point.id]
+        sys_fields_map = (
+            await run_in_threadpool(pg.fetch_docs, doc_ids=doc_ids) if doc_ids else {}
         )
-
-        doc_ids = [str(point.id) for point in results[:limit] if point.id]
-        sys_fields_map = pg.fetch_docs(doc_ids) if doc_ids else {}
 
         documents = [
             result
-            for point in results[:limit]
+            for point in results
             if (result := _format_document_result(point, sys_fields_map, source))
             is not None
         ]
@@ -1158,8 +1116,7 @@ async def docsearch(
         )
 
     except Exception as e:
-        logger.exception("Document search error", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Document search error", logger) from e
 
 
 @router.get("/search/facet-values")
@@ -1179,20 +1136,47 @@ async def search_facet_values_endpoint(
     Used for server-side filtering in the facet UI.
     """
     try:
-        source = resolve_data_source(data_source)
-
-        # Use simple dense search (or native Facet API) to find values
-        results = search_facet_values(
-            field=field,
-            query=q,
-            limit=limit,
-            dense_weight=dense_weight,
-            data_source=source,
+        # The Qdrant client is synchronous; inline it would hold the event loop.
+        return await run_in_threadpool(
+            _facet_values_sync, field, q, limit, dense_weight, data_source
         )
-        return results
     except Exception as e:
-        logger.error(f"Facet search error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Facet search error", logger) from e
+
+
+def _facet_values_sync(
+    field: str,
+    q: str,
+    limit: int,
+    dense_weight: Optional[float],
+    data_source: Optional[str],
+) -> List[Dict[str, Any]]:
+    """Blocking body of :func:`search_facet_values_endpoint`; runs in a worker
+    thread. get_db_for_source checks that the data source is configured and
+    that the user may use it."""
+    source = resolve_data_source(data_source)
+    return search_facet_values(
+        field=field,
+        query=q,
+        limit=limit,
+        dense_weight=dense_weight,
+        db=get_db_for_source(source),
+        data_source=source,
+    )
+
+
+def read_filter_facets(*, source, db, pg, fields, core_filters) -> Facets:
+    """Read the corpus-wide facet values used by the web and MCP heatmaps."""
+    facet_filter = _build_facet_filter(core_filters, source)
+    values, ranges = build_facets_from_db(
+        db,
+        fields,
+        facet_filter,
+        resolve_storage_field,
+        pg=pg,
+        src_field_mapping=get_src_field_mapping(source),
+    )
+    return Facets(facets=values, filter_fields=fields, range_fields=ranges)
 
 
 @router.get("/facets", response_model=Facets)
@@ -1210,6 +1194,10 @@ async def get_facets(
     ),
     q: Optional[str] = Query(
         None, description="Search query to filter facets by search results"
+    ),
+    count_documents: bool = Query(
+        False,
+        description="Also count the searchable documents matching these filters",
     ),
 ):
     """
@@ -1236,6 +1224,7 @@ async def get_facets(
             language,
         )
         add_dynamic_filters(core_filters, request.query_params, source)
+        selected = {k: v for k, v in core_filters.items() if v is not None}
         # Country/theme/… payloads may be "; "-joined; match the joined values too.
         await run_in_threadpool(
             expand_multivalue_filters,
@@ -1286,24 +1275,26 @@ async def get_facets(
             )
 
         build_needed_fields(filter_fields_config, source)
-        facet_filter = _build_facet_filter(core_filters, source)
-        facets_result, range_fields = build_facets_from_db(
-            db,
-            filter_fields_config,
-            facet_filter,
-            resolve_storage_field,
+        facets = await run_in_threadpool(
+            read_filter_facets,
+            source=source,
+            db=db,
             pg=pg,
-            src_field_mapping=src_field_mapping,
+            fields=filter_fields_config,
+            core_filters=core_filters,
         )
-        return Facets(
-            facets=facets_result,
-            filter_fields=filter_fields_config,
-            range_fields=range_fields,
-        )
+        if count_documents:
+            facets.matching_documents, facets.total_documents = await run_in_threadpool(
+                count_matching_documents,
+                core_filters=selected,
+                source=source,
+                db=db,
+                pg=pg,
+            )
+        return facets
 
     except ValueError as e:
         logger.error(f"Facets validation error: {e}")
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=value_error_detail(e)) from e
     except Exception as e:
-        logger.error(f"Facets error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Facets error", logger) from e

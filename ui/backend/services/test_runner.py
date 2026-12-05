@@ -25,6 +25,7 @@ from sqlalchemy import func, select, update
 from ui.backend.auth.db import async_session_factory
 from ui.backend.auth.testing_models import (
     CAPABILITY_AI_SUMMARY,
+    CAPABILITY_BRIEF,
     CAPABILITY_SEARCH,
     EXPERIMENT_COMPLETED,
     EXPERIMENT_FAILED,
@@ -39,8 +40,22 @@ from ui.backend.auth.testing_models import (
     TestResult,
     TestRun,
 )
+from ui.backend.services.brief_grading_errors import (
+    brief_grading_error,
+    section_outcome,
+)
+from ui.backend.services.brief_missing_section import missing_brief_result
+from ui.backend.services.brief_template_evaluation import (
+    TemplateSection,
+    TemplateSelectionError,
+    grade_template_checks,
+    template_plan,
+)
 from ui.backend.services.citations import render_reference_lines
 from ui.backend.services.evaluation_metrics import compute_summary_stats
+from ui.backend.services.evaluation_metrics import progress_stats as _progress_stats
+from ui.backend.services.judge_reply import judge_max_tokens, leading_json
+from ui.backend.services.llm_choice import CITATION_CHECK, JUDGE, group_choice
 from ui.backend.services.search_defaults import (
     SYSTEM_SEARCH_DEFAULTS,
     default_section_types,
@@ -243,6 +258,13 @@ def _combo_summary_model(combo: Any) -> Optional[str]:
     return None
 
 
+def _combo_judge_model(combo: Any) -> Optional[str]:
+    jm = combo.get("judge_model") if isinstance(combo, dict) else None
+    if isinstance(jm, dict) and jm.get("model"):
+        return jm["model"]
+    return None
+
+
 def _default_summary_model() -> Optional[str]:
     """Pick a sensible default summary model from the app's configured combos.
 
@@ -379,6 +401,8 @@ def _resolve_combo(name: Optional[str]) -> Dict[str, Optional[str]]:
     return {
         "embedding_model": combo.get("embedding_model"),
         "summary_model": _combo_summary_model(combo),
+        # The model that judges llm_judge assertions; unset, the summary model.
+        "judge_model": _combo_judge_model(combo),
         "rerank_model": combo.get("reranker_model"),
         # The UI caps the candidates it sends to the reranker per combo.
         "max_rerank_candidates": combo.get("rerank_model_page_size"),
@@ -413,13 +437,21 @@ _GROUP_SETTING_MAP = {
     "summaryTemperature": "temperature",
 }
 
+# Group Settings > LLMs: the group's models override the model combo's. Kept
+# apart from _GROUP_SETTING_MAP, whose keys are search settings with a UI default.
+_GROUP_MODEL_MAP = {
+    "embeddingModel": "embedding_model",
+    "summaryModel": "summary_model",
+    "judgeModel": "judge_model",
+}
+
 
 def _group_settings_to_config(settings: Any) -> Dict[str, Any]:
     """Translate a group's ``search_settings`` blob into run-config keys."""
     out: Dict[str, Any] = {}
     if not isinstance(settings, dict):
         return out
-    for camel, snake in _GROUP_SETTING_MAP.items():
+    for camel, snake in {**_GROUP_SETTING_MAP, **_GROUP_MODEL_MAP}.items():
         if settings.get(camel) is not None:
             out[snake] = settings[camel]
     sections = settings.get("sectionTypes")
@@ -451,10 +483,70 @@ async def _apply_group(session, config: Dict[str, Any]) -> Dict[str, Any]:
     if group is None:
         return config
     config.update(_group_settings_to_config(group.search_settings))
+    if config.get("capability") == CAPABILITY_BRIEF:
+        settings = group.search_settings or {}
+        for field, key in {
+            "briefTargetWords": "brief_target_words",
+            "briefModel": "brief_model",
+            "briefCitationCheck": "brief_citation_check",
+            "briefSectionPrompt": "brief_prompt",
+            "citationCheckModel": "citation_model",
+            "briefRules": "brief_rules",
+        }.items():
+            if settings.get(field) is not None:
+                config[key] = settings[field]
     config["group_name"] = group.name
     if group.summary_prompt:
         config["summary_prompt"] = group.summary_prompt
     return config
+
+
+async def _apply_judge_choice(
+    session, config: Dict[str, Any], user_id: Any
+) -> Optional[str]:
+    """Without "run as group", the judge that the triggering admin's groups
+    choose (Group Settings > LLMs) overrides config.json's. Returns why the run
+    can't go ahead (a choice config.json no longer lists), else None."""
+    if config.get("group_id") or user_id is None:
+        return None
+    from fastapi import HTTPException
+
+    from ui.backend.services.group_settings import user_groups
+
+    try:
+        groups = await user_groups(session, user_id)
+        choice = group_choice(groups, JUDGE)
+        if config.get("capability") == CAPABILITY_BRIEF and config.get(
+            "brief_citation_check"
+        ):
+            checker = group_choice(groups, CITATION_CHECK)
+            if checker:
+                config["citation_model"] = checker
+    except HTTPException as exc:
+        return str(exc.detail)
+    if choice:
+        config["judge_model"] = choice
+    return None
+
+
+def _unlisted_model_problem(config: Dict[str, Any]) -> Optional[str]:
+    """Why the run can't go ahead, if its summary or judge model (from the
+    experiment, its model combo or a group's choice) isn't in config.json."""
+    from utils.llm_factory import supported_llm_key
+
+    jobs = [("summary_model", "summary"), ("judge_model", "judge")]
+    if config.get("capability") == CAPABILITY_BRIEF:
+        jobs.append(("brief_model", "Brief"))
+        if config.get("brief_citation_check"):
+            jobs.append(("citation_model", "citation checker"))
+    for key, role in jobs:
+        name = config.get(key)
+        if name and supported_llm_key(str(name)) is None:
+            return (
+                f"The {role} model '{name}' is not in config.json's supported_llms. "
+                "Choose another in Group Settings > LLMs, or in the experiment."
+            )
+    return None
 
 
 def run_config_snapshot(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -469,6 +561,10 @@ def run_config_snapshot(config: Dict[str, Any]) -> Dict[str, Any]:
         snapshot.get("summary_model") or _default_summary_model()
     )
     snapshot["judge_model"] = snapshot.get("judge_model") or snapshot["summary_model"]
+    if snapshot.get("capability") == CAPABILITY_BRIEF and not snapshot.get(
+        "citation_model"
+    ):
+        snapshot["citation_model"] = snapshot["judge_model"]
     return _json_safe(snapshot)
 
 
@@ -481,6 +577,7 @@ def effective_config(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     for key in (
         "embedding_model",
         "summary_model",
+        "judge_model",
         "rerank_model",
         "max_rerank_candidates",
         "max_tokens",
@@ -502,6 +599,10 @@ def build_case_runner(
         return lambda case_input: _run_search(case_input, config, db, pg, data_source)
     if capability == CAPABILITY_AI_SUMMARY:
         return lambda case_input: _run_summary(case_input, config, db, pg, data_source)
+    if capability == CAPABILITY_BRIEF:
+        from ui.backend.services.brief_experiment import run_brief_case
+
+        return lambda case_input: run_brief_case(case_input, config, data_source)
     raise ValueError(f"Unknown capability: {capability!r}")
 
 
@@ -581,30 +682,38 @@ def _format_judge_context(output: Dict[str, Any]) -> str:
 
 
 async def _judge_call(
-    prompt: str, model_key: Optional[str]
+    prompt: str,
+    model_key: Optional[str],
+    system: str = _JUDGE_SYSTEM_PROMPT,
 ) -> Tuple[str, Dict[str, Any]]:
     """Raw LLM completion for judging — deliberately NOT routed through the
     AI-summary templates (which would reframe the rubric as a search query).
 
-    Returns ``(reply_text, usage)`` where ``usage`` is the token-usage payload
-    from ``summarize_usage_metadata`` so judge calls are cost-tracked.
+    Returns ``(reply_text, usage)``: the reply's JSON object (see
+    ``judge_reply.leading_json``) and the token-usage payload from
+    ``summarize_usage_metadata``, so judge calls are cost-tracked. The answer
+    may use up to ``judge_max_tokens()`` tokens.
     """
     from langchain_core.callbacks import UsageMetadataCallbackHandler
     from langchain_core.messages import HumanMessage, SystemMessage
 
-    from ui.backend.services.llm_service import summarize_usage_metadata
+    from ui.backend.services.llm_service import (
+        _strip_code_fences,
+        summarize_usage_metadata,
+    )
     from utils.llm_factory import get_llm, message_text
 
-    llm = get_llm(model=model_key, temperature=0.0, max_tokens=300)
+    llm = get_llm(model=model_key, temperature=0.0, max_tokens=judge_max_tokens())
     usage_handler = UsageMetadataCallbackHandler()
     response = await llm.ainvoke(
         [
-            SystemMessage(content=_JUDGE_SYSTEM_PROMPT),
+            SystemMessage(content=system),
             HumanMessage(content=prompt),
         ],
         config={"callbacks": [usage_handler]},
     )
-    return message_text(response), summarize_usage_metadata(usage_handler, model_key)
+    reply = leading_json(_strip_code_fences(message_text(response).strip()))
+    return reply, summarize_usage_metadata(usage_handler, model_key)
 
 
 def make_judge_factory(config: Dict[str, Any]) -> JudgeFactory:
@@ -620,6 +729,10 @@ def make_judge_factory(config: Dict[str, Any]) -> JudgeFactory:
     )
 
     async def factory(output, expectations):
+        if output.get("capability") == CAPABILITY_BRIEF:
+            from ui.backend.services.brief_experiment import judge_brief
+
+            return await judge_brief(output, expectations, model_key)
         # Judge the raw AI summary; references + search results are context only.
         summary = str(output.get("raw_summary") or output.get("summary") or "")
         refs_text = _format_judge_references(output.get("references") or [])
@@ -684,7 +797,7 @@ def _case_usage_totals(output: Any) -> Dict[str, Any]:
         entries: List[Dict[str, Any]] = []
         if isinstance(output, dict):
             if isinstance(output.get("usage"), dict):
-                entries.append(output["usage"])
+                entries.extend(output["usage"].get("model_usage") or [output["usage"]])
             entries.extend(
                 e for e in output.get("judge_usage") or [] if isinstance(e, dict)
             )
@@ -708,38 +821,70 @@ def _case_usage_totals(output: Any) -> Dict[str, Any]:
 
 
 async def evaluate_case(
-    case_input: Dict[str, Any],
+    case_input: Any,
     expectations: List[Dict[str, Any]],
     runner: CaseRunner,
     judge_factory: Optional[JudgeFactory] = None,
 ) -> Dict[str, Any]:
     """Run one case and evaluate its assertions. Errors are isolated, not raised."""
     started = time.time()
+    output = None
     try:
         output = await runner(case_input)
+        if output.get("capability") == CAPABILITY_BRIEF and (
+            not output.get("written") or not (output.get("summary") or "").strip()
+        ):
+            return missing_brief_result(
+                output, expectations, started, _case_usage_totals(output)
+            )
+        latency_ms = int((time.time() - started) * 1000)
+        if isinstance(case_input, TemplateSection):
+            assertion_results = await grade_template_checks(
+                output, expectations, judge_factory
+            )
+            passed = all(r.get("passed") for r in assertion_results)
+            # A check the system could not grade has no score of its own.
+            score = min(
+                (r.get("score", 0.0) for r in assertion_results if not r.get("error")),
+                default=1.0,
+            )
+        else:
+            judge_fn = (
+                await judge_factory(output, expectations) if judge_factory else None
+            )
+            assertion_results, passed, score = evaluate_assertions(
+                expectations, output, judge_fn=judge_fn
+            )
     except Exception as exc:
         logger.exception("Evaluation case errored")
         return {
             "status": RESULT_ERROR,
             "score": None,
-            "actual_output": None,
+            "actual_output": output,
             "assertion_results": None,
             "latency_ms": int((time.time() - started) * 1000),
-            "error_message": str(exc)[:500],
-            **_NO_CASE_USAGE,
+            "error_message": (
+                "The evaluator could not grade this output."
+                if output is not None
+                else str(exc)[:500]
+            ),
+            **_case_usage_totals(output),
         }
-    latency_ms = int((time.time() - started) * 1000)
-    judge_fn = await judge_factory(output, expectations) if judge_factory else None
-    assertion_results, passed, score = evaluate_assertions(
-        expectations, output, judge_fn=judge_fn
+    grading_error = brief_grading_error(assertion_results)
+    # A failed check decides the result; "error" only when nothing failed and a
+    # check could not be graded (see section_outcome).
+    status = (
+        section_outcome(assertion_results)
+        if grading_error
+        else (RESULT_PASS if passed else RESULT_FAIL)
     )
     return {
-        "status": RESULT_PASS if passed else RESULT_FAIL,
-        "score": score,
+        "status": status,
+        "score": None if status == RESULT_ERROR else score,
         "actual_output": output,
         "assertion_results": assertion_results,
         "latency_ms": latency_ms,
-        "error_message": None,
+        "error_message": grading_error,
         # Judge usage is stashed on the output by the judge factory, so the
         # totals must be computed after the judge has run.
         **_case_usage_totals(output),
@@ -759,7 +904,7 @@ async def _load_cases(session, dataset_id) -> List[TestCase]:
 
 
 def _resolve_case_plan(
-    case_expectations: Dict[str, Any], case_id: str
+    case_expectations: Dict[str, Any], case_id: str, capability: Optional[str] = None
 ) -> Tuple[bool, List[Dict[str, Any]]]:
     """From the assertion matrix, return ``(is_active, active_assertions)``.
 
@@ -788,10 +933,15 @@ def _resolve_case_plan(
         assertion = columns[i]
         override = overrides[i] if i < len(overrides) else None
         if (
-            assertion.get("type") == "llm_judge"
+            assertion.get("type")
+            in ("llm_judge", "brief_writing", "brief_factual", "brief_relevance")
             and isinstance(override, str)
             and override.strip()
         ):
+            from ui.backend.services.brief_experiment_claims import is_factual_criterion
+
+            if capability == "brief" and is_factual_criterion(assertion):
+                assertion = {**assertion, "type": "brief_factual"}
             assertion = {**assertion, "rubric": override.strip()}
         assertions.append(assertion)
     return True, assertions
@@ -848,18 +998,8 @@ async def _mark_failed(session, experiment: TestExperiment, message: str) -> Non
     await session.commit()
 
 
-def _progress_stats(completed: int, total: int) -> Dict[str, Any]:
-    """A lightweight progress marker stored in a run's ``summary_stats`` while it
-    is in flight, so the polling UI can show "completed of total cases".
-
-    It is replaced by the real aggregate stats (``compute_summary_stats``) once
-    the run finishes, so a running run never carries pass/score numbers.
-    """
-    return {"progress": {"completed": completed, "total": total}}
-
-
 def _active_case_plan(
-    matrix: Dict[str, Any], cases: List[TestCase]
+    matrix: Dict[str, Any], cases: List[TestCase], capability: Optional[str] = None
 ) -> List[Tuple[TestCase, List[Dict[str, Any]]]]:
     """Resolve the cases that will actually run and the assertions each needs.
 
@@ -868,7 +1008,7 @@ def _active_case_plan(
     """
     plan: List[Tuple[TestCase, List[Dict[str, Any]]]] = []
     for case in cases:
-        active, assertions = _resolve_case_plan(matrix, str(case.id))
+        active, assertions = _resolve_case_plan(matrix, str(case.id), capability)
         if active:
             plan.append((case, assertions))
     return plan
@@ -888,7 +1028,7 @@ def _build_result_row(
     return TestResult(
         experiment_id=experiment.id,
         run_id=run.id,
-        test_case_id=case.id,
+        test_case_id=None if isinstance(case, TemplateSection) else case.id,
         **stored,
     )
 
@@ -911,11 +1051,18 @@ async def _record_run_usage(
     from decimal import Decimal
 
     from ui.backend.services.usage_recorder import record_llm_usage
+    from utils.llm_factory import resolve_effective_model_key
 
     try:
         stats = run.summary_stats or {}
         usage = {
-            "llm_model": cfg.get("summary_model") or cfg.get("judge_model"),
+            # The supported_llms key, as each call's usage is labelled, even
+            # when the experiment names the model by its provider id.
+            "llm_model": resolve_effective_model_key(
+                cfg.get("brief_model")
+                or cfg.get("summary_model")
+                or cfg.get("judge_model")
+            ),
             "prompt_tokens": stats.get("prompt_tokens"),
             "completion_tokens": stats.get("completion_tokens"),
         }
@@ -970,10 +1117,30 @@ async def _execute(
     # Resolve the chosen model combo into concrete embedding/summary/reranker
     # models, then overlay any "run as group" settings, so the run matches the
     # search UI / that group's configuration.
-    config = await _apply_group(session, effective_config(experiment.config))
+    requested = dict(experiment.config or {})
+    if dataset.capability == CAPABILITY_BRIEF:
+        from pipeline.db.config import UI_MODEL_COMBOS, get_default_model_combo
+        from ui.backend.services.brief_experiment import configure_brief
+
+        requested.pop("brief_topic", None)  # Older experiments stored a separate topic.
+        requested["capability"] = CAPABILITY_BRIEF
+        requested["model_combo"] = (
+            requested.get("model_combo") or get_default_model_combo()
+        )
+        configure_brief(requested, UI_MODEL_COMBOS[requested["model_combo"]])
+    config = await _apply_group(session, effective_config(requested))
+    problem = await _apply_judge_choice(session, config, triggered_by_user_id)
+    problem = problem or _unlisted_model_problem(config)
+    if problem:
+        await _fail_run(session, experiment, run, problem)
+        return
     run.config = run_config_snapshot(config)
     try:
-        runner = build_case_runner(dataset.capability, config, dataset.data_source)
+        runner = build_case_runner(
+            dataset.capability,
+            run.config if dataset.capability == CAPABILITY_BRIEF else config,
+            dataset.data_source,
+        )
     except Exception as exc:
         logger.exception("Failed to build case runner")
         await _fail_run(session, experiment, run, str(exc))
@@ -985,22 +1152,50 @@ async def _execute(
     # progress (and stream each result) as the run advances. Committing per case
     # — safe because the session is created with expire_on_commit=False — lets
     # the polling UI report how far along the run is instead of a blind "running".
-    plan = _active_case_plan(matrix, await _load_cases(session, dataset.id))
+    if dataset.capability == CAPABILITY_BRIEF:
+        try:
+            plan = await template_plan(session, config, matrix)
+        except TemplateSelectionError as exc:
+            await _fail_run(session, experiment, run, str(exc))
+            return
+    else:
+        plan = _active_case_plan(
+            matrix, await _load_cases(session, dataset.id), dataset.capability
+        )
     total = len(plan)
-    run.summary_stats = _progress_stats(0, total)
+    sections = (
+        [
+            {
+                "template": case.template.name,
+                "heading": case.headings[case.position].title,
+                "number": case.number,
+            }
+            for case, _ in plan
+        ]
+        if dataset.capability == CAPABILITY_BRIEF
+        else None
+    )
+    run.summary_stats = _progress_stats(0, total, sections)
     await session.commit()
 
     case_results: List[Dict[str, Any]] = []
     for completed, (case, assertions) in enumerate(plan, start=1):
-        outcome = await evaluate_case(case.input, assertions, runner, judge_factory)
+        if isinstance(case, TemplateSection):
+            outcome = await case.evaluate(assertions, runner, judge_factory)
+        else:
+            outcome = await evaluate_case(case.input, assertions, runner, judge_factory)
         case_results.append(outcome)
         session.add(_build_result_row(experiment, run, case, outcome))
-        run.summary_stats = _progress_stats(completed, total)
+        run.summary_stats = _progress_stats(completed, total, sections)
         await session.commit()
 
     run.summary_stats = compute_summary_stats(
         case_results, int((time.time() - started) * 1000)
     )
+    if dataset.capability == CAPABILITY_BRIEF:
+        from ui.backend.services.brief_score_metrics import factual_claim_metrics
+
+        run.summary_stats = {**run.summary_stats, **factual_claim_metrics(case_results)}
     run.status = EXPERIMENT_COMPLETED
     run.finished_at = _utcnow()
     _mirror_run_to_experiment(experiment, run)

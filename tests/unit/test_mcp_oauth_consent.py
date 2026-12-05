@@ -45,7 +45,12 @@ def _app_origin() -> str:
 def _session(user_id: str) -> str:
     """A web sign-in session cookie as the main app issues it."""
     return jwt.encode(
-        {"sub": user_id, "aud": ["fastapi-users:auth"], "exp": int(time.time()) + 600},
+        {
+            "sub": user_id,
+            "aud": ["fastapi-users:auth"],
+            "exp": int(time.time()) + 600,
+            "auth_time": int(time.time()),
+        },
         SECRET,
         algorithm="HS256",
     )

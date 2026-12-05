@@ -170,6 +170,7 @@ services:
       - RATE_LIMIT_SEARCH=${RATE_LIMIT_SEARCH:-30/minute}
       - RATE_LIMIT_DEFAULT=${RATE_LIMIT_DEFAULT:-60/minute}
       - RATE_LIMIT_AI=${RATE_LIMIT_AI:-10/minute}
+      - AI_DAILY_COST_LIMIT_USD=${AI_DAILY_COST_LIMIT_USD:-}
       # User module (auth & permissions): off | on_passive | on_active
       - USER_MODULE=${USER_MODULE:-off}
       - AUTH_SECRET_KEY=${AUTH_SECRET_KEY:?Set AUTH_SECRET_KEY to a random 32+ char string (openssl rand -hex 32)}
@@ -206,9 +207,12 @@ services:
     container_name: mcp
     expose:
       - "8001"
+    volumes:
+      - ${CUSTOMIZE_ASSETS:-./customize}:/app/mcp-branding:ro
     env_file:
       - .env
     environment:
+      - MCP_BRANDING_DIR=/app/mcp-branding
       - QDRANT_HOST=http://host.docker.internal:6333
       - QDRANT_API_KEY=${QDRANT_API_KEY}
       - POSTGRES_HOST=${POSTGRES_HOST:-postgres}
@@ -221,6 +225,7 @@ services:
       - AUTH_SECRET_KEY=${AUTH_SECRET_KEY}
       - APP_BASE_URL=${APP_BASE_URL:-https://evidencelab.ai}
       - MCP_API_KEY=${MCP_API_KEY:-}
+      - AI_DAILY_COST_LIMIT_USD=${AI_DAILY_COST_LIMIT_USD:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -251,6 +256,12 @@ services:
       additional_contexts:
         customize: ${CUSTOMIZE_ASSETS:-./customize}
         config: ${CONFIG_SRC:-.}
+      # REACT_APP_API_KEY goes in as a build secret, and Docker doesn't look at
+      # secrets when it reuses cached steps, so the web app is always built
+      # afresh: a cached page could keep an old key.
+      no_cache: true
+      secrets:
+        - react_app_api_key
       args:
         - REACT_APP_AI_SUMMARY_ON=${REACT_APP_AI_SUMMARY_ON:-false}
         - REACT_APP_SEARCH_SEMANTIC_HIGHLIGHTS=${REACT_APP_SEARCH_SEMANTIC_HIGHLIGHTS:-true}
@@ -259,7 +270,6 @@ services:
         - REACT_APP_API_BASE_URL=${REACT_APP_API_BASE_URL:-/api}
         - REACT_APP_BASE_PATH=${REACT_APP_BASE_PATH:-}
         - REACT_APP_USER_MODULE=${REACT_APP_USER_MODULE:-off}
-        - REACT_APP_API_KEY=${REACT_APP_API_KEY:-}
         - REACT_APP_USER_FEEDBACK=${REACT_APP_USER_FEEDBACK:-0}
         - REACT_APP_OPERATOR_NAME=${REACT_APP_OPERATOR_NAME:-}
         - REACT_APP_OPERATOR_ADDRESS=${REACT_APP_OPERATOR_ADDRESS:-}
@@ -277,6 +287,9 @@ services:
       - RATE_LIMIT_AI=${RATE_LIMIT_AI:-10/minute}
       - OAUTH_MICROSOFT_CLIENT_ID=${OAUTH_MICROSOFT_CLIENT_ID:-}
       - OAUTH_MICROSOFT_TENANT_ID=${OAUTH_MICROSOFT_TENANT_ID:-}
+      # Content-Security-Policy on the web pages; empty = the built-in default.
+      # See docs/admin/third-party-services.md.
+      - UI_CSP_POLICY=${UI_CSP_POLICY:-}
     depends_on:
       - api
     networks:
@@ -323,3 +336,10 @@ services:
 networks:
   app-network:
     driver: bridge
+
+# The web interface's API key reaches the ui build as a build secret, not a
+# build argument, so it is not kept in the image's history (see
+# ui/frontend/Dockerfile.prod).
+secrets:
+  react_app_api_key:
+    environment: REACT_APP_API_KEY

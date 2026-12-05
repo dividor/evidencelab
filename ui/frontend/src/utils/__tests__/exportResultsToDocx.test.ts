@@ -24,6 +24,7 @@ import {
 } from '../exportResultsToDocx';
 import { buildGroupedReferences, extractCitedNumbers } from '../citations';
 import type { SearchResult } from '../../types/api';
+import { wordLinks } from '../../tests/helpers/wordLinks';
 
 const makeResult = (overrides: Partial<SearchResult> = {}): SearchResult => ({
   chunk_id: 'c1',
@@ -59,20 +60,26 @@ describe('buildExportFilename', () => {
 
 const LINKS: DocLinks = { siteOrigin: 'https://evidencelab.ai', target: 'source', apiBase: '/api' };
 
+const HTTPS_EXAMPLE_ORG_REPORTS_R1 = 'https://example.org/reports/r1.pdf';
+const IMPACT_OF_CLIMATE_CHANGE_ON = 'impact of climate change on food security';
+const BANGLADESH_NUTRITION_EVALUATION = 'Bangladesh Nutrition Evaluation';
+const SAHEL_FOOD_SECURITY_REVIEW = 'Sahel Food Security Review';
+const REFERENCES = '>References<';
+
 describe('resolveResultLink', () => {
   test('prefers a top-level pdf_url when present and appends page anchor', () => {
     const link = resolveResultLink(
-      makeResult({ pdf_url: 'https://example.org/reports/r1.pdf', page_num: 12 }),
+      makeResult({ pdf_url: HTTPS_EXAMPLE_ORG_REPORTS_R1, page_num: 12 }),
       LINKS,
     );
     expect(link).toBe('https://example.org/reports/r1.pdf#page=12');
   });
   test('omits page anchor on pdf_url when page_num is missing', () => {
     const link = resolveResultLink(
-      makeResult({ pdf_url: 'https://example.org/reports/r1.pdf', page_num: undefined }),
+      makeResult({ pdf_url: HTTPS_EXAMPLE_ORG_REPORTS_R1, page_num: undefined }),
       LINKS,
     );
-    expect(link).toBe('https://example.org/reports/r1.pdf');
+    expect(link).toBe(HTTPS_EXAMPLE_ORG_REPORTS_R1);
   });
   test('replaces an existing #page= fragment instead of duplicating', () => {
     const link = resolveResultLink(
@@ -121,7 +128,7 @@ describe('resolveResultLink', () => {
     expect(link).not.toMatch(/evidencelab\.ai\/\/api/);
   });
   test('the Evidence Lab target links to its copy at the page even when the source has a PDF', () => {
-    const r = makeResult({ pdf_url: 'https://example.org/reports/r1.pdf', doc_id: 'abc 1', page_num: 4 });
+    const r = makeResult({ pdf_url: HTTPS_EXAMPLE_ORG_REPORTS_R1, doc_id: 'abc 1', page_num: 4 });
     expect(resolveResultLink(r, { ...LINKS, target: 'evidence_lab' }, 'wfp')).toBe(
       'https://evidencelab.ai/api/pdf/abc%201?data_source=wfp#page=4',
     );
@@ -136,8 +143,8 @@ describe('resolveResultLink', () => {
 });
 
 describe('extractCitedNumbers', () => {
-  test('returns sorted unique numbers', () => {
-    expect(extractCitedNumbers('a [3] b [1] c [3] d [2,1]')).toEqual([1, 2, 3]);
+  test('returns unique numbers in reading order', () => {
+    expect(extractCitedNumbers('a [3] b [1] c [3] d [2,1]')).toEqual([3, 1, 2]);
   });
   test('handles multi-citation brackets with whitespace', () => {
     expect(extractCitedNumbers('See [1, 4, 7].')).toEqual([1, 4, 7]);
@@ -148,10 +155,10 @@ describe('extractCitedNumbers', () => {
 });
 
 describe('buildGroupedReferences', () => {
-  test('groups by document title and renumbers in citation order', () => {
-    // Mirrors AiSummaryReferences: citations are processed in *sorted
-    // numeric* order, then renumbered into that order. So a summary that
-    // mentions [2] first but also cites [1] and [3] still walks 1→2→3.
+  test('groups by document title and renumbers in reading order', () => {
+    // Mirrors AiSummaryReferences: citations are renumbered in the order the
+    // summary first cites them, so a summary that cites [2], then [1], then
+    // [3] reads [1], [2], [3] inline and its References list follows suit.
     const results = [
       makeResult({ title: 'Doc A', organization: 'OrgA', year: '2020', page_num: 4 }),
       makeResult({ title: 'Doc B', organization: 'OrgB', year: '2021', page_num: 1 }),
@@ -159,13 +166,13 @@ describe('buildGroupedReferences', () => {
     ];
     const groups = buildGroupedReferences('first [2], then [1] and [3]', results);
     expect(groups).toHaveLength(2);
-    // Doc A is the first group encountered (citation [1] → results[0])
-    expect(groups[0].title).toBe('Doc A');
-    expect(groups[0].refs.map((r) => r.sequential)).toEqual([1, 3]);
-    expect(groups[0].refs.map((r) => r.result.page_num)).toEqual([4, 9]);
-    expect(groups[1].title).toBe('Doc B');
-    expect(groups[1].refs.map((r) => r.sequential)).toEqual([2]);
-    expect(groups[1].refs[0].result.page_num).toBe(1);
+    // Doc B is the first group encountered (citation [2] → results[1])
+    expect(groups[0].title).toBe('Doc B');
+    expect(groups[0].refs.map((r) => r.sequential)).toEqual([1]);
+    expect(groups[0].refs[0].result.page_num).toBe(1);
+    expect(groups[1].title).toBe('Doc A');
+    expect(groups[1].refs.map((r) => r.sequential)).toEqual([2, 3]);
+    expect(groups[1].refs.map((r) => r.result.page_num)).toEqual([4, 9]);
   });
   test('skips out-of-range citation numbers', () => {
     const results = [makeResult({ title: 'Only Doc' })];
@@ -218,7 +225,7 @@ describe('markdownToParagraphs', () => {
 describe('exportResultsToDocxBlob', () => {
   const FIXED = new Date('2026-04-22T09:05:00.000Z');
   const baseOpts = {
-    query: 'impact of climate change on food security',
+    query: IMPACT_OF_CLIMATE_CHANGE_ON,
     aiSummary: '## Summary\n\nClimate change disrupts food systems. **Smallholders** bear the brunt.',
     dataSource: 'UN Humanitarian Evaluation Reports',
     now: () => FIXED,
@@ -226,7 +233,7 @@ describe('exportResultsToDocxBlob', () => {
       makeResult({
         chunk_id: 'c1',
         doc_id: 'doc-1',
-        title: 'Bangladesh Nutrition Evaluation',
+        title: BANGLADESH_NUTRITION_EVALUATION,
         organization: 'UNICEF',
         year: '2021',
         text: 'Climate change effects reduce rice productivity across rural Bangladesh. Smallholder resilience is limited.',
@@ -236,7 +243,7 @@ describe('exportResultsToDocxBlob', () => {
       makeResult({
         chunk_id: 'c2',
         doc_id: 'doc-2',
-        title: 'Sahel Food Security Review',
+        title: SAHEL_FOOD_SECURITY_REVIEW,
         organization: 'WFP',
         year: '2022',
         text: 'Recurrent droughts compressed the rain-fed cropping window and triggered pastoralist displacement.',
@@ -262,14 +269,14 @@ describe('exportResultsToDocxBlob', () => {
   test('docx contents include the query, AI summary, and every result title', async () => {
     const xml = await unzip(await exportResultsToDocxBlob(baseOpts));
     expect(xml).toContain('Evidence Lab');
-    expect(xml).toContain('impact of climate change on food security');
+    expect(xml).toContain(IMPACT_OF_CLIMATE_CHANGE_ON);
     // AI summary heading + body snippet
     expect(xml).toContain('Summary');
     expect(xml).toContain('Smallholders'); // bold run
     expect(xml).toContain('Climate change disrupts food systems.');
     // Result titles
-    expect(xml).toContain('Bangladesh Nutrition Evaluation');
-    expect(xml).toContain('Sahel Food Security Review');
+    expect(xml).toContain(BANGLADESH_NUTRITION_EVALUATION);
+    expect(xml).toContain(SAHEL_FOOD_SECURITY_REVIEW);
     // Metadata lines
     expect(xml).toContain('UNICEF');
     expect(xml).toContain('p. 42');
@@ -305,7 +312,7 @@ describe('exportResultsToDocxBlob', () => {
       await exportResultsToDocxBlob({ ...baseOpts, results: [] }),
     );
     expect(xml).toContain('Search Results (0)');
-    expect(xml).toContain('impact of climate change on food security');
+    expect(xml).toContain(IMPACT_OF_CLIMATE_CHANGE_ON);
   });
 
   test('default body and heading fonts are configured to match the web app', async () => {
@@ -319,8 +326,7 @@ describe('exportResultsToDocxBlob', () => {
 
   test('PDF hyperlinks include a #page= anchor pointing at the cited page', async () => {
     const zip = await JSZip.loadAsync(await (await exportResultsToDocxBlob(baseOpts)).arrayBuffer());
-    const rels = await zip.file('word/_rels/document.xml.rels')!.async('string');
-    expect(rels).toContain('https://example.org/reports/bangladesh.pdf#page=42');
+    expect(await wordLinks(zip)).toContain('https://example.org/reports/bangladesh.pdf#page=42');
   });
 
   test('renders a References section listing each cited document', async () => {
@@ -331,8 +337,8 @@ describe('exportResultsToDocxBlob', () => {
     };
     const xml = await unzip(await exportResultsToDocxBlob(opts));
     expect(xml).toContain('References');
-    expect(xml).toContain('Bangladesh Nutrition Evaluation');
-    expect(xml).toContain('Sahel Food Security Review');
+    expect(xml).toContain(BANGLADESH_NUTRITION_EVALUATION);
+    expect(xml).toContain(SAHEL_FOOD_SECURITY_REVIEW);
     expect(xml).toContain('p.42');
     expect(xml).toContain('p.9');
   });
@@ -348,7 +354,7 @@ describe('exportResultsToDocxBlob', () => {
     // get a `<w:numPr>` property; a clean references list should not.)
     // We assert the heading is present but no bullet-style numPr follows it
     // before the next H1 (Search Results).
-    const refsIdx = xml.indexOf('>References<');
+    const refsIdx = xml.indexOf(REFERENCES);
     const nextH1Idx = xml.indexOf('Search Results', refsIdx);
     const refsBlock = xml.slice(refsIdx, nextH1Idx);
     expect(refsBlock).not.toContain('<w:numPr>');
@@ -363,11 +369,11 @@ describe('exportResultsToDocxBlob', () => {
     const zip = await JSZip.loadAsync(
       await (await exportResultsToDocxBlob(opts)).arrayBuffer(),
     );
-    const rels = await zip.file('word/_rels/document.xml.rels')!.async('string');
+    const links = (await wordLinks(zip)).join('\n');
     // Both result-1 PDF and result-2 fallback SPA link should be referenced
     // via hyperlink relationships, sourced from the inline [N] markers.
-    expect(rels).toContain('https://example.org/reports/bangladesh.pdf#page=42');
-    expect(rels).toContain('/api/pdf/doc-2');
+    expect(links).toContain('https://example.org/reports/bangladesh.pdf#page=42');
+    expect(links).toContain('/api/pdf/doc-2');
   });
 
   test('References section uses each document\'s own citation numbers', async () => {
@@ -400,7 +406,7 @@ describe('exportResultsToDocxBlob', () => {
       ],
     };
     const xml = await unzip(await exportResultsToDocxBlob(opts));
-    const refsIdx = xml.indexOf('>References<');
+    const refsIdx = xml.indexOf(REFERENCES);
     expect(refsIdx).toBeGreaterThan(-1);
     const refsBlock = xml.slice(refsIdx);
     // The first reference entry (Same Doc) should contain BOTH 1 and 3
@@ -437,7 +443,7 @@ describe('exportResultsToDocxBlob', () => {
     // Isolate the AI summary body (between its heading and the References
     // heading) so we inspect only the inline markers, not page numbers or
     // result-card numbering elsewhere in the document.
-    const body = xml.slice(xml.indexOf('Findings'), xml.indexOf('>References<'));
+    const body = xml.slice(xml.indexOf('Findings'), xml.indexOf(REFERENCES));
     // Inline markers render the sequential display numbers...
     expect(body).toMatch(/<w:t[^>]*>1<\/w:t>/);
     expect(body).toMatch(/<w:t[^>]*>2<\/w:t>/);
@@ -454,7 +460,7 @@ describe('exportResultsToDocxBlob', () => {
     const xml = await unzip(await exportResultsToDocxBlob(opts));
     // Heading text 'References' must not appear in document.xml when the
     // summary cites nothing — keeps short summaries clean.
-    expect(xml).not.toContain('>References<');
+    expect(xml).not.toContain(REFERENCES);
   });
 
   test('H1 default style is bigger than H2 and brand blue', async () => {
@@ -490,7 +496,7 @@ describe('table & figure screenshots', () => {
 
   /** A mock `fetch` that returns the 1×1 PNG (or fails) for the /file/ URL. */
   const mockImageFetch = (mode: 'ok' | 'notfound' | 'reject' = 'ok') =>
-    jest.fn(async () => {
+    vi.fn(async () => {
       if (mode === 'reject') throw new Error('network down');
       return {
         ok: mode === 'ok',
@@ -563,7 +569,7 @@ describe('table & figure screenshots', () => {
   });
 
   test('skips a screenshot that fails to fetch but still produces the document', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const blob = await exportResultsToDocxBlob(
       exportOpts({ fetchFn: mockImageFetch('reject') }),
     );

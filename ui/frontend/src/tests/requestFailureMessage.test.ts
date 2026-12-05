@@ -1,4 +1,4 @@
-import { requestFailureMessage } from '../utils/assistantStream';
+import { requestFailureMessage, streamAssistantChat } from '../utils/assistantStream';
 
 const response = (status: number, statusText: string, body: unknown) =>
   ({ status, statusText, json: async () => body }) as unknown as Response;
@@ -25,6 +25,18 @@ describe('requestFailureMessage', () => {
     );
   });
 
+  test('shows a 429 reason as it is', async () => {
+    const message =
+      "Today's AI allowance for this site has been used. Search still works; AI features return at 00:00 UTC.";
+    const r = response(429, 'Too Many Requests', { detail: message });
+    expect(await requestFailureMessage(r)).toBe(message);
+  });
+
+  test('keeps the status for a 429 without a reason', async () => {
+    const r = response(429, 'Too Many Requests', { error: 'Rate limit exceeded: 10 per 1 minute' });
+    expect(await requestFailureMessage(r)).toBe('Request failed: 429 Too Many Requests');
+  });
+
   test('keeps the status when the body is not JSON', async () => {
     const r = {
       status: 502,
@@ -35,4 +47,24 @@ describe('requestFailureMessage', () => {
     } as unknown as Response;
     expect(await requestFailureMessage(r)).toBe('Request failed: 502 Bad Gateway');
   });
+});
+
+test.each([
+  { usageContext: null, expected: ['The Assistant server didn’t respond. Try sending your question again.', true] },
+  { usageContext: 'brief' as const, expected: ['Request failed: 504 Gateway Timeout'] },
+])('reports an Assistant gateway error as ready to resend ($usageContext)', async ({ usageContext, expected }) => {
+  const originalFetch = global.fetch;
+  const fetch = vi.fn().mockResolvedValue(response(504, 'Gateway Timeout', {}));
+  global.fetch = fetch;
+  const handlers = {
+    onPhase: vi.fn(), onPlan: vi.fn(), onSearchStatus: vi.fn(), onToken: vi.fn(),
+    onSources: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+  };
+  try {
+    await streamAssistantChat({ apiBaseUrl: '/api', query: 'Cash transfers', usageContext, handlers });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(handlers.onError).toHaveBeenCalledWith(...expected);
+  } finally {
+    global.fetch = originalFetch;
+  }
 });

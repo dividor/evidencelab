@@ -6,10 +6,11 @@ FastAPI server that provides semantic search over indexed documents in Qdrant.
 import logging
 import os
 import signal
-from typing import List, Optional
+from typing import Any, List, Optional
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request  # noqa: F401
+from fastapi.background import BackgroundTasks
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,6 +28,7 @@ from pipeline.db import (
     get_default_filter_fields,
     load_datasources_config,
 )
+from pipeline.db.postgres_client_base import PostgresPoolTimeout
 from pipeline.utilities.tasks import app as celery_app
 from ui.backend import schemas as _api_schemas
 from ui.backend.routes import assistant as assistant_routes
@@ -61,6 +63,12 @@ from ui.backend.routes.search import (
 )
 from ui.backend.routes.stats import get_stats as _get_stats
 from ui.backend.schemas import DocumentMetadataUpdate, TocUpdate
+from ui.backend.services.ai_daily_limit import (
+    AiDailyLimitReached,
+    ai_daily_limit_handler,
+    validate_ai_daily_limit_setting,
+)
+from ui.backend.services.data_source_grants import load_request_grants
 from ui.backend.services.search import (
     RERANK_MODEL,
     get_models,
@@ -75,6 +83,14 @@ from ui.backend.utils.app_limits import (
     rate_limit_exceeded_handler,
 )
 from ui.backend.utils.app_state import get_db_for_source, get_pg_for_source, logger
+from ui.backend.utils.errors import (
+    API_DEBUG,
+    BUSY_DETAIL,
+    INTERNAL_ERROR_DETAIL,
+    INVALID_REQUEST_DETAIL,
+    value_error_detail,
+)
+from ui.backend.utils.llm_footprint import validate_footprint_settings
 
 # Add parent directory to path for imports
 
@@ -121,6 +137,11 @@ else:
     USER_MODULE_MODE = "off"
 # Auth module is loaded (True for both on_passive and on_active)
 USER_MODULE = USER_MODULE_MODE != "off"
+
+# A malformed daily AI limit stops the api here, not at the first AI request.
+validate_ai_daily_limit_setting()
+# So does a footprint setting EcoLogits doesn't know (a model or zone).
+validate_footprint_settings()
 
 # API Key Authentication
 API_KEY = os.environ.get("API_SECRET_KEY")
@@ -171,9 +192,11 @@ async def verify_api_key(request: Request, api_key: str = Depends(api_key_header
 # that strips a path prefix (e.g. nginx /api/ → /).
 ROOT_PATH = os.environ.get("API_ROOT_PATH", "")
 
+# After the key check: hold a signed-in user's request to the data sources
+# their groups were given (services/data_source_grants.py).
 app = FastAPI(
     title="Evidence Lab API",
-    dependencies=[Depends(verify_api_key)],
+    dependencies=[Depends(verify_api_key), Depends(load_request_grants)],
     root_path=ROOT_PATH,
     docs_url="/docs",
     redoc_url="/redoc",
@@ -213,6 +236,7 @@ app.openapi = _custom_openapi  # type: ignore[method-assign]
 # Add rate limiter to app
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
+app.add_exception_handler(AiDailyLimitReached, ai_daily_limit_handler)
 app.state.highlight_cache = highlight_routes._highlight_cache
 
 
@@ -238,7 +262,6 @@ API_GZIP_LEVEL = int(os.environ.get("API_GZIP_LEVEL", "6"))
 _main_logger = logging.getLogger(__name__)
 
 # Debug flag — when true, exception handlers return full error details.
-API_DEBUG = os.environ.get("API_DEBUG", "false").lower() in ("1", "true", "yes")
 
 
 class RequestBodyLimitMiddleware(BaseHTTPMiddleware):
@@ -252,10 +275,6 @@ class RequestBodyLimitMiddleware(BaseHTTPMiddleware):
                 content={"detail": "Request body too large"},
             )
         return await call_next(request)
-
-
-# Safe ValueError prefixes whose details can be shown to clients.
-_SAFE_VALUE_ERROR_PREFIXES = ("Invalid data_source:",)
 
 
 @app.exception_handler(RequestValidationError)
@@ -273,15 +292,21 @@ async def request_validation_handler(request: Request, exc: RequestValidationErr
 @app.exception_handler(ValueError)
 async def value_error_handler(request: Request, exc: ValueError):
     """Convert ValueError to HTTP 400 — sanitise detail in production."""
-    msg = str(exc)
-    if API_DEBUG or any(msg.startswith(p) for p in _SAFE_VALUE_ERROR_PREFIXES):
-        return JSONResponse(status_code=400, content={"detail": msg})
+    detail = value_error_detail(exc)
+    if detail == INVALID_REQUEST_DETAIL:
+        _main_logger.warning(
+            "ValueError on %s %s: %s", request.method, request.url.path, exc
+        )
+    return JSONResponse(status_code=400, content={"detail": detail})
+
+
+@app.exception_handler(PostgresPoolTimeout)
+async def postgres_pool_timeout_handler(request: Request, exc: PostgresPoolTimeout):
+    """A request that waited too long for a database connection: busy, not broken."""
     _main_logger.warning(
-        "ValueError on %s %s: %s", request.method, request.url.path, msg
+        "No database connection for %s %s: %s", request.method, request.url.path, exc
     )
-    return JSONResponse(
-        status_code=400, content={"detail": "Invalid request parameters"}
-    )
+    return JSONResponse(status_code=503, content={"detail": BUSY_DETAIL})
 
 
 @app.exception_handler(Exception)
@@ -290,7 +315,7 @@ async def generic_exception_handler(request: Request, exc: Exception):
     _main_logger.exception(
         "Unhandled exception on %s %s", request.method, request.url.path
     )
-    detail = str(exc) if API_DEBUG else "Internal server error"
+    detail = str(exc) if API_DEBUG else INTERNAL_ERROR_DETAIL
     return JSONResponse(status_code=500, content={"detail": detail})
 
 
@@ -608,6 +633,7 @@ async def get_facets(
     language: Optional[str] = None,
     data_source: Optional[str] = None,
     q: Optional[str] = None,
+    count_documents: bool = False,
 ):
     search_routes.get_db_for_source = get_db_for_source
     search_routes.get_default_filter_fields = get_default_filter_fields
@@ -621,6 +647,7 @@ async def get_facets(
         language=language,
         data_source=data_source,
         q=q,
+        count_documents=count_documents,
     )
 
 
@@ -636,19 +663,41 @@ def get_document_logs(doc_id: str, data_source: Optional[str] = None):
 
 
 def update_document_toc(
-    doc_id: str, body: TocUpdate, data_source: Optional[str] = None
+    doc_id: str,
+    body: TocUpdate,
+    request: Request,
+    background: BackgroundTasks,
+    data_source: Optional[str],
+    admin: Any,
 ):
     documents_routes.get_db_for_source = get_db_for_source
-    return _update_document_toc(doc_id=doc_id, toc_update=body, data_source=data_source)
+    return _update_document_toc(
+        doc_id=doc_id,
+        toc_update=body,
+        request=request,
+        background=background,
+        data_source=data_source,
+        admin=admin,
+    )
 
 
 def update_document_metadata(
-    doc_id: str, body: DocumentMetadataUpdate, data_source: Optional[str] = None
+    doc_id: str,
+    body: DocumentMetadataUpdate,
+    request: Request,
+    background: BackgroundTasks,
+    data_source: Optional[str],
+    admin: Any,
 ):
     documents_routes.get_db_for_source = get_db_for_source
     documents_routes.get_pg_for_source = get_pg_for_source
     return _update_document_metadata(
-        doc_id=doc_id, update=body, data_source=data_source
+        doc_id=doc_id,
+        update=body,
+        request=request,
+        background=background,
+        data_source=data_source,
+        admin=admin,
     )
 
 
@@ -670,14 +719,32 @@ async def get_queue_status():
     return await _get_queue_status()
 
 
-def reprocess_document(doc_id: str, data_source: Optional[str] = None):
+def reprocess_document(
+    doc_id: str,
+    request: Request,
+    background: BackgroundTasks,
+    data_source: Optional[str],
+    admin: Any,
+    replace_summary: bool,
+):
     documents_routes.get_db_for_source = get_db_for_source
-    return _reprocess_document(doc_id=doc_id, data_source=data_source)
+    return _reprocess_document(
+        doc_id=doc_id,
+        request=request,
+        background=background,
+        data_source=data_source,
+        admin=admin,
+        replace_summary=replace_summary,
+    )
 
 
-async def reprocess_document_toc(doc_id: str, data_source: Optional[str] = None):
+async def reprocess_document_toc(
+    doc_id: str, request: Request, data_source: Optional[str], admin: Any
+):
     documents_routes.get_db_for_source = get_db_for_source
-    return await _reprocess_document_toc(doc_id=doc_id, data_source=data_source)
+    return await _reprocess_document_toc(
+        doc_id=doc_id, request=request, data_source=data_source, admin=admin
+    )
 
 
 async def serve_pdf(doc_id: str, data_source: Optional[str] = None):
@@ -869,43 +936,15 @@ if USER_MODULE:
 
     @app.on_event("startup")
     async def promote_first_superuser():
-        """Auto-promote a user to superuser based on FIRST_SUPERUSER_EMAIL."""
+        """Make the FIRST_SUPERUSER_EMAIL account an administrator, once verified."""
         if not _FIRST_SUPERUSER_EMAIL:
             return
-        from sqlalchemy import select
-        from sqlalchemy import update as sa_update
-
+        from ui.backend.auth import first_admin
         from ui.backend.auth.db import async_session_factory
-        from ui.backend.auth.models import User
 
-        async with async_session_factory() as session:
-            result = await session.execute(
-                select(User).where(User.email == _FIRST_SUPERUSER_EMAIL)
-            )
-            user = result.scalars().first()
-            if user is None:
-                logger.info(
-                    "FIRST_SUPERUSER_EMAIL=%s — user not registered yet; "
-                    "will be promoted on next restart after registration.",
-                    _FIRST_SUPERUSER_EMAIL,
-                )
-                return
-            if user.is_superuser:
-                logger.debug(
-                    "FIRST_SUPERUSER_EMAIL=%s — already a superuser.",
-                    _FIRST_SUPERUSER_EMAIL,
-                )
-                return
-            await session.execute(
-                sa_update(User)
-                .where(User.id == user.id)
-                .values(is_superuser=True, is_verified=True)
-            )
-            await session.commit()
-            logger.info(
-                "Promoted %s to superuser (FIRST_SUPERUSER_EMAIL).",
-                _FIRST_SUPERUSER_EMAIL,
-            )
+        await first_admin.promote_first_superuser(
+            async_session_factory, _FIRST_SUPERUSER_EMAIL
+        )
 
     # Expose USER_MODULE mode so config route can read it
     app.state.user_module_enabled = True

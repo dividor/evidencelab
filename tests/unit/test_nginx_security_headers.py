@@ -6,13 +6,16 @@ were served with no security headers at all, so the headers live in one
 snippet that each such location must include.
 """
 
+import json
 import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NGINX_CONF = REPO_ROOT / "ui" / "frontend" / "nginx.conf"
 SNIPPET = REPO_ROOT / "ui" / "frontend" / "nginx-security-headers.conf"
-DOCKERFILE = REPO_ROOT / "ui" / "frontend" / "Dockerfile.prod"
+FRONTEND = REPO_ROOT / "ui" / "frontend"
+DOCKERFILE = FRONTEND / "Dockerfile.prod"
+ENTRYPOINT = REPO_ROOT / "ui" / "frontend" / "docker-entrypoint.sh"
 INCLUDE_LINE = "include /etc/nginx/snippets/security-headers.conf;"
 
 REQUIRED_HEADERS = (
@@ -65,8 +68,33 @@ def test_nginx_conf_when_read_then_no_security_header_set_outside_snippet():
         assert f"add_header {header}" not in conf, f"{header} belongs in the snippet"
 
 
-def test_dockerfile_when_read_then_installs_snippet_where_conf_includes_it():
+def test_dockerfile_when_read_then_renders_snippet_where_conf_includes_it():
+    # The snippet is a template (its Content-Security-Policy comes from
+    # UI_CSP_POLICY), so the image holds the template and the entrypoint
+    # writes the file that nginx.conf includes before nginx starts.
     assert (
         "COPY ui/frontend/nginx-security-headers.conf "
-        "/etc/nginx/snippets/security-headers.conf" in DOCKERFILE.read_text()
+        "/etc/nginx/snippets/security-headers.conf.template\n" in DOCKERFILE.read_text()
     )
+    assert (
+        "/render-nginx-conf.sh /etc/nginx/snippets/security-headers.conf.template "
+        "/etc/nginx/snippets/security-headers.conf || exit 1" in ENTRYPOINT.read_text()
+    )
+
+
+def test_page_when_read_then_loads_its_script_from_a_file():
+    # script-src 'self' blocks inline scripts. The page's only script is the
+    # app's entry module, which Vite replaces with the built file's address.
+    page = (FRONTEND / "index.html").read_text()
+    assert re.findall(r"<script\b[^>]*>", page) == [
+        '<script type="module" src="/src/index.tsx">'
+    ]
+
+
+def test_build_when_run_then_fails_on_an_inline_script_or_eval():
+    # scripts/check-build.js runs after every build (npm's postbuild) and
+    # fails it on an inline script, or a script that uses eval, which the
+    # policy also blocks (no 'unsafe-eval'). src/tests/checkBuild.test.js
+    # tests the checks themselves.
+    scripts = json.loads((FRONTEND / "package.json").read_text())["scripts"]
+    assert "node scripts/check-build.js" in scripts["postbuild"]

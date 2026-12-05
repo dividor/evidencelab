@@ -1,26 +1,27 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 
 import TocModal from '../components/TocModal';
 
-jest.mock('axios');
-jest.mock('../config', () => ({
-  ...jest.requireActual('../config'),
+vi.mock('axios');
+vi.mock('../config', async () => ({
+  ...(await vi.importActual('../config')),
   USER_FEEDBACK: true,
 }));
 
 // Editing the contents is an administrator action; the API refuses everyone
 // else, so the modal only shows the controls to a superuser.
 let mockUser: { is_superuser: boolean } | null = { is_superuser: true };
-jest.mock('../hooks/useAuth', () => ({
-  ...jest.requireActual('../hooks/useAuth'),
+vi.mock('../hooks/useAuth', async () => ({
+  ...(await vi.importActual('../hooks/useAuth')),
   useAuth: () => ({ user: mockUser }),
 }));
 
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+const mockedAxios = axios as Mocked<typeof axios>;
 
-jest.setTimeout(20000);
+vi.setConfig({ testTimeout: 20000 });
 
 describe('TocModal', () => {
   beforeEach(() => {
@@ -30,11 +31,11 @@ describe('TocModal', () => {
   test('updates toc category and notifies parent', async () => {
     mockedAxios.put.mockResolvedValueOnce({ data: {} });
 
-    const onTocUpdated = jest.fn();
+    const onTocUpdated = vi.fn();
     render(
       <TocModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         toc="[H2] Intro | other | page 1"
         docId="doc-1"
         dataSource="uneg"
@@ -57,12 +58,12 @@ describe('TocModal', () => {
 
   test('toggles approval and calls API', async () => {
     mockedAxios.patch.mockResolvedValueOnce({ data: {} });
-    const onTocApprovedChange = jest.fn();
+    const onTocApprovedChange = vi.fn();
 
     render(
       <TocModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         toc="[H2] Intro | other"
         docId="doc-2"
         dataSource="uneg"
@@ -86,7 +87,7 @@ describe('TocModal', () => {
     render(
       <TocModal
         isOpen={true}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
         toc="[H2] Intro | other | page 1"
         docId="doc-3"
         dataSource="uneg"

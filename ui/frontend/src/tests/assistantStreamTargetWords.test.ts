@@ -1,6 +1,6 @@
 import { streamAssistantChat } from '../utils/assistantStream';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
+vi.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
 
 describe('streamAssistantChat target_words', () => {
   const originalFetch = global.fetch;
@@ -9,11 +9,11 @@ describe('streamAssistantChat target_words', () => {
   });
 
   const captureBody = async (extra: Record<string, unknown>) => {
-    const fetchMock = jest.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
     global.fetch = fetchMock as unknown as typeof fetch;
     const handlers = {
-      onPhase: jest.fn(), onPlan: jest.fn(), onSearchStatus: jest.fn(), onToken: jest.fn(),
-      onSources: jest.fn(), onDone: jest.fn(), onError: jest.fn(),
+      onPhase: vi.fn(), onPlan: vi.fn(), onSearchStatus: vi.fn(), onToken: vi.fn(),
+      onSources: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     };
     try {
       await streamAssistantChat({ apiBaseUrl: '/api', query: 'q', dataSource: 'wfp', deepResearch: true, handlers, ...extra } as any);
@@ -22,6 +22,12 @@ describe('streamAssistantChat target_words', () => {
     }
     return JSON.parse(fetchMock.mock.calls[0][1].body);
   };
+
+  test('identifies the selected combo independently of the writer model', async () => {
+    const body = await captureBody({modelCombo: 'Combo B', assistantModelConfig: {model: 'writer'}});
+    expect(body.model_combo).toBe('Combo B');
+    expect(body.assistant_model_config.model).toBe('writer');
+  });
 
   test('sends the length target to the backend', async () => {
     const body = await captureBody({ targetWords: 350 });

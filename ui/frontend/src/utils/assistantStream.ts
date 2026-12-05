@@ -2,6 +2,11 @@ import { API_KEY } from '../config';
 import { getSessionId } from '../hooks/useActivityLogging';
 import { SummaryModelConfig, SourceReference, SearchToolCall } from '../types/api';
 import { SearchSettings } from '../types/auth';
+import type {
+  BriefSearchSettings,
+  BriefSearchSettingsValues,
+  BriefSourceFilters,
+} from '../components/brief/briefTypes';
 
 export interface AssistantUsage {
   llm_model?: string;
@@ -12,9 +17,22 @@ export interface AssistantUsage {
 export interface AssistantDoneData {
   threadId?: string;
   messageId?: string;
+  sectionWritten?: boolean;
+  // Why a Brief section ended with no text, as a sentence from the API; unset
+  // when the section was written or the API doesn't know why.
+  sectionUnwrittenReason?: string;
   // The agent run behind this turn (the Brief stores it with a section's
   // original output, for tracing).
   runId?: string;
+  // The Brief writing rules that were off for this section (Group Settings >
+  // Brief), stored with the section's run.
+  briefRulesOff?: string[];
+  // The brief's sources (search filters) this section was written with, as
+  // the API labels them; stored with the section's run.
+  briefSourceFilters?: string[];
+  // The search and content settings this section was written with (the
+  // brief's own over its owner's group defaults); stored with the section's run.
+  briefSearchSettings?: BriefSearchSettingsValues;
   // Link to the LLM trace behind this turn, when the deployment traces calls.
   trace_url?: string;
   // Informational only: the backend records usage server-side against the
@@ -29,7 +47,7 @@ export interface AssistantStreamHandlers {
   onToken: (fullText: string) => void;
   onSources: (sources: SourceReference[]) => void;
   onDone: (data: AssistantDoneData) => void;
-  onError: (message: string) => void;
+  onError: (message: string, canResend?: boolean) => void;
 }
 
 interface ConversationMessage {
@@ -73,13 +91,18 @@ export interface BriefSectionPrompt {
   draft?: string;
   instruction?: string;
   published_after?: string;
-  voice_instructions?: string;
+  // The voice & tone profile; the API looks it up and refuses one the user cannot use.
+  voice_profile_id?: string;
 }
 
 // The survey run before a brief's outline; the API writes its prompt.
 export interface BriefSurveyPrompt {
   topic: string;
   instructions?: string;
+  // The new brief's sources and settings; the API checks them as when the
+  // brief is saved.
+  source_filters?: BriefSourceFilters;
+  search_settings?: BriefSearchSettings;
 }
 
 interface AssistantStreamOptions {
@@ -87,6 +110,7 @@ interface AssistantStreamOptions {
   query: string;
   dataSource?: string;
   threadId?: string | null;
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   rerankerModel?: string | null;
   searchSettings?: AssistantSearchSettings | null;
@@ -112,6 +136,8 @@ interface AssistantStreamOptions {
   // `query` is then the section heading.
   briefSection?: BriefSectionPrompt | null;
   briefSurvey?: BriefSurveyPrompt | null;
+  // Section research for a saved brief: the API applies that brief's sources.
+  briefId?: string | null;
   handlers: AssistantStreamHandlers;
   signal?: AbortSignal;
 }
@@ -177,6 +203,8 @@ const handleStreamedData = (
         (q: any) => ({
           query: q.query || '',
           resultCount: q.result_count || 0,
+          ...(typeof q.stream === 'string' && q.stream ? { stream: q.stream } : {}),
+          ...(typeof q.reason === 'string' && q.reason ? { reason: q.reason } : {}),
           results: (q.results || []).map((r: any) => ({
             title: r.title || 'Untitled',
             text: r.text || '',
@@ -203,6 +231,11 @@ const handleStreamedData = (
         threadId: streamedData.threadId,
         messageId: streamedData.messageId,
         runId: streamedData.runId,
+        briefRulesOff: streamedData.briefRulesOff,
+        briefSourceFilters: streamedData.briefSourceFilters,
+        briefSearchSettings: streamedData.briefSearchSettings,
+        sectionWritten: streamedData.section_written,
+        sectionUnwrittenReason: streamedData.section_unwritten_reason,
         trace_url: streamedData.trace_url,
         usage: streamedData.usage,
       });
@@ -294,6 +327,9 @@ export const requestFailureMessage = async (response: Response): Promise<string>
   } catch {
     return `${prefix} ${response.statusText}`;
   }
+  // A 429 with a reason, such as the site's daily AI limit, is written for
+  // people: show it as it is.
+  if (response.status === 429 && typeof detail === 'string') return detail;
   if (typeof detail === 'string') return `${prefix}: ${detail}`;
   if (Array.isArray(detail)) {
     const fields = detail.map((e: { loc?: unknown[]; msg?: string }) => {
@@ -310,6 +346,7 @@ const buildRequestBody = ({
   query,
   dataSource,
   threadId,
+  modelCombo,
   assistantModelConfig,
   rerankerModel,
   searchSettings,
@@ -322,6 +359,7 @@ const buildRequestBody = ({
   introducesSubSections,
   briefSection,
   briefSurvey,
+  briefId,
 }: AssistantStreamOptions): string => {
   // Fold the per-request publish-date cutoff into the search_settings payload
   // (backend allows extra keys and applies it as a Qdrant range filter).
@@ -333,6 +371,7 @@ const buildRequestBody = ({
     query,
     thread_id: threadId || undefined,
     data_source: dataSource || undefined,
+    model_combo: modelCombo || undefined,
     assistant_model_config: assistantModelConfig || undefined,
     reranker_model: rerankerModel || undefined,
     search_settings: searchSettingsBody,
@@ -345,11 +384,12 @@ const buildRequestBody = ({
     introduces_sub_sections: introducesSubSections?.length ? introducesSubSections : undefined,
     brief_section: briefSection || undefined,
     brief_survey: briefSurvey || undefined,
+    brief_id: briefId || undefined,
   });
 };
 
 export const streamAssistantChat = async (options: AssistantStreamOptions): Promise<void> => {
-  const { apiBaseUrl, handlers, signal } = options;
+  const { apiBaseUrl, handlers, signal, usageContext } = options;
   const response = await fetch(`${apiBaseUrl}/assistant/chat/stream`, {
     method: 'POST',
     headers: buildHeaders(),
@@ -359,7 +399,11 @@ export const streamAssistantChat = async (options: AssistantStreamOptions): Prom
   });
 
   if (!response.ok) {
-    handlers.onError(await requestFailureMessage(response));
+    if (usageContext !== 'brief' && [502, 503, 504].includes(response.status)) {
+      handlers.onError('The Assistant server didn’t respond. Try sending your question again.', true);
+    } else {
+      handlers.onError(await requestFailureMessage(response));
+    }
     return;
   }
 

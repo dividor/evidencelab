@@ -8,8 +8,8 @@ import { render, screen } from '@testing-library/react';
 
 const mockFlags = { USER_MODULE: true, ANONYMOUS_RATINGS: true };
 
-jest.mock('../config', () => {
-  const actual = jest.requireActual('../config');
+vi.mock('../config', async () => {
+  const actual = await vi.importActual('../config');
   return {
     __esModule: true,
     ...actual,
@@ -21,23 +21,23 @@ jest.mock('../config', () => {
     },
   };
 });
-jest.mock('react-markdown', () => {
-  const React = jest.requireActual('react');
+vi.mock('react-markdown', async () => {
+  const React = await vi.importActual<typeof import('react')>('react');
   return {
     __esModule: true,
     default: ({ children }: { children: React.ReactNode }) =>
       React.createElement('div', null, children),
   };
 });
-jest.mock('remark-gfm', () => ({ __esModule: true, default: () => {} }));
-jest.mock('../components/ratings/StarRating', () => {
-  const React = jest.requireActual('react');
+vi.mock('remark-gfm', () => ({ __esModule: true, default: () => {} }));
+vi.mock('../components/ratings/StarRating', async () => {
+  const React = await vi.importActual<typeof import('react')>('react');
   return {
     __esModule: true,
     default: () => React.createElement('span', { 'data-testid': 'rating-stars' }),
   };
 });
-jest.mock('../components/assistant/ToolCallPanel', () => ({
+vi.mock('../components/assistant/ToolCallPanel', () => ({
   __esModule: true,
   ToolCallPanel: () => null,
 }));
@@ -61,6 +61,8 @@ const renderAnswer = (isAuthenticated: boolean) =>
     />
   );
 
+const RATING_STARS = 'rating-stars';
+
 describe('rating stars on a chat answer', () => {
   beforeEach(() => {
     mockFlags.USER_MODULE = true;
@@ -69,24 +71,24 @@ describe('rating stars on a chat answer', () => {
 
   test('show for an anonymous visitor when anonymous ratings are on', () => {
     renderAnswer(false);
-    expect(screen.getByTestId('rating-stars')).toBeInTheDocument();
+    expect(screen.getByTestId(RATING_STARS)).toBeInTheDocument();
   });
 
   test('stay hidden from an anonymous visitor when anonymous ratings are off', () => {
     mockFlags.ANONYMOUS_RATINGS = false;
     renderAnswer(false);
-    expect(screen.queryByTestId('rating-stars')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(RATING_STARS)).not.toBeInTheDocument();
   });
 
   test('show for a signed-in user when anonymous ratings are off', () => {
     mockFlags.ANONYMOUS_RATINGS = false;
     renderAnswer(true);
-    expect(screen.getByTestId('rating-stars')).toBeInTheDocument();
+    expect(screen.getByTestId(RATING_STARS)).toBeInTheDocument();
   });
 
   test('stay hidden when the user module is off', () => {
     mockFlags.USER_MODULE = false;
     renderAnswer(false);
-    expect(screen.queryByTestId('rating-stars')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(RATING_STARS)).not.toBeInTheDocument();
   });
 });

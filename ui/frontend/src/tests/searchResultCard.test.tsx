@@ -43,9 +43,9 @@ describe('SearchResultCard', () => {
         result={result}
         query="finding"
         isSelected={false}
-        onClick={jest.fn()}
-        onOpenMetadata={jest.fn()}
-        onLanguageChange={jest.fn()}
+        onClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onLanguageChange={vi.fn()}
       />
     );
 
@@ -72,9 +72,9 @@ describe('SearchResultCard', () => {
         result={result}
         query="figure"
         isSelected={false}
-        onClick={jest.fn()}
-        onOpenMetadata={jest.fn()}
-        onLanguageChange={jest.fn()}
+        onClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onLanguageChange={vi.fn()}
       />
     );
 
@@ -84,7 +84,7 @@ describe('SearchResultCard', () => {
   });
 
   test('metadata button triggers metadata modal', () => {
-    const onOpenMetadata = jest.fn();
+    const onOpenMetadata = vi.fn();
     const result = buildResult({
       metadata: {
         toc_classified: '[H2] Contents | page 1',
@@ -96,14 +96,33 @@ describe('SearchResultCard', () => {
         result={result}
         query=""
         isSelected={false}
-        onClick={jest.fn()}
+        onClick={vi.fn()}
         onOpenMetadata={onOpenMetadata}
-        onLanguageChange={jest.fn()}
+        onLanguageChange={vi.fn()}
       />
     );
 
     const metadataButton = screen.getByRole('button', { name: 'Metadata' });
     fireEvent.click(metadataButton);
     expect(onOpenMetadata).toHaveBeenCalledWith(result);
+  });
+
+  test('the language picker has a name screen readers announce', () => {
+    const onLanguageChange = vi.fn();
+    const result = buildResult();
+
+    render(
+      <SearchResultCard
+        result={result}
+        query=""
+        isSelected={false}
+        onClick={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onLanguageChange={onLanguageChange}
+      />
+    );
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Language' }), { target: { value: 'fr' } });
+    expect(onLanguageChange).toHaveBeenCalledWith(result, 'fr');
   });
 });

@@ -15,13 +15,17 @@ import RatingModal from '../ratings/RatingModal';
 import { ChatMessageList } from './ChatMessageList';
 import { ChatInput } from './ChatInput';
 import { ThreadSidebar } from './ThreadSidebar';
+import { AssistantWelcome, ChatFooterLinks } from './AssistantTabParts';
 
 interface AssistantTabProps {
   dataSource: string;
+  modelCombo?: string | null;
   assistantModelConfig?: SummaryModelConfig | null;
   rerankerModel?: string | null;
   searchSettings?: AssistantSearchSettings | null;
   exampleQueries?: string[];
+  defaultDeepResearch?: boolean;
+  modelsReady?: boolean;
   onResultClick?: (result: SearchResult) => void;
 }
 
@@ -30,10 +34,13 @@ const nextMessageId = () => `local-${++messageIdCounter}`;
 
 export const AssistantTab: React.FC<AssistantTabProps> = ({
   dataSource,
+  modelCombo,
   assistantModelConfig,
   rerankerModel,
   searchSettings,
   exampleQueries,
+  defaultDeepResearch = false,
+  modelsReady = true,
   onResultClick,
 }) => {
   const auth = useAuth();
@@ -44,7 +51,9 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
   // Chat state
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputValue, setInputValue] = useState('');
-  const [deepResearch, setDeepResearch] = useState(false);
+  const [requestError, setRequestError] = useState('');
+  const [deepResearch, setDeepResearch] = useState(defaultDeepResearch);
+  useEffect(() => setDeepResearch(defaultDeepResearch), [defaultDeepResearch]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingPhase, setStreamingPhase] = useState<string>('');
   const [streamingContent, setStreamingContent] = useState('');
@@ -143,6 +152,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
         setSearchQueries([]);
         setToolCalls([]);
         setActiveThreadId(threadId);
+        setRequestError('');
         setMessages(
           data.messages.map((m: any) => ({
             id: m.id,
@@ -208,6 +218,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
   }, []);
 
   const handleNewChat = useCallback(() => {
+    setRequestError('');
     // Stop any in-progress stream
     abortRef.current?.abort();
     abortRef.current = null;
@@ -238,7 +249,8 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
   }, [onResultClick]);
 
   const submitQuery = useCallback(async (query: string) => {
-    if (!query.trim() || isStreaming) return;
+    if (!query.trim() || isStreaming || !modelsReady) return;
+    setRequestError('');
 
     // Add user message
     const userMsg: ChatMessage = {
@@ -291,7 +303,13 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
         }
         setLastResponseDeep(deepResearch);
       },
-      onError: (message) => {
+      onError: (message, canResend) => {
+        if (canResend) {
+          setMessages((prev) => prev.filter((item) => item.id !== userMsg.id));
+          setInputValue(userMsg.content);
+          setRequestError(message);
+          return;
+        }
         setMessages((prev) => [
           ...prev,
           {
@@ -329,7 +347,8 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
         query: query.trim(),
         dataSource,
         threadId: activeThreadId,
-        assistantModelConfig: assistantModelConfig,
+        modelCombo,
+        assistantModelConfig,
         rerankerModel: rerankerModel,
         searchSettings: searchSettings,
         deepResearch,
@@ -395,7 +414,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
       setStreamingPhase('');
       abortRef.current = null;
     }
-  }, [isStreaming, dataSource, activeThreadId, assistantModelConfig, rerankerModel, searchSettings, deepResearch, isAuthenticated, loadThreads]);
+  }, [isStreaming, modelsReady, dataSource, activeThreadId, modelCombo, assistantModelConfig, rerankerModel, searchSettings, deepResearch, isAuthenticated, loadThreads]);
 
   const handleSubmit = useCallback(() => {
     submitQuery(inputValue);
@@ -407,10 +426,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
     setStreamingPhase('');
   }, []);
 
-  const hasExamples = exampleQueries && exampleQueries.length > 0;
   const hasMessages = messages.length > 0 || isStreaming;
-
-  const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
   const deepResearchToggle = (
     <label className="deep-research-toggle">
@@ -424,32 +440,14 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
     </label>
   );
 
-  const chatFooterLinks = isAuthenticated ? (
-    <span className="chat-footer-links">
-      {deepResearchToggle}
-      <button
-        className="chat-history-toggle"
-        onClick={() => setSidebarOpen(!sidebarOpen)}
-      >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="12" cy="12" r="10" />
-          <polyline points="12 6 12 12 16 14" />
-        </svg>
-        Chat history
-      </button>
-      {hasMessages && (
-        <button className="chat-history-toggle" onClick={handleNewChat}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-          New chat
-        </button>
-      )}
-    </span>
-  ) : (
-    <span className="chat-footer-links">
-      {deepResearchToggle}
-    </span>
+  const chatFooterLinks = (
+    <ChatFooterLinks
+      isAuthenticated={isAuthenticated}
+      deepResearchToggle={deepResearchToggle}
+      hasMessages={hasMessages}
+      onToggleHistory={() => setSidebarOpen(!sidebarOpen)}
+      onNewChat={handleNewChat}
+    />
   );
 
   return (
@@ -475,33 +473,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
       {/* Main chat area */}
       <div className="assistant-chat-area">
         {!hasMessages ? (
-          <div className="assistant-welcome">
-            <div className="assistant-welcome-icon">
-              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--brand-primary)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                <path d="M8 9h8M8 13h6" />
-              </svg>
-            </div>
-            <h2>Research Assistant</h2>
-            <p>
-              Ask questions about the documents in this collection.
-              The assistant will search, analyze, and synthesize findings with citations.
-            </p>
-            {hasExamples && (
-              <div className="assistant-welcome-examples">
-                <span className="assistant-examples-label">Try:</span>
-                {exampleQueries.map((q) => (
-                  <button
-                    key={q}
-                    className="assistant-example-btn"
-                    onClick={() => submitQuery(q)}
-                  >
-                    {capitalize(q)}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <AssistantWelcome exampleQueries={exampleQueries} modelsReady={modelsReady} onExample={submitQuery} />
         ) : (
           <ChatMessageList
             messages={messages}
@@ -522,10 +494,12 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
 
         <ChatInput
           value={inputValue}
+          error={requestError}
           onChange={setInputValue}
           onSubmit={handleSubmit}
           onStop={handleStop}
-          disabled={isStreaming}
+          disabled={isStreaming || !modelsReady}
+          placeholder={modelsReady ? undefined : 'Loading research settings…'}
           isStreaming={isStreaming}
           footerLeft={chatFooterLinks}
         />

@@ -19,6 +19,50 @@ interface SearchBoxProps {
   modelsReady?: boolean;
 }
 
+/**
+ * The search box's placeholder. On a phone it is short; on the landing page a
+ * configured greeting replaces it; otherwise it names the dataset's size.
+ */
+export const searchPlaceholder = ({
+  isLanding,
+  greetingMessage,
+  datasetName,
+  documentCount,
+}: {
+  isLanding: boolean;
+  greetingMessage?: string;
+  datasetName?: string;
+  documentCount?: number;
+}): string => {
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+  const defaultPlaceholder = isMobile
+    ? 'Explore ...'
+    : datasetName && documentCount
+      ? `Search ${documentCount.toLocaleString()} ${datasetName}`
+      : 'Search documents';
+  return isLanding && greetingMessage?.trim() && !isMobile
+    ? greetingMessage.trim()
+    : defaultPlaceholder;
+};
+
+/** The search button's text: a wave of letters while a search runs. */
+export const SearchButtonText: React.FC<{ loading: boolean }> = ({ loading }) => {
+  if (!loading) return <>Search</>;
+  return (
+    <>
+      {Array.from('Searching...').map((char, index) => (
+        <span
+          key={index}
+          className="wave-char"
+          style={{ animationDelay: `${index * 0.1}s` }}
+        >
+          {char}
+        </span>
+      ))}
+    </>
+  );
+};
+
 export const SearchBox = ({
   isActive,
   hasSearched,
@@ -40,15 +84,7 @@ export const SearchBox = ({
   }
 
   const isLanding = !hasSearched;
-  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
-  const defaultPlaceholder = isMobile
-    ? 'Explore ...'
-    : datasetName && documentCount
-      ? `Search ${documentCount.toLocaleString()} ${datasetName}`
-      : 'Search documents';
-  const placeholder = isLanding && greetingMessage?.trim() && !isMobile
-    ? greetingMessage.trim()
-    : defaultPlaceholder;
+  const placeholder = searchPlaceholder({ isLanding, greetingMessage, datasetName, documentCount });
 
   return (
     <div
@@ -71,8 +107,13 @@ export const SearchBox = ({
                   className="search-input"
                 />
                 {onShowFilters && (
-                  <button type="button" className="search-input-filters" onClick={onShowFilters}>
-                    <svg width="20" height="20" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <button
+                    type="button"
+                    className="search-input-filters"
+                    onClick={onShowFilters}
+                    aria-label="Filters"
+                  >
+                    <svg width="20" height="20" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                       <path d="M1 3h14M4 8h8M6 13h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
                     </svg>
                     <span className="search-input-filters-label">Filters</span>
@@ -96,21 +137,7 @@ export const SearchBox = ({
               )}
             </div>
             <button type="submit" disabled={loading || !modelsReady} className="search-button">
-              {loading ? (
-                <>
-                  {Array.from('Searching...').map((char, index) => (
-                    <span
-                      key={index}
-                      className="wave-char"
-                      style={{ animationDelay: `${index * 0.1}s` }}
-                    >
-                      {char}
-                    </span>
-                  ))}
-                </>
-              ) : (
-                'Search'
-              )}
+              <SearchButtonText loading={loading} />
             </button>
           </form>
         </div>
@@ -126,21 +153,7 @@ export const SearchBox = ({
             className="search-input"
           />
           <button type="submit" disabled={loading || !modelsReady} className="search-button">
-            {loading ? (
-              <>
-                {Array.from('Searching...').map((char, index) => (
-                  <span
-                    key={index}
-                    className="wave-char"
-                    style={{ animationDelay: `${index * 0.1}s` }}
-                  >
-                    {char}
-                  </span>
-                ))}
-              </>
-            ) : (
-              'Search'
-            )}
+            <SearchButtonText loading={loading} />
           </button>
         </form>
       )}

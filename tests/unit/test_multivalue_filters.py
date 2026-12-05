@@ -15,12 +15,12 @@ import pytest
 from qdrant_client.http import models as qmodels
 
 from ui.backend.routes.search import (
-    _NO_MATCH_DOC_ID,
     _filter_match,
     _handle_title_filter,
     _resolve_title_doc_ids,
     _title_candidates,
 )
+from ui.backend.services.filter_resolution import NO_MATCH_DOC_ID
 from ui.backend.utils.filter_helpers import (
     _is_expandable_filter,
     expand_multivalue_filters,
@@ -100,12 +100,19 @@ class TestExpandMultivalueFilters:
         assert db.indexed_payload_keys.call_count == 1
         assert db.facet_documents.call_count == 2
 
-    def test_list_value_when_already_expanded_then_left_untouched(self):
-        db = MagicMock()
+    def test_list_value_with_commas_keeps_a_literal_country_and_expands_joined_payloads(
+        self,
+    ):
+        db = _db_with_values(["Congo, Dem. Rep.", "Congo, Dem. Rep.; Kenya", "Congo"])
+        core = {"country": ["Congo, Dem. Rep."]}
+        expand_multivalue_filters(db, core, "wfp")
+        assert core["country"] == ["Congo, Dem. Rep.", "Congo, Dem. Rep.; Kenya"]
+
+    def test_list_value_when_already_expanded_then_results_are_unchanged(self):
+        db = _db_with_values(["Kenya", "Kenya; Ethiopia"])
         core = {"country": ["Kenya", "Kenya; Ethiopia"]}
         expand_multivalue_filters(db, core, "wfp")
         assert core["country"] == ["Kenya", "Kenya; Ethiopia"]
-        db.facet_documents.assert_not_called()
 
 
 class TestIsExpandableFilter:
@@ -123,7 +130,7 @@ class TestIsExpandableFilter:
             ("num_citations_max", "5", False),
             ("country", "", False),
             ("country", "   ", False),
-            ("country", ["Kenya"], False),
+            ("country", ["Kenya"], True),
             ("country", None, False),
         ],
     )
@@ -206,7 +213,7 @@ class TestHandleTitleFilter:
             "ui.backend.routes.search._resolve_title_doc_ids", return_value=["d9"]
         ):
             _handle_title_filter(MagicMock(), core, "q")
-        assert core["doc_id"] == _NO_MATCH_DOC_ID
+        assert core["doc_id"] == NO_MATCH_DOC_ID
 
     def test_title_when_no_match_then_empty_response(self):
         core = {"title": "Nope"}

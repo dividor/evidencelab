@@ -1,8 +1,8 @@
 import { SourceReference } from '../types/api';
 
-const mockFindSemanticMatches = jest.fn();
-jest.mock('../utils/textHighlighting', () => ({
-  ...jest.requireActual('../utils/textHighlighting'),
+const mockFindSemanticMatches = vi.fn();
+vi.mock('../utils/textHighlighting', async () => ({
+  ...(await vi.importActual('../utils/textHighlighting')),
   findSemanticMatches: (...args: unknown[]) => mockFindSemanticMatches(...args),
 }));
 
@@ -10,6 +10,8 @@ import {
   extractClaimsForCitation,
   highlightSectionSources,
 } from '../components/brief/briefHighlights';
+import { formatExcerpt } from '../components/citations/CitationExcerpt';
+import { normalizeClaimText, sentenceAround } from '../components/citations/CitedContent';
 
 const CONTENT =
   '# Findings\n\nCash transfers improved food consumption scores [1]. ' +
@@ -51,14 +53,18 @@ describe('extractClaimsForCitation', () => {
   });
 });
 
+const CASH_TRANSFERS_IMPROVED = 'cash transfers improved';
+
 describe('highlightSectionSources', () => {
-  beforeEach(() => mockFindSemanticMatches.mockReset());
+  beforeEach(() => {
+    mockFindSemanticMatches.mockReset();
+  });
 
   it('attaches per-claim matches for cited sources; failures keep plain excerpts', async () => {
     // Keyed by claim, not call order: sources are highlighted concurrently, so
     // a fixed mock sequence would be consumed in a non-deterministic order.
     mockFindSemanticMatches.mockImplementation((_body: string, claim: string) => {
-      if (claim.includes('cash transfers improved')) return Promise.resolve([LONG_MATCH]);
+      if (claim.includes(CASH_TRANSFERS_IMPROVED)) return Promise.resolve([LONG_MATCH]);
       if (claim.includes('cost efficiency favoured')) {
         return Promise.resolve([{ ...LONG_MATCH, start: 5, end: 45 }]);
       }
@@ -71,7 +77,7 @@ describe('highlightSectionSources', () => {
       threshold: 0.6,
     });
     expect(out[0].claimMatches).toHaveLength(2);
-    expect(out[0].claimMatches?.[0].claim).toContain('cash transfers improved');
+    expect(out[0].claimMatches?.[0].claim).toContain(CASH_TRANSFERS_IMPROVED);
     expect(out[0].claimMatches?.[0].matches).toEqual([LONG_MATCH]);
     // An empty list records "attempted, nothing matched" so a resumed run
     // does not retry these; only never-attempted sources are picked up.
@@ -116,11 +122,10 @@ describe('highlightSectionSources', () => {
     });
     expect(mockFindSemanticMatches).toHaveBeenCalledWith(
       'Body text here.',
-      expect.stringContaining('cash transfers improved'),
+      expect.stringContaining(CASH_TRANSFERS_IMPROVED),
       0.6,
       undefined,
-      // Brief highlighting detaches from the results-tab search usage context.
-      null,
+      expect.any(AbortSignal),
     );
   });
 
@@ -138,7 +143,6 @@ describe('highlightSectionSources', () => {
 });
 
 describe('excerpt formatting and highlight location', () => {
-  const { formatExcerpt } = jest.requireActual('../components/citations/CitationExcerpt');
   const RAW =
     '211. WFP has launched a new  country  strategy for the period 2018 -2023 [^56] .\n\n' +
     '212. The launching of  Kenya\'s first School Feeding strategy in 2018 .';
@@ -159,10 +163,6 @@ describe('excerpt formatting and highlight location', () => {
 });
 
 describe('claim selection in the hover card (matchesForClaim via normalize/sentence)', () => {
-  const { normalizeClaimText, sentenceAround } = jest.requireActual(
-    '../components/citations/CitedContent',
-  );
-
   it('normalizes render-time sentences to the same key as enrichment-time claims', () => {
     const enrichKey = extractClaimsForCitation(CONTENT, 1)[0].key;
     const renderSentence = sentenceAround(
@@ -179,7 +179,9 @@ describe('claim selection in the hover card (matchesForClaim via normalize/sente
 });
 
 describe('resuming an interrupted enrichment', () => {
-  beforeEach(() => mockFindSemanticMatches.mockReset());
+  beforeEach(() => {
+    mockFindSemanticMatches.mockReset();
+  });
 
   it('retries sources never attempted but leaves attempted ones alone', async () => {
     mockFindSemanticMatches.mockResolvedValue([LONG_MATCH]);

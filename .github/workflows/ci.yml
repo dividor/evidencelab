@@ -5,6 +5,14 @@ on:
     branches: [ main, 'release-*', copilot/** ]
   pull_request:
     branches: [ main, 'release-*' ]
+  # Every Monday, and by hand (Actions, CI, Run workflow), the security jobs
+  # scan main again: code-quality, security-scan, sbom and container-scan, with
+  # the same rules that block a pull request. A new advisory against code that
+  # hasn't changed then fails a run, and GitHub emails whoever last changed this
+  # schedule. The tests run only on pushes and pull requests.
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
 
 permissions: {}
 
@@ -22,7 +30,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -66,7 +74,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -74,11 +82,11 @@ jobs:
       - name: Install scanners
         run: pip install -r security-requirements.txt
 
-      # Python dependency vulnerability scanning
+      # Python dependency vulnerability scanning. Any known advisory against a
+      # package the requirements files install fails the build.
       - name: Run pip-audit
         run: |
-          pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt --desc on || true
-        continue-on-error: true
+          pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt --desc on
 
       # Python SAST with Bandit. Any high-severity finding fails the build,
       # with every check on. (pre-commit also fails on medium findings, with
@@ -103,33 +111,33 @@ jobs:
         working-directory: ui/frontend
         run: npm ci
 
-      - name: Run npm audit
+      # Fails on a high or critical advisory, dev dependencies included, the
+      # same level as the other scanners.
+      - name: Audit the web app dependencies
         working-directory: ui/frontend
-        run: |
-          npm audit --audit-level=high || true
-        continue-on-error: true
+        run: npm audit --audit-level=high
 
-      # Dockerfile linting
-      - name: Run Hadolint on main Dockerfile
+      - name: Audit the Heatmapper app dependencies
+        run: npm audit --prefix mcp_server/resources/heatmap --audit-level=high
+
+      # Dockerfile linting. Any warning fails the build.
+      - name: Run Hadolint on the Python image's Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: Dockerfile
           ignore: DL3008,DL3013,DL3042
-        continue-on-error: true
 
-      - name: Run Hadolint on backend Dockerfile
+      - name: Run Hadolint on the web image's Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
-          dockerfile: ui/backend/Dockerfile
+          dockerfile: ui/frontend/Dockerfile.prod
           ignore: DL3008,DL3013,DL3042
-        continue-on-error: true
 
-      - name: Run Hadolint on frontend Dockerfile
+      - name: Run Hadolint on the development web Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: ui/frontend/Dockerfile
           ignore: DL3008,DL3013,DL3042
-        continue-on-error: true
 
       # Secret scanning with Gitleaks
       - name: Run Gitleaks
@@ -154,7 +162,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -235,6 +243,10 @@ jobs:
       # trivy-action is pinned by commit, and Trivy itself by version: in
       # March 2026 the action's version tags were moved to code that stole CI
       # secrets (GHSA-69fq-xp46-6x23). Use an immutable release's commit.
+      # A high or critical finding in the API image that has a fixed version
+      # fails the build. Findings Debian has not fixed yet are listed in the
+      # log but cannot be acted on, so they do not fail it; the weekly run
+      # picks them up as soon as a fix is published.
       - name: Run Trivy on API image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -242,8 +254,8 @@ jobs:
           image-ref: 'evidencelab-api:scan'
           format: 'table'
           severity: 'CRITICAL,HIGH'
-          exit-code: '0'
-        continue-on-error: true
+          ignore-unfixed: true
+          exit-code: '1'
 
       # Any high or critical finding in the web image fails the build.
       - name: Run Trivy on UI image
@@ -256,6 +268,7 @@ jobs:
           exit-code: '1'
 
   tests:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     needs: code-quality
     env:
@@ -309,6 +322,16 @@ jobs:
     runs-on: ubuntu-latest
     needs: [tests, ui-tests]
     environment: ENV1
+    outputs:
+      ux_verdict: ${{ steps.ux.outputs.structured_output }}
+    # The UX review at the end of this job comments on the pull request and
+    # reports its own "UX review" check, and signs in to the model with the
+    # job's OIDC token (id-token); the rest of the job only reads.
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+      id-token: write
     env:
       API_BASE_URL: ${{ vars.API_BASE_URL }}
       UI_BASE_URL: ${{ vars.UI_BASE_URL }}
@@ -335,7 +358,11 @@ jobs:
       KEY_ENCRYPTION_KEY: ${{ secrets.KEY_ENCRYPTION_KEY }}
       POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
     steps:
+      # Two commits deep, so the UX review can see this pull request's change
+      # (`git diff HEAD^1 HEAD` on the pull request merged into its base).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
 
       - name: Free disk space
         run: |
@@ -454,6 +481,140 @@ jobs:
         run: |
           docker compose exec -T pipeline /bin/bash -lc "API_BASE_URL=http://api:8000 UI_BASE_URL=http://ui:3000 pytest tests/integration/test_translation_integration.py -v -s"
 
+      # UX review of pull requests that change the web app, on the stack the
+      # tests above ran against. A model follows .github/review/ux-review.md,
+      # opening the changed screens at phone and desktop size in a headless
+      # Chrome through Playwright MCP. scripts/ci/review_comment.py posts its
+      # findings on the pull request and reports them as a separate "UX review"
+      # check; none of these steps can fail this job.
+      - name: Find web app changes
+        id: ui-changes
+        if: github.event_name == 'pull_request'
+        run: |
+          scope="$(git diff --name-only --no-renames -z HEAD^1 HEAD | python3 -m scripts.ci.ux_review scope)"
+          if [[ "$scope" != none ]]; then
+            echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js for the UX review
+        if: steps.ui-changes.outputs.scope != ''
+        continue-on-error: true
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Install the UX review's browser tool
+        id: ux-tool
+        if: steps.ui-changes.outputs.scope != ''
+        continue-on-error: true
+        run: |
+          google-chrome --version
+          npm ci --prefix .github/review/ux --ignore-scripts --no-audit --no-fund
+          node --test .github/review/ux/admin-session.test.cjs
+
+      # A realistic saved brief (scripts/ci/saved_brief.py), built through the API
+      # as the Brief tab builds one, for the review to open.
+      - name: Build a saved brief for the UX review
+        if: steps.ui-changes.outputs.scope != '' && steps.ux-tool.outcome == 'success'
+        continue-on-error: true
+        run: |
+          docker compose exec -T pipeline /bin/bash -lc "python -m scripts.ci.saved_brief --api-url http://api:8000 --out ux-review/saved-brief.json"
+        working-directory: ${{ github.workspace }}
+
+      - name: Prepare the UX review browsers
+        id: ux-browser
+        if: steps.ui-changes.outputs.scope != '' && steps.ux-tool.outcome == 'success'
+        continue-on-error: true
+        env:
+          REVIEW_SCOPE: ${{ steps.ui-changes.outputs.scope }}
+        run: |
+          umask 077
+          review_dir="$RUNNER_TEMP/evidencelab-ux-review"
+          mkdir -p "$review_dir"
+          config_args=()
+          if [[ "$REVIEW_SCOPE" == admin || "$REVIEW_SCOPE" == admin-smoke ]]; then
+            USER_MODULE=on_passive REACT_APP_USER_MODULE=on_passive \
+              docker compose up -d --no-deps --no-build --wait --wait-timeout 180 api ui
+            curl -fsS --retry 20 --retry-all-errors --retry-delay 2 \
+              http://localhost:3000/api/health >/dev/null
+            admin_email=ux-admin@example.org
+            admin_password="$(openssl rand -hex 32)"
+            printf '%s' "$admin_password" | docker compose exec -T pipeline \
+              python -m scripts.ci.ux_review create-admin "$admin_email"
+            printf '%s' "$admin_password" | node .github/review/ux/admin-session.cjs \
+              http://localhost:3000 "$admin_email" "$review_dir/admin.json"
+            config_args+=(--storage-state "$review_dir/admin.json")
+          fi
+          python3 -m scripts.ci.ux_review browser-config "${config_args[@]}" > "$review_dir/mcp.json"
+
+      - name: UX review
+        id: ux
+        # Paused while the review workspace is out of API credits.
+        # if: steps.ui-changes.outputs.scope != '' && steps.ux-browser.outcome == 'success'
+        if: ${{ false }}
+        continue-on-error: true
+        timeout-minutes: 30
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        with:
+          # Workload identity federation: the job's GitHub OIDC token is
+          # exchanged for a short-lived token, so no API key is stored.
+          anthropic_federation_rule_id: ${{ vars.AI_REVIEW_FEDERATION_RULE_ID }}
+          anthropic_organization_id: ${{ vars.AI_REVIEW_ORGANIZATION_ID }}
+          anthropic_service_account_id: ${{ vars.AI_REVIEW_SERVICE_ACCOUNT_ID }}
+          anthropic_workspace_id: ${{ vars.AI_REVIEW_WORKSPACE_ID }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: |
+            Run the UX review in .github/review/ux-review.md on this pull request,
+            following it exactly. The change is `git diff HEAD^1 HEAD`: the checkout is
+            the pull request merged into its base. The web app is running at
+            http://localhost:3000 with the integration tests' data; use the playwright
+            tools to open it, resize the window, and take screenshots. Give every
+            screenshot a file name of the form <screen>-<state>-<width>.png.
+            The review scope is `${{ steps.ui-changes.outputs.scope }}`. For `admin`
+            and `admin-smoke`, use the signed-in `playwright_admin` tools for
+            Administration, keeping the `playwright` browser for public screens.
+            For `admin-smoke`, also verify the Users tab at both sizes even if the
+            diff changes only the review setup.
+            If the change touches the Brief, review a saved brief as well. The file
+            ux-review/saved-brief.json holds one. On http://localhost:3000, run
+            localStorage.setItem('evidencelab_brief_history_v1', JSON.stringify([<the
+            file's JSON>])) with the evaluate tool, reload, open the Brief tab, choose
+            "Load a saved brief" and then "School meals: what the evaluations show".
+            Read only; change nothing. Answer with the structured output.
+          claude_args: >-
+            --model claude-opus-5-5
+            --max-turns 120
+            --mcp-config "${{ runner.temp }}/evidencelab-ux-review/mcp.json"
+            --allowedTools "Read,Glob,Grep,Bash(git diff:*),Bash(git log:*),Bash(git show:*),mcp__playwright,mcp__playwright_admin"
+            --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch"
+            --json-schema '{"type":"object","additionalProperties":false,"required":["verdict","summary","screens","findings"],"properties":{"verdict":{"type":"string","enum":["looks good","needs changes","could not review"]},"summary":{"type":"string"},"screens":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["severity","where","what","fix"],"properties":{"severity":{"type":"string","enum":["must fix","should fix","nit"]},"where":{"type":"string"},"what":{"type":"string"},"fix":{"type":"string"}}}}}}'
+
+      - name: Keep the UX review's screenshots
+        # if: always() && steps.ui-changes.outputs.scope != ''
+        if: ${{ false }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ux-review-screenshots
+          path: ux-review-screenshots/
+          if-no-files-found: warn
+
+      - name: Post the UX review
+        # if: always() && steps.ui-changes.outputs.scope != ''
+        if: ${{ false }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERDICT: ${{ steps.ux.outputs.structured_output }}
+          REVIEW_SCOPE: ${{ steps.ui-changes.outputs.scope }}
+          REVIEW_OUTCOME: ${{ steps.ux.outcome }}
+          BROWSER_SETUP_OUTCOME: ${{ steps.ux-browser.outcome }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/ci/review_comment.py ux
+
       # When a step above fails, print what the services said, so the cause is
       # in the job's log: each container's state, and the last lines of the
       # services the tests depend on (the embedding server's start included).
@@ -464,10 +625,76 @@ jobs:
           docker compose logs --no-color --timestamps --tail=200 embedding-server api pipeline mcp
         working-directory: ${{ github.workspace }}
 
+  ux-fix:
+    # After a UX review with findings, the model fixes them on the pull
+    # request's branch and scripts/ci/fix_pr.py opens the fix as a pull request
+    # into that branch, for its author to review and merge. Its own job, so the
+    # job that runs the pull request's code never holds write access.
+    needs: integration-tests
+    if: >-
+      always() &&
+      github.event_name == 'pull_request' &&
+      needs.integration-tests.outputs.ux_verdict != '' &&
+      toJSON(fromJSON(needs.integration-tests.outputs.ux_verdict).findings) != '[]' &&
+      !startsWith(github.head_ref, 'docs-fix/') &&
+      !startsWith(github.head_ref, 'ux-fix/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # contents and pull-requests: the fix branch and its pull request.
+    # id-token: signing in to the model.
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
+
+      - name: Fix the UX review's findings
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        with:
+          anthropic_federation_rule_id: ${{ vars.AI_REVIEW_FEDERATION_RULE_ID }}
+          anthropic_organization_id: ${{ vars.AI_REVIEW_ORGANIZATION_ID }}
+          anthropic_service_account_id: ${{ vars.AI_REVIEW_SERVICE_ACCOUNT_ID }}
+          anthropic_workspace_id: ${{ vars.AI_REVIEW_WORKSPACE_ID }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: |
+            The UX review (.github/review/ux-review.md) of this pull request found
+            these problems in the web app:
+
+            ${{ needs.integration-tests.outputs.ux_verdict }}
+
+            Fix each finding, with the smallest change that does it, in the component
+            or CSS file it names where it names one. The pull request's change is
+            `git diff origin/${{ github.base_ref }}...HEAD`. Follow the UI rules in
+            CLAUDE.md and .github/review/ux-review.md: use the app's existing colour
+            variables and components, keep text at 12 px or more and controls at 24 px
+            or more, and change nothing the findings don't ask for. Change only files
+            under ui/frontend/src/, and don't commit.
+          claude_args: >-
+            --model claude-opus-5-5
+            --max-turns 60
+            --allowedTools "Read,Glob,Grep,Edit,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
+            --disallowedTools "NotebookEdit,WebFetch,WebSearch"
+
+      - name: Open the fix pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERDICT: ${{ needs.integration-tests.outputs.ux_verdict }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.head_ref }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/ci/fix_pr.py ux
+
   terraform:
     # Checks the cloud deployment templates: formatting, validity, and the
     # plan-only tests in deploy/<cloud>/tests (mocked providers, no cloud
     # account).
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     needs: code-quality
     strategy:
@@ -499,6 +726,7 @@ jobs:
         run: terraform test
 
   ui-tests:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     needs: tests
     steps:
@@ -507,7 +735,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "18"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: ui/frontend/package-lock.json
 
@@ -519,5 +747,15 @@ jobs:
         run: cp "${{ github.workspace }}/config.json" "${{ github.workspace }}/ui/frontend/src/config.json"
 
       - name: Run UI unit tests
-        run: npm test -- --watchAll=false
+        run: npm test
+        working-directory: ui/frontend
+
+      - name: Lint the web app
+        run: npm run lint
+        working-directory: ui/frontend
+
+      # Type check, production build, and the build's own checks (no inline
+      # script, source map, inline font or eval: scripts/check-build.js).
+      - name: Build the web app
+        run: npm run build
         working-directory: ui/frontend

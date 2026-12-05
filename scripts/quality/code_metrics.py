@@ -158,40 +158,36 @@ def compute_python_cognitive_by_file(paths: Sequence[Path]) -> dict[str, list[in
     return results
 
 
-def compute_js_metrics_by_file(
-    paths: Sequence[Path],
-    eslint_cwd: Path,
-    repo_root: Path,
-    include_cognitive: bool,
-) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
-    if not paths:
-        return {}, {}
-
-    plugin_section = 'plugins: ["sonarjs"],' if include_cognitive else ""
-    cognitive_rule = (
-        '"sonarjs/cognitive-complexity": ["error", 0],' if include_cognitive else ""
-    )
-
-    node_script = """
+ESLINT_NODE_SCRIPT = """
 const { ESLint } = require("eslint");
+const tsParser = require("typescript-eslint").parser;
+__SONARJS_REQUIRE__
 
 (async () => {
   const files = JSON.parse(process.argv[1]);
+  // ESLint's flat config: only the rules below, none of the project's own
+  // config files. The base folder is the repository root, so files outside
+  // ui/frontend are linted too rather than skipped as outside it.
   const eslint = new ESLint({
-    useEslintrc: false,
-    overrideConfig: {
-      parser: "@typescript-eslint/parser",
-      parserOptions: {
-        ecmaVersion: 2020,
-        sourceType: "module",
-        ecmaFeatures: { jsx: true },
+    cwd: process.argv[2],
+    overrideConfigFile: true,
+    ignore: false,
+    overrideConfig: [
+      {
+        files: ["**/*.{js,jsx,mjs,cjs,ts,tsx}"],
+        languageOptions: {
+          parser: tsParser,
+          ecmaVersion: "latest",
+          sourceType: "module",
+          parserOptions: { ecmaFeatures: { jsx: true } },
+        },
+        __PLUGIN_SECTION__
+        rules: {
+          __COGNITIVE_RULE__
+          "complexity": ["error", 0],
+        },
       },
-      __PLUGIN_SECTION__
-      rules: {
-        __COGNITIVE_RULE__
-        "complexity": ["error", 0],
-      },
-    },
+    ],
   });
 
   const results = await eslint.lintFiles(files);
@@ -201,6 +197,11 @@ const { ESLint } = require("eslint");
     const cognitiveValues = [];
     const cyclomaticValues = [];
     for (const message of result.messages) {
+      // No rule: ESLint could not parse the file or did not lint it. Either
+      // way its numbers would be missing, so stop.
+      if (message.ruleId === null) {
+        throw new Error(`${result.filePath}: ${message.message}`);
+      }
       if (message.ruleId === "sonarjs/cognitive-complexity") {
         if (message.data && message.data.complexity !== undefined) {
           cognitiveValues.push(Number(message.data.complexity));
@@ -233,22 +234,54 @@ const { ESLint } = require("eslint");
   process.exit(1);
 });
 """
-    node_script = node_script.replace("__PLUGIN_SECTION__", plugin_section).replace(
-        "__COGNITIVE_RULE__", cognitive_rule
-    )
 
-    eslint_root = eslint_cwd.resolve()
-    eslint_files = []
-    for path in paths:
-        resolved = path.resolve()
-        try:
-            eslint_files.append(str(resolved.relative_to(eslint_root)))
-        except ValueError:
-            eslint_files.append(str(resolved))
+
+def eslint_node_script(include_cognitive: bool) -> str:
+    """The Node program that measures JS/TS complexity with ESLint.
+
+    Run with the files (a JSON list) and the repository root as arguments,
+    from ui/frontend so that ESLint and its plugins load from there.
+    """
+    replacements = {
+        "__SONARJS_REQUIRE__": (
+            'const sonarjs = require("eslint-plugin-sonarjs");'
+            if include_cognitive
+            else ""
+        ),
+        "__PLUGIN_SECTION__": "plugins: { sonarjs }," if include_cognitive else "",
+        "__COGNITIVE_RULE__": (
+            '"sonarjs/cognitive-complexity": ["error", 0],' if include_cognitive else ""
+        ),
+    }
+    script = ESLINT_NODE_SCRIPT
+    for placeholder, text in replacements.items():
+        script = script.replace(placeholder, text)
+    return script
+
+
+def compute_js_metrics_by_file(
+    paths: Sequence[Path],
+    eslint_cwd: Path,
+    repo_root: Path,
+    include_cognitive: bool,
+) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
+    if not paths:
+        return {}, {}
+
+    node_script = eslint_node_script(include_cognitive)
+    # Absolute paths: ESLint's base folder is the repository root (see
+    # eslint_node_script), so every file is inside it wherever it lives.
+    eslint_files = [str(path.resolve()) for path in paths]
 
     try:
         result = subprocess.run(
-            ["node", "-e", node_script, json.dumps(eslint_files)],
+            [
+                "node",
+                "-e",
+                node_script,
+                json.dumps(eslint_files),
+                str(repo_root.resolve()),
+            ],
             cwd=eslint_cwd,
             check=True,
             capture_output=True,
@@ -621,7 +654,7 @@ def ensure_js_cognitive_requirements(root: Path, require_sonarjs: bool) -> None:
     node_modules = root / "node_modules"
     required = [
         node_modules / "eslint" / "package.json",
-        node_modules / "@typescript-eslint" / "parser" / "package.json",
+        node_modules / "typescript-eslint" / "package.json",
     ]
     if require_sonarjs:
         required.append(node_modules / "eslint-plugin-sonarjs" / "package.json")

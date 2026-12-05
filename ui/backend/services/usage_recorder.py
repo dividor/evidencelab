@@ -17,9 +17,15 @@ Semantics:
   match on ``search_id`` alone.
 - An existing row **accumulates** token counts and cost (multiple LLM
   calls — drill-down summaries, brief sections, judge calls — sum onto
-  one row). Cost is computed per delta from the delta's own model so
-  mixed-model accumulation stays accurate; ``llm_model`` keeps the most
-  recent model as a label.
+  one row). Calls for the same id are recorded one at a time, so calls that
+  arrive together for an id with no row yet make one row between them. Cost
+  is computed per delta from the delta's own model so mixed-model
+  accumulation stays accurate; ``llm_model`` keeps the most recent model as
+  a label.
+- Each call's cost is also added to its UTC day's total in ``ai_daily_spend``
+  (``ui.backend.services.ai_daily_limit``), in the same transaction. With the
+  daily limit set, a call that has no price is logged as an error, since the
+  day's total then leaves it out.
 - Recording is fire-and-forget by design (same contract as the activity
   routes' "non-critical" client logging and the MCP audit log): a
   failure to record usage must never break the user-facing call that
@@ -32,11 +38,13 @@ import uuid
 from decimal import Decimal
 from typing import Any, Dict, Optional, Set
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from ui.backend.auth.db import async_session_factory
 from ui.backend.auth.models import UserActivity
+from ui.backend.services.ai_daily_limit import add_to_daily_spend, report_unpriced_call
 from ui.backend.utils.llm_costs import compute_cost
+from ui.backend.utils.llm_footprint import add_footprint
 
 logger = logging.getLogger(__name__)
 
@@ -51,12 +59,19 @@ _MAX_TOKENS = 10_000_000
 
 
 def usage_cost(usage: Dict[str, Any]) -> Optional[Decimal]:
-    """Cost in USD for one usage payload, or None when the model has no rate."""
-    return compute_cost(
-        usage.get("llm_model"),
-        usage.get("prompt_tokens"),
-        usage.get("completion_tokens"),
-    )
+    """Price each model's own tokens when a turn used more than one model."""
+    priced = []
+    for part in usage.get("model_usage") or [usage]:
+        cost = compute_cost(
+            part.get("llm_model"),
+            part.get("prompt_tokens"),
+            part.get("completion_tokens"),
+        )
+        if cost is not None:
+            priced.append(cost)
+        elif has_usage(part) and usage.get("model_usage"):
+            report_unpriced_call(part.get("llm_model"))
+    return sum(priced, Decimal(0)) if priced else None
 
 
 def _clean_tokens(value: Any) -> Optional[int]:
@@ -86,7 +101,7 @@ def _accumulate_usage(
     cost: Optional[Decimal],
     trace_url: Optional[str] = None,
 ) -> None:
-    """Add a usage delta (tokens + its own cost + trace link) onto an existing row."""
+    """Add a usage delta (tokens, its own cost and footprint, trace link) onto a row."""
     prompt = _clean_tokens(usage.get("prompt_tokens"))
     completion = _clean_tokens(usage.get("completion_tokens"))
     if prompt:
@@ -97,6 +112,12 @@ def _accumulate_usage(
         row.llm_model = str(usage["llm_model"])[:128]
     if cost is not None:
         row.cost_usd = (row.cost_usd or Decimal(0)) + cost
+    # Estimated from this call's own model, like its cost, since one row can
+    # add up calls to several models.
+    for part in usage.get("model_usage") or [usage]:
+        add_footprint(
+            row, part.get("llm_model"), _clean_tokens(part.get("completion_tokens"))
+        )
     if trace_url:
         row.trace_url = trace_url
 
@@ -129,6 +150,21 @@ async def _find_row(
         return None
     result = await session.execute(stmt.with_for_update())
     return result.scalars().first()
+
+
+async def _one_at_a_time(session: Any, search_uuid: uuid.UUID) -> None:
+    """Make recordings for one row id wait for each other.
+
+    ``_find_row`` locks a row that exists. Calls that arrived together for an
+    id with no row yet each found nothing, and each added a row. This lock is
+    held until the transaction ends, so the first call adds the row and the
+    others find it.
+    """
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:row_id, 0))").bindparams(
+            row_id=str(search_uuid)
+        )
+    )
 
 
 def _build_row(
@@ -215,10 +251,15 @@ async def record_llm_usage(
     if usage is None or not has_usage(usage):
         return False
     try:
-        search_uuid = _coerce_search_id(search_id) or uuid.uuid4()
+        given_id = _coerce_search_id(search_id)
+        search_uuid = given_id or uuid.uuid4()
         cost = cost_usd if cost_usd is not None else usage_cost(usage)
+        if cost is None:
+            report_unpriced_call(usage.get("llm_model"))
         factory = session_factory or async_session_factory
         async with factory() as session:
+            if given_id is not None:
+                await _one_at_a_time(session, search_uuid)
             row = await _find_row(
                 session, search_uuid, user_id, session_id, server_owned
             )
@@ -238,11 +279,57 @@ async def record_llm_usage(
                         trace_url=trace_url,
                     )
                 )
+            if cost is not None:
+                await add_to_daily_spend(session, cost)
             await session.commit()
         return True
     except Exception:  # pragma: no cover - defensive: never break the caller
         logger.warning("Failed to record LLM usage", exc_info=True)
         return False
+
+
+async def record_daily_spend(
+    *, usage: Optional[Dict[str, Any]], session_factory: Any = None
+) -> bool:
+    """Add one call's cost to the day's AI total without writing an activity row.
+
+    For calls whose activity row is left to the browser (a search summary or
+    an assistant turn sent without an id, which older pages report through
+    the activity routes), so the daily AI limit still counts them while the
+    activity row is not written twice.
+
+    Returns:
+        True when a cost was added, False when skipped or failed.
+    """
+    if usage is None or not has_usage(usage):
+        return False
+    cost = usage_cost(usage)
+    if cost is None:
+        report_unpriced_call(usage.get("llm_model"))
+        return False
+    try:
+        factory = session_factory or async_session_factory
+        async with factory() as session:
+            await add_to_daily_spend(session, cost)
+            await session.commit()
+        return True
+    except Exception:  # pragma: no cover - defensive: never break the caller
+        logger.warning("Failed to add to the day's AI total", exc_info=True)
+        return False
+
+
+def _schedule(coro: Any) -> None:
+    task = asyncio.get_running_loop().create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+def schedule_daily_spend_recording(**kwargs: Any) -> None:
+    """Schedule ``record_daily_spend`` in the background; never raises."""
+    try:
+        _schedule(record_daily_spend(**kwargs))
+    except Exception:  # pragma: no cover - defensive: never break the caller
+        logger.warning("Could not schedule the day's AI total", exc_info=True)
 
 
 def schedule_llm_usage_recording(**kwargs: Any) -> None:
@@ -255,8 +342,6 @@ def schedule_llm_usage_recording(**kwargs: Any) -> None:
     the write cannot be garbage-collected mid-flight.
     """
     try:
-        task = asyncio.get_running_loop().create_task(record_llm_usage(**kwargs))
-        _background_tasks.add(task)
-        task.add_done_callback(_background_tasks.discard)
+        _schedule(record_llm_usage(**kwargs))
     except Exception:  # pragma: no cover - defensive: never break the caller
         logger.warning("Could not schedule LLM usage recording", exc_info=True)

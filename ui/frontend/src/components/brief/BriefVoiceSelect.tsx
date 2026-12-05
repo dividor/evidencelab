@@ -28,7 +28,7 @@ export const briefDefaultSuffix = (briefVoiceId: string | null, briefVoice: Voic
 };
 
 // The line under the voice picker: the style that will actually be applied.
-// A profile the user can no longer see is applied as nothing, and says so.
+// A profile the user can no longer see cannot be written with, and says so.
 export const voiceHint = (
   sectionVoiceId: string | null | undefined,
   ownVoice: VoiceProfile | null,
@@ -36,7 +36,7 @@ export const voiceHint = (
   briefVoice: VoiceProfile | null,
 ): string => {
   const unavailable =
-    'That voice & tone profile is no longer shared with you or was deleted, so this section is written without one. Pick another profile.';
+    'That voice & tone profile is no longer shared with you or was deleted. Pick another profile before you write this section.';
   if (sectionVoiceId) return ownVoice ? ownVoice.instructions.slice(0, 150) : unavailable;
   if (briefVoice) return `Inherits the brief profile — ${briefVoice.instructions.slice(0, 120)}`;
   return briefVoiceId ? unavailable : 'No voice profile applied';

@@ -1,7 +1,6 @@
 import asyncio
 import json
 import re
-import uuid
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
 
@@ -19,8 +18,10 @@ from ui.backend.schemas import (
     UnifiedHighlightRequest,
     UnifiedHighlightResponse,
 )
+from ui.backend.services.ai_daily_limit import AiDailyLimitReached, check_ai_allowance
 from ui.backend.utils.app_limits import get_highlight_max_text_chars
 from ui.backend.utils.app_state import get_db_for_source, get_pg_for_source, logger
+from ui.backend.utils.errors import server_error
 from ui.backend.utils.highlight_helpers import (
     build_clean_text_index_map,
     dedupe_matches,
@@ -43,33 +44,16 @@ _highlight_cache: Dict[Any, Any] = {}
 def _record_highlight_usage(
     usage: Dict[str, Any], request: UnifiedHighlightRequest, user: Any
 ) -> None:
-    """Accumulate semantic-highlight LLM usage onto a per-search activity row.
+    """Add a highlight call's LLM usage to its owner's total for the day.
 
-    Highlight calls fire once per viewed document, so instead of one row per
-    call the usage accumulates onto a single ``highlight`` row derived from
-    the originating search's id. Without a search context each call records
-    its own row (the usage is never dropped).
-
-    Monitoring only: scheduled as a background task, so it adds no latency
-    to — and can never fail — the highlight response.
+    Highlight calls fire once per viewed passage, so no call gets an activity
+    row of its own (see ``highlight_usage``).
     """
     try:
-        from ui.backend.services.usage_recorder import schedule_llm_usage_recording
+        from ui.backend.services.highlight_usage import record_highlight_usage
 
-        search_id = None
-        if request.search_id:
-            # Deterministic sibling id of the search row, so all highlight
-            # calls for one search share one 'highlight' activity row.
-            search_id = uuid.uuid5(uuid.NAMESPACE_URL, f"highlight:{request.search_id}")
-        schedule_llm_usage_recording(
-            usage=usage,
-            activity_type="highlight",
-            query=request.query,
-            # getattr: direct handler calls (tests) receive the Depends sentinel.
-            user_id=getattr(user, "id", None),
-            session_id=request.session_id,
-            search_id=search_id,
-        )
+        # getattr: direct handler calls (tests) receive the Depends sentinel.
+        record_highlight_usage(usage, getattr(user, "id", None), request.session_id)
     except Exception:
         logger.warning("Failed to record highlight usage", exc_info=True)
 
@@ -182,8 +166,7 @@ async def get_chunk_highlights(
         # stall every other request in this process.
         return await run_in_threadpool(_chunk_highlights_sync, chunk_id, data_source)
     except Exception as e:
-        logger.error(f"Chunk highlight error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Chunk highlight error", logger) from e
 
 
 def _chunk_highlights_sync(
@@ -256,8 +239,7 @@ async def get_highlights(
             _doc_highlights_sync, doc_id, page, text, data_source
         )
     except Exception as e:
-        logger.error(f"Highlight error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Highlight error", logger) from e
 
 
 def _doc_highlights_sync(
@@ -586,6 +568,42 @@ async def _find_semantic_matches(
     )
 
 
+async def _ai_allowance_left() -> bool:
+    """False once the day's AI limit (AI_DAILY_COST_LIMIT_USD) is reached."""
+    try:
+        await check_ai_allowance()
+    except AiDailyLimitReached:
+        logger.info("Semantic highlighting skipped: the daily AI limit is reached")
+        return False
+    return True
+
+
+async def _semantic_highlight_matches(
+    query: str, clean_text: str, text: str, index_map, request, user
+) -> list:
+    """Phrases the LLM finds related to the query, located in the text.
+
+    A failure is logged and gives no semantic matches, so keyword
+    highlighting is still returned.
+    """
+    try:
+        llm_output, usage = await get_semantic_llm_output(query, clean_text, request)
+        _record_highlight_usage(usage, request, user)
+    except Exception as e:
+        logger.error("Semantic highlighting LLM error: %s", e, exc_info=True)
+        return []
+    try:
+        phrases = parse_semantic_phrases(llm_output)
+        return await find_semantic_matches(phrases, clean_text, text, index_map)
+    except json.JSONDecodeError as e:
+        logger.error("Failed to parse LLM JSON: %s | Output: %s", e, llm_output)
+    except Exception as e:
+        logger.error("Error in semantic processing: %s", e)
+        logger.error("Failed to parse LLM JSON response: %s", e)
+        logger.error("LLM output: %s", llm_output)
+    return []
+
+
 @router.post("/highlight", response_model=UnifiedHighlightResponse)
 async def highlight_text(
     request: UnifiedHighlightRequest, user=Depends(_resolve_user_dep)
@@ -647,36 +665,21 @@ async def highlight_text(
                     "Found %s keyword matches for '%s'", len(keyword_matches), query
                 )
 
-        # SEMANTIC HIGHLIGHTING (LLM-based)
-        if highlight_type in ["semantic", "both"]:
-            try:
-                llm_output, usage = await get_semantic_llm_output(
-                    query, clean_text, request
+        # SEMANTIC HIGHLIGHTING (LLM-based). Once the day's AI limit is
+        # reached it is left out and keyword highlighting carries on, like
+        # the rest of search.
+        if highlight_type in ["semantic", "both"] and await _ai_allowance_left():
+            semantic_matches = await _semantic_highlight_matches(
+                query, clean_text, text, index_map, request, user
+            )
+            if semantic_matches:
+                all_matches.extend(semantic_matches)
+                types_returned.append("semantic")
+                logger.info(
+                    "Found %s LLM semantic matches for '%s'",
+                    len(semantic_matches),
+                    query,
                 )
-                _record_highlight_usage(usage, request, user)
-                try:
-                    phrases = parse_semantic_phrases(llm_output)
-                    semantic_matches = await find_semantic_matches(
-                        phrases, clean_text, text, index_map
-                    )
-                    if semantic_matches:
-                        all_matches.extend(semantic_matches)
-                        types_returned.append("semantic")
-                        logger.info(
-                            "Found %s LLM semantic matches for '%s'",
-                            len(semantic_matches),
-                            query,
-                        )
-                except json.JSONDecodeError as e:
-                    logger.error(
-                        "Failed to parse LLM JSON: %s | Output: %s", e, llm_output
-                    )
-                except Exception as e:
-                    logger.error("Error in semantic processing: %s", e)
-                    logger.error("Failed to parse LLM JSON response: %s", e)
-                    logger.error("LLM output: %s", llm_output)
-            except Exception as e:
-                logger.error("Semantic highlighting LLM error: %s", e, exc_info=True)
 
         logger.info(
             "Highlighting complete: %s total matches, types: %s",
@@ -698,5 +701,4 @@ async def highlight_text(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Highlight error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error(e, "Highlight error", logger) from e

@@ -68,15 +68,27 @@ def _configured_data_sources() -> List[str]:
     return [conf.get("data_subdir") or key for key, conf in datasources.items()]
 
 
-def resolve_data_source(data_source: Optional[str] = None) -> str:
-    """The data source a request or job works on.
+def _data_subdir_for(name: str) -> str:
+    """The data_subdir of the data source whose display name (its key in
+    config.json) is NAME; any other name comes back unchanged."""
+    conf = load_datasources_config().get("datasources", {}).get(name)
+    if isinstance(conf, dict) and conf.get("data_subdir"):
+        return conf["data_subdir"]
+    return name
 
-    The one it names. If it names none: the deployment's only data source, or
-    with several, the one DEFAULT_DATA_SOURCE sets. With several and no setting
-    there is no right answer, so this raises rather than picking one.
+
+def resolve_data_source(data_source: Optional[str] = None) -> str:
+    """The data source a request or job works on, by the name its Postgres
+    tables and Qdrant collections use (its data_subdir).
+
+    The one it names, by data_subdir or by display name. If it names none: the
+    deployment's only data source, or with several, the one
+    DEFAULT_DATA_SOURCE sets. With several and no setting there is no right
+    answer, so this raises rather than picking one. Whether a named data
+    source exists is checked by the caller (the API's validate_data_source).
     """
     if data_source:
-        return data_source
+        return _data_subdir_for(data_source)
     configured = _configured_data_sources()
     if len(configured) == 1:
         return configured[0]
@@ -132,8 +144,50 @@ def _load_embedding_models(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     return result
 
 
+def _checked_price(model_name: str, price: Any) -> Dict[str, float]:
+    """A ``price_per_million`` entry: USD per million input and output tokens."""
+    if not isinstance(price, dict) or set(price) != {"input", "output"}:
+        raise ValueError(
+            f"supported_llms.{model_name}.price_per_million must be "
+            '{"input": <USD>, "output": <USD>} per million tokens'
+        )
+    checked: Dict[str, float] = {}
+    for side in ("input", "output"):
+        value = price[side]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            raise ValueError(
+                f"supported_llms.{model_name}.price_per_million.{side} must be a "
+                f"number of US dollars, 0 or more; got {value!r}"
+            )
+        checked[side] = float(value)
+    return checked
+
+
+# What a model accepts, set on its ``supported_llms`` entry. Each is true
+# unless the entry says false.
+_LLM_FLAGS = ("supports_temperature", "supports_forced_tool_choice")
+
+
+def _checked_flag(model_name: str, flag: str, value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(
+            f"supported_llms.{model_name}.{flag} must be true or false; got {value!r}"
+        )
+    return value
+
+
 def _load_llms(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    """Build SUPPORTED_LLMS dict from supported_llms config."""
+    """Build SUPPORTED_LLMS dict from supported_llms config.
+
+    Optional per model: ``price_per_million`` (USD per million input and
+    output tokens, used instead of the built-in price table),
+    ``supports_temperature`` (``false`` for a model that refuses a
+    temperature, which is then never sent) and
+    ``supports_forced_tool_choice`` (``false`` for a model that refuses a
+    request naming the tool it must call; it is then asked to call the tool
+    without being forced to). ``max_tokens`` sets the model's output ceiling
+    for API requests.
+    """
     result: Dict[str, Dict[str, Any]] = {}
     for model_name, model_info in config.get("supported_llms", {}).items():
         llm_config: Dict[str, Any] = {
@@ -142,6 +196,20 @@ def _load_llms(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         }
         if "inference_provider" in model_info:
             llm_config["inference_provider"] = model_info.get("inference_provider")
+        if "max_tokens" in model_info:
+            tokens = model_info["max_tokens"]
+            if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 1:
+                raise ValueError(
+                    f"supported_llms.{model_name}.max_tokens must be a positive integer"
+                )
+            llm_config["max_tokens"] = tokens
+        if "price_per_million" in model_info:
+            llm_config["price_per_million"] = _checked_price(
+                model_name, model_info["price_per_million"]
+            )
+        for flag in _LLM_FLAGS:
+            if flag in model_info:
+                llm_config[flag] = _checked_flag(model_name, flag, model_info[flag])
         result[model_name] = llm_config
     return result
 

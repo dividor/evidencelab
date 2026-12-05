@@ -71,6 +71,12 @@ def _is_text_item(item: Any) -> bool:
 
 
 def _resolve_text_item_text(item: Any) -> str:
+    """The item's text, with a list item's number or bullet in front.
+
+    The document itself is left as it is: Docling's chunker writes each list
+    item's number when it builds the chunk text, so a number written into the
+    item as well appeared twice ("1.1. 1.1. Training modules...").
+    """
     if not (hasattr(item, "text") and item.text):
         return ""
     item_text = item.text
@@ -78,7 +84,6 @@ def _resolve_text_item_text(item: Any) -> str:
         clean_marker = item.marker.strip()
         if clean_marker and not item_text.strip().startswith(clean_marker):
             item_text = f"{item.marker} {item_text}"
-            item.text = item_text
     return item_text
 
 
@@ -129,7 +134,7 @@ def _register_fixed_text(
 
 
 def _log_text_elements_summary(
-    text_elements_by_page: Dict[int, List[Dict[str, Any]]]
+    text_elements_by_page: Dict[int, List[Dict[str, Any]]],
 ) -> None:
     total = sum(len(values) for values in text_elements_by_page.values())
     logger.info(

@@ -1,9 +1,10 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 
-jest.mock('react-markdown', () => {
-  const React = jest.requireActual('react');
+vi.mock('react-markdown', async () => {
+  const React = await vi.importActual<typeof import('react')>('react');
   return {
     __esModule: true,
     default: ({ children }: { children: React.ReactNode }) =>
@@ -13,27 +14,27 @@ jest.mock('react-markdown', () => {
 
 import App from '../App';
 
-jest.mock('axios');
-jest.mock('../components/Documents', () => ({
+vi.mock('axios');
+vi.mock('../components/Documents', () => ({
   Documents: () => <div>Documents View</div>,
 }));
-jest.mock('../components/Pipeline', () => ({
+vi.mock('../components/Pipeline', () => ({
   Pipeline: () => <div>Pipeline View</div>,
   Processing: () => <div>Processing View</div>,
 }));
-jest.mock('../components/PDFViewer', () => ({
+vi.mock('../components/PDFViewer', () => ({
   PDFViewer: () => <div>PDF Viewer</div>,
 }));
-jest.mock('../components/TocModal', () => ({
+vi.mock('../components/TocModal', () => ({
   __esModule: true,
   default: () => <div>TOC Modal</div>,
 }));
-jest.mock('../components/SearchResultCard', () => ({
+vi.mock('../components/SearchResultCard', () => ({
   __esModule: true,
   default: () => <div>Result Card</div>,
 }));
 
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+const mockedAxios = axios as Mocked<typeof axios>;
 const TEST_SUMMARIZATION_MODEL = 'qwen2.5-7b-instruct';
 const TEST_RERANKER_MODEL = 'jinaai/jina-reranker-v2-base-multilingual';
 
@@ -74,6 +75,9 @@ const mockSearchResults = {
   facets: mockFacets,
 };
 
+const SEARCH_SETTINGS = 'Search Settings';
+const SEARCH_DOCUMENTS = 'Search documents';
+
 /** Wait for search tab to load and ensure the filters sidebar is visible. */
 const expandFilters = async () => {
   // Filters sidebar shows by default when window.innerWidth > 1024.
@@ -82,7 +86,7 @@ const expandFilters = async () => {
   if (toggle) {
     fireEvent.click(toggle);
   }
-  await screen.findByText('Search Settings');
+  await screen.findByText(SEARCH_SETTINGS);
 };
 
 describe('Auto Min Score Feature', () => {
@@ -147,7 +151,7 @@ describe('Auto Min Score Feature', () => {
     await expandFilters();
 
     // Expand search settings
-    const searchSettingsHeader = screen.getByText('Search Settings');
+    const searchSettingsHeader = screen.getByText(SEARCH_SETTINGS);
     fireEvent.click(searchSettingsHeader);
 
     // Find the Auto checkbox
@@ -170,7 +174,7 @@ describe('Auto Min Score Feature', () => {
     await expandFilters();
 
     // Expand search settings
-    const searchSettingsHeader = screen.getByText('Search Settings');
+    const searchSettingsHeader = screen.getByText(SEARCH_SETTINGS);
     fireEvent.click(searchSettingsHeader);
 
     // Find sliders initially
@@ -192,13 +196,13 @@ describe('Auto Min Score Feature', () => {
     await expandFilters();
 
     // Expand search settings and enable auto
-    const searchSettingsHeader = screen.getByText('Search Settings');
+    const searchSettingsHeader = screen.getByText(SEARCH_SETTINGS);
     fireEvent.click(searchSettingsHeader);
     const autoCheckbox = screen.getByRole('checkbox', { name: /Auto/i });
     fireEvent.click(autoCheckbox);
 
     // Perform a search
-    const searchInput = screen.getByPlaceholderText('Search documents');
+    const searchInput = screen.getByPlaceholderText(SEARCH_DOCUMENTS);
     fireEvent.change(searchInput, { target: { value: 'test query' } });
     fireEvent.submit(searchInput.closest('form')!);
 
@@ -216,7 +220,7 @@ describe('Auto Min Score Feature', () => {
     await expandFilters();
 
     // Expand search settings
-    const searchSettingsHeader = screen.getByText('Search Settings');
+    const searchSettingsHeader = screen.getByText(SEARCH_SETTINGS);
     fireEvent.click(searchSettingsHeader);
 
     // Enable auto
@@ -260,7 +264,7 @@ describe('Auto Min Score Feature', () => {
     await expandFilters();
 
     // Expand search settings
-    const searchSettingsHeader = screen.getByText('Search Settings');
+    const searchSettingsHeader = screen.getByText(SEARCH_SETTINGS);
     fireEvent.click(searchSettingsHeader);
 
     // Auto checkbox should be checked
@@ -269,14 +273,14 @@ describe('Auto Min Score Feature', () => {
   });
 
   test('Auto mode updates URL with auto_min_score parameter', async () => {
-    const pushStateSpy = jest.spyOn(window.history, 'pushState');
+    const pushStateSpy = vi.spyOn(window.history, 'pushState');
 
     render(<App />);
 
     await expandFilters();
 
     // Expand search settings
-    const searchSettingsHeader = screen.getByText('Search Settings');
+    const searchSettingsHeader = screen.getByText(SEARCH_SETTINGS);
     fireEvent.click(searchSettingsHeader);
 
     // Enable auto
@@ -284,7 +288,7 @@ describe('Auto Min Score Feature', () => {
     fireEvent.click(autoCheckbox);
 
     // Perform a search
-    const searchInput = screen.getByPlaceholderText('Search documents');
+    const searchInput = screen.getByPlaceholderText(SEARCH_DOCUMENTS);
     fireEvent.change(searchInput, { target: { value: 'test' } });
     fireEvent.submit(searchInput.closest('form')!);
 
@@ -306,13 +310,13 @@ describe('Auto Min Score Feature', () => {
     await expandFilters();
 
     // Expand search settings and enable auto
-    const searchSettingsHeader = screen.getByText('Search Settings');
+    const searchSettingsHeader = screen.getByText(SEARCH_SETTINGS);
     fireEvent.click(searchSettingsHeader);
     const autoCheckbox = screen.getByRole('checkbox', { name: /Auto/i });
     fireEvent.click(autoCheckbox);
 
     // Perform search with auto mode enabled
-    const searchInput = screen.getByPlaceholderText('Search documents');
+    const searchInput = screen.getByPlaceholderText(SEARCH_DOCUMENTS);
     fireEvent.change(searchInput, { target: { value: 'auto filter test' } });
     fireEvent.submit(searchInput.closest('form')!);
 

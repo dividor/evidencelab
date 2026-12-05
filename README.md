@@ -6,6 +6,8 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/12335/badge)](https://www.bestpractices.dev/projects/12335)
 
 > 📖 **Comprehensive documentation** is available at [evidencelab.ai/docs](https://evidencelab.ai/docs), sourced from the [`docs/`](docs/) folder in this repository.
+>
+> 📰 **More about the project**, a walkthrough video and news of each release are at [astrobagel.com/projects/evidence-lab](https://www.astrobagel.com/projects/evidence-lab/).
 
 ## Introduction
 
@@ -33,7 +35,9 @@ Some lofty, often conflicting, goals! Always a work in progress, and low-cost hi
 
 ## Features
 
-<a href="https://www.loom.com/share/b3043d80834e44b3b935b7db7a086a1d"><img src="https://cdn.loom.com/sessions/thumbnails/b3043d80834e44b3b935b7db7a086a1d-04eb569ecf17a386-full-play.gif" alt="Watch overview video" width="400"></a>
+<a href="https://www.astrobagel.com/projects/evidence-lab/#walkthrough"><img src="docs/images/demo/evidence-lab-cover.jpg" alt="Watch the Evidence Lab walkthrough" width="600"></a>
+
+[▶ Watch the walkthrough](https://www.astrobagel.com/projects/evidence-lab/#walkthrough) (5 minutes)
 
 ### Document pipeline
 
@@ -46,9 +50,23 @@ Some lofty, often conflicting, goals! Always a work in progress, and low-cost hi
 
 ### User interface
 
-| Search | Research Assistant | Brief | Heatmapper | Pipeline |
-|:---:|:---:|:---:|:---:|:---:|
-| <img src="docs/images/search-guide/search-results-full.png" alt="Search" height="200"> | <img src="docs/images/assistant/assistant-response.png" alt="Research Assistant" height="200"> | <img src="docs/images/brief/brief-workspace.png" alt="Brief" height="200"> | <img src="docs/images/heatmapper-overview.png" alt="Heatmapper" height="200"> | <img src="docs/images/monitor/pipeline-view.png" alt="Pipeline" height="200"> |
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/search.gif" alt="Search results with an AI summary, then a result opening at the cited page with the passage highlighted" width="280"><br><b>Search</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/research-assistant.gif" alt="The Research Assistant answering how UNICEF helped children return to school after the 2021 earthquake in Haiti, with citations" width="280"><br><b>Research Assistant</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/brief.gif" alt="A brief on keeping displaced children in school, with AI researching each section of its outline" width="280"><br><b>Brief</b></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/heatmapper.gif" alt="Heatmapper counting documents by organization and year, then opening one cell's documents with their AI summaries" width="280"><br><b>Heatmapper</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/environment.gif" alt="LLM usage by user, and the estimated electricity, emissions and water behind it" width="280"><br><b>Environmental impact</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/pipeline.gif" alt="The document pipeline status page: totals, and documents flowing through each processing stage" width="280"><br><b>Pipeline</b></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/evaluation.gif" alt="AI evaluation of a brief: each section's check, then each passage's verdict against its sources" width="280"><br><b>Evaluation</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/documents.gif" alt="The document library, opening a report's AI-generated summary" width="280"><br><b>Manage your docs</b></td>
+    <td align="center" width="33%"><img src="https://astrobagelmedia.blob.core.windows.net/media/evidence-lab/2026-11-29-2/readme/admin.gif" alt="Search settings in Admin, such as the balance of keyword and semantic search and the reranker" width="280"><br><b>Admin</b></td>
+  </tr>
+</table>
 
 #### Search
 
@@ -98,6 +116,10 @@ Turns a topic into a structured research brief backed by evidence. See [Brief](d
   - Edit a summary, regenerate it with AI (choosing the mode, sections and prompt), or regenerate many in a queue
   - Each summary records how, when and by whom it was made
   - Groups can set defaults
+- LLM usage in Admin → LLM Usage, by user, group and document pipeline, per day, week or month. See [System Monitoring](docs/admin/system-monitoring.md#llm-usage-admin).
+  - Tokens and cost for every AI call
+  - Estimated energy, greenhouse gas emissions and water for each call, worked out with [EcoLogits](https://ecologits.ai) and shown as ranges
+  - Each estimate shows what it rests on. Click a model to see its sources, any assumption made, and the calculation
 - Evaluation harness, for superusers in Admin → Testing. See [Evaluation Harness](docs/admin/evaluation.md).
   - Reusable datasets and experiments with assertions, run against the live Search and AI summary pipelines, with pass/fail review for each case
   - One-step CSV upload that creates a dataset and a paired LLM-judge experiment (one expected answer per row)
@@ -550,8 +572,9 @@ See [`.env.example`](.env.example) for the full list of auth-related settings in
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `FIRST_SUPERUSER_EMAIL` | *(empty)* | Email of the account to auto-promote to admin on startup |
-| `AUTH_ALLOWED_EMAIL_DOMAINS` | *(empty — open)* | Comma-separated whitelist of allowed email domains |
+| `FIRST_SUPERUSER_EMAIL` | *(empty)* | Email of the account to make an admin on startup, once it has verified its address |
+| `AUTH_SESSION_MAX_AGE` | `43200` (12 hours) | The longest one sign-in lasts, however active the person is; `0` turns the limit off |
+| `AUTH_ALLOWED_EMAIL_DOMAINS` | *(empty — open)* | Comma-separated list of the email domains allowed to have an account, for password registration and Google or Microsoft sign-in |
 | `AUTH_MIN_PASSWORD_LENGTH` | `8` | Minimum password length |
 | `AUTH_COOKIE_SECURE` | `true` | Set to `false` for non-HTTPS local dev |
 | `AUTH_RATE_LIMIT_MAX` | `10` | Max login attempts per IP per window |
@@ -569,5 +592,5 @@ Four groups of settings every deployment should review before going live; each h
 |-------|----------|------|
 | Deployment facts: who operates the instance, where it is hosted, public address, contact (legal pages, About, Connecting to AI Platforms, Contact dialog, Word export links) | `REACT_APP_OPERATOR_NAME`, `REACT_APP_OPERATOR_ADDRESS`, `REACT_APP_HOSTING_REGION`, `REACT_APP_SITE_URL`, `REACT_APP_CONTACT_EMAIL` (default to the evidencelab.ai values; baked into the UI at build time) | [Customization & Branding](docs/admin/customization.md) |
 | Optional third-party services: translation, LLM tracing, web analytics | `TRANSLATION_PROVIDER`, `TRACING_PROVIDER`, `REACT_APP_GA_MEASUREMENT_ID` and their companions | [Optional Third-Party Services](docs/admin/third-party-services.md) |
-| Performance & scaling: how much work the API does at once, connection pools, reranker preload | `MAX_CONCURRENT_SEARCHES`, `MAX_CONCURRENT_RERANKS`, `MAX_CONCURRENT_REMOTE_RERANKS`, `POSTGRES_POOL_MIN`/`MAX`, `AUTH_DB_POOL_SIZE`/`MAX_OVERFLOW`, `PRELOAD_RERANK_MODEL` (all optional; unset uses the application's default) | [Performance & Scaling](docs/admin/performance-and-scaling.md) |
+| Performance & scaling: how much work the API does at once, connection pools, reranker preload | `MAX_CONCURRENT_SEARCHES`, `MAX_CONCURRENT_RERANKS`, `MAX_CONCURRENT_REMOTE_RERANKS`, `POSTGRES_POOL_MIN`/`MAX`/`TIMEOUT`, `AUTH_DB_POOL_SIZE`/`MAX_OVERFLOW`, `PRELOAD_RERANK_MODEL` (all optional; unset uses the application's default) | [Performance & Scaling](docs/admin/performance-and-scaling.md) |
 | Content moderation: reports, hiding a document, audit trail | Superuser action in the Documents Library, `POST /moderation/documents/{id}/hidden`, `scripts/pipeline/hide_document.py` | [Content Moderation](docs/admin/content-moderation.md) |

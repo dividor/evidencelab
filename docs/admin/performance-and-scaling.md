@@ -11,6 +11,7 @@ All of these are environment variables set in `.env`. **Every one has a default,
 | `MAX_CONCURRENT_SEARCHES` | `8` | Searches running at once. Lower it if embedding or reranking models run inside the API process and memory is tight. |
 | `MAX_CONCURRENT_RERANKS` | `1` | **Local** reranker inferences at once. A local reranker holds a model in the API process, so running several at once multiplies memory and has stopped the API outright. Raise with care. |
 | `MAX_CONCURRENT_REMOTE_RERANKS` | `8` | **Hosted** reranker calls at once (Azure Foundry, Google Vertex, Amazon Bedrock, a Cohere-compatible endpoint). These are ordinary HTTP requests and cost no local memory, so they are bounded separately — by the provider's rate limit rather than by this process's memory. |
+| `AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS` | `30` | How long a call to the Azure Foundry reranker may wait in total when Azure says it is busy (HTTP 429). The call waits as long as Azure asks, then tries again. If it is still refused when the wait would pass this limit, the search fails with Azure's error. `0` turns waiting off. |
 | `VERTEX_RERANK_BATCH_SIZE` | `200` | Records in one Google Vertex Ranking API request. A search that reranks more candidates than this is scored in slices of this size, one after another, inside a single remote-rerank slot; the scores are comparable across slices. A heatmapper cell can send up to 1000 documents (5000 chunks with wide search), which is why one request per search is not an option. The API accepts at most 1000 records per request. |
 
 If your model combo reranks through a hosted service, `MAX_CONCURRENT_RERANKS` does not apply to it, and leaving that value at `1` costs you nothing.
@@ -25,6 +26,7 @@ These bound how much one request can ask for. The web interface stays well insid
 |----------|---------|------------------|
 | `SEARCH_MAX_LIMIT` | `10000` | The largest `limit` a search may ask for (`/search`, `/search/facet-values`). An empty-query search loads that many passages into memory. Keep it at or above `REACT_APP_HEATMAP_LIMIT`, which the heatmapper uses per cell. |
 | `HIGHLIGHT_MAX_TEXT_CHARS` | `50000` | The longest text a highlight request may send. The app sends one passage at a time; the longest measured passage in the UNEG corpus is 42,604 characters. |
+| `DOCSEARCH_MAX_RESULTS` | `50000` | The most documents one document search (`/docsearch`) returns. A request asking for more gets a 422. The heatmapper asks for every matching document, so keep it above the number of documents in the largest data source. |
 
 AI requests are also limited by `config.json`: a request may only name a model listed under `supported_llms`, and may ask for at most as many output tokens as `config.json` sets for that model (the largest `max_tokens` among its own entry and the model combo settings that use it). A request outside those limits gets a 400 that names the limit.
 
@@ -32,10 +34,13 @@ AI requests are also limited by `config.json`: a request may only name a model l
 
 | Variable | Default | What it controls |
 |----------|---------|------------------|
-| `POSTGRES_POOL_MAX` | `16` | Connections for the search and document queries, **per data source**. This pool raises an error rather than queueing when it is empty, so it must cover the request concurrency the API serves. |
+| `POSTGRES_POOL_MAX` | `16` | Connections for the search and document queries, **per data source**. When all of them are in use, a request waits for one to come free. |
 | `POSTGRES_POOL_MIN` | `4` | Connections kept open when returned. Below this number the driver closes them, so a low value means reconnecting to Postgres on every request under load. |
-| `AUTH_DB_POOL_SIZE` | `10` | Connections for accounts, activity and briefs. Unlike the pool above, this one waits rather than failing. |
+| `POSTGRES_POOL_TIMEOUT` | `30` | How many seconds a request waits for a free connection from the pool above. If none comes free in time, the request fails with a 503 "The service is busy" error. Must be a number above 0. |
+| `AUTH_DB_POOL_SIZE` | `10` | Connections for accounts, activity and briefs. This pool also waits when all its connections are in use. |
 | `AUTH_DB_MAX_OVERFLOW` | `20` | Extra connections this pool may open temporarily beyond `AUTH_DB_POOL_SIZE`. |
+
+**A busy pool makes requests wait, not fail.** One search page asks for its filter counts and a page of document thumbnails at the same time, which can be more requests than `POSTGRES_POOL_MAX`. Each query takes milliseconds, so the waiting requests get a connection almost at once. A 503 "The service is busy" error means requests waited `POSTGRES_POOL_TIMEOUT` seconds without one: the database is slower than usual, or the pool is too small for the traffic. The API log then has lines containing `no Postgres connection came free`. Raise `POSTGRES_POOL_MAX` within the budget below, or find what is slowing the database.
 
 There is **one pool per process, per data source**, shared by every client object inside that process. That makes the budget below predictable, but it also means the count scales with processes, not just with settings.
 
@@ -88,6 +93,8 @@ Seven workers against six summary workers is **42 concurrent LLM calls**. A depl
 On Azure OpenAI, a `GlobalStandard` deployment's capacity is quoted in thousands of tokens per minute, so capacity `200` is 200,000 TPM. Capacity sets the rate ceiling; billing stays per-token, so raising it does not create a standing cost.
 
 The Cohere reranker on Azure Foundry is much smaller per unit: each unit of capacity allows 1 request and 1,000 tokens a minute. One search reranks several documents in one request, so a reranker at capacity `1` fails searches with HTTP 429. The [Azure example deployment](cloud-deployment.md#example-azure) gives it 20 units. Its quota is shared by every Foundry resource in a subscription and region.
+
+Even 20 units is only 20 reranked searches a minute. A Brief section or a Deep research question runs several searches at the same time, so it can use them all in a few seconds. Azure then refuses the next calls with HTTP 429 and says to try again in about a second. Evidence Lab waits as asked and sends the call again, so the search is slower but still reranked. With the 20 requests used up, four searches waiting at once each got through within 9 seconds. If you see searches fail with HTTP 429 after `AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS`, give the reranker more capacity.
 
 ## Do not add uvicorn workers to go faster
 

@@ -6,6 +6,7 @@ without touching the live search/LLM services.
 """
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -51,6 +52,22 @@ def _matrix():
             "c3": {"active": False, "cols": [True, True]},
         },
     }
+
+
+@pytest.mark.asyncio
+async def test_judge_call_removes_markdown_around_a_verdict(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from langchain_core.messages import AIMessage
+
+    from utils import llm_factory
+
+    verdict = '{"reason":"Separate country profiles","unmet":["synthesis"],"score":0.4}'
+    model = AsyncMock()
+    model.ainvoke.return_value = AIMessage(content=f"```json\n{verdict}\n```")
+    monkeypatch.setattr(llm_factory, "get_llm", lambda **kwargs: model)
+    raw, _ = await test_runner._judge_call("Assess the section", "nova-2-lite")
+    assert raw == verdict
 
 
 async def test_resolve_case_plan_returns_only_checked_columns():
@@ -155,6 +172,7 @@ async def test_effective_config_explicit_value_overrides_combo(monkeypatch):
 
 async def test_group_settings_to_config_maps_keys_and_serializes():
     settings = {
+        "embeddingModel": "cohere1536",
         "rerank": True,
         "denseWeight": 0.7,
         "sectionTypes": ["findings", "recommendations"],
@@ -162,6 +180,7 @@ async def test_group_settings_to_config_maps_keys_and_serializes():
         "minChunkSize": 100,
     }
     out = _group_settings_to_config(settings)
+    assert out["embedding_model"] == "cohere1536"
     assert out["rerank"] is True
     assert out["dense_weight"] == 0.7
     assert out["min_chunk_size"] == 100
@@ -483,6 +502,10 @@ class _FakeResult:
     def scalar(self):
         return 0
 
+    def scalars(self):
+        # The triggering admin's groups, read for their judge choice: none.
+        return SimpleNamespace(all=lambda: [])
+
 
 class _FakeSession:
     """Minimal async-session stand-in that records summary_stats at each commit,
@@ -721,6 +744,35 @@ async def test_record_run_usage_writes_evaluation_activity_row(monkeypatch):
     assert kwargs["filters_extra"]["experiment_name"] == "My experiment"
     assert kwargs["filters_extra"]["data_source"] == "uneg"
     assert kwargs["filters_extra"]["cases"] == 4
+
+
+async def test_record_run_usage_when_experiment_names_provider_id_then_labelled_by_key(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    from pipeline.db import config as db_config
+
+    monkeypatch.setattr(
+        db_config,
+        "SUPPORTED_LLMS",
+        {"nova-2-lite": {"model": "us.amazon.nova-2-lite-v1:0"}},
+    )
+    recorded = AsyncMock(return_value=True)
+    monkeypatch.setattr("ui.backend.services.usage_recorder.record_llm_usage", recorded)
+    dataset = TestDataset(id=uuid.uuid4(), capability="ai_summary", data_source="uneg")
+    experiment = TestExperiment(id=uuid.uuid4(), dataset_id=dataset.id, name="E")
+    run = TestRun(
+        id=uuid.uuid4(),
+        experiment_id=experiment.id,
+        run_number=1,
+        status="completed",
+        summary_stats={"total": 1, "prompt_tokens": 10, "completion_tokens": 5},
+    )
+    await test_runner._record_run_usage(
+        experiment, run, dataset, {"summary_model": "us.amazon.nova-2-lite-v1:0"}
+    )
+    assert recorded.await_args.kwargs["usage"]["llm_model"] == "nova-2-lite"
 
 
 async def test_execute_attributes_run_to_triggering_user(monkeypatch):

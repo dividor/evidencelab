@@ -1,8 +1,10 @@
+import { WanderingSpinner } from './WanderingSpinner';
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import API_BASE_URL, { PDF_SEMANTIC_HIGHLIGHTS } from '../config';
 import { HighlightBox, SummaryModelConfig } from '../types/api';
 import { findAllMatches, findSemanticMatches } from '../utils/textHighlighting';
+import { loadPdfjs, pdfjsDocumentOptions } from '../utils/pdfjsLoader';
 import TocModal from './TocModal';
 
 // PDF.js types
@@ -433,6 +435,89 @@ const SearchModeToggle: React.FC<{
   </div>
 );
 
+// The search settings PDFViewer inherits from the main search, and their
+// values when a caller leaves one out.
+type InPdfSearchSettings = Required<Pick<PDFViewerProps,
+  | 'searchDenseWeight' | 'rerankEnabled' | 'recencyBoostEnabled' | 'recencyWeight'
+  | 'recencyScaleDays' | 'sectionTypes' | 'keywordBoostShortQueries' | 'minChunkSize'
+  | 'minScore' | 'rerankModel' | 'searchModel'>>;
+
+const IN_PDF_SEARCH_DEFAULTS: InPdfSearchSettings = {
+  searchDenseWeight: 0.8,
+  rerankEnabled: true,
+  recencyBoostEnabled: false,
+  recencyWeight: 0.15,
+  recencyScaleDays: 365,
+  sectionTypes: [],
+  keywordBoostShortQueries: true,
+  minChunkSize: 100,
+  minScore: 0,
+  rerankModel: null,
+  searchModel: null,
+};
+
+/**
+ * Each setting the caller gave, or its default where it is undefined (as a
+ * default parameter value would: null is kept).
+ */
+export const withDefaults = <T extends object>(values: Partial<T>, defaults: T): T => {
+  const result = { ...defaults };
+  for (const key of Object.keys(defaults) as (keyof T)[]) {
+    const value = values[key];
+    if (value !== undefined) {
+      result[key] = value as T[keyof T];
+    }
+  }
+  return result;
+};
+
+/** The document's hosting page and PDF addresses, wherever the metadata keeps them. */
+export const getDocumentLinks = (metadata: Record<string, any>): { webUrl?: string; pdfUrl?: string } => ({
+  webUrl: metadata.report_url || metadata.map_report_url || metadata.src_doc_raw_metadata?.report_url,
+  pdfUrl: metadata.pdf_url || metadata.map_pdf_url || metadata.src_doc_raw_metadata?.pdf_url,
+});
+
+/** The search button's text: a wave of letters while a search runs. */
+export const SearchButtonLabel: React.FC<{ isSearching: boolean }> = ({ isSearching }) => {
+  if (!isSearching) return <>Search</>;
+  return (
+    <>
+      {Array.from('Searching...').map((char, i) => (
+        <span
+          key={i}
+          className="wave-char"
+          style={{ animationDelay: `${i * 0.1}s` }}
+        >
+          {char}
+        </span>
+      ))}
+    </>
+  );
+};
+
+/** "n of m" and the previous/next buttons, once a search has found matches. */
+export const SearchResultsNav: React.FC<{
+  currentMatchIndex: number;
+  matchCount: number;
+  onPrev: () => void;
+  onNext: () => void;
+}> = ({ currentMatchIndex, matchCount, onPrev, onNext }) => {
+  if (matchCount === 0) return null;
+  return (
+    <>
+      <span className="search-results-info">
+        {currentMatchIndex + 1} of {matchCount}
+      </span>
+      <button onClick={onPrev} className="search-nav-button">
+        ↑
+      </button>
+      <button onClick={onNext} className="search-nav-button">
+        ↓
+      </button>
+    </>
+  );
+};
+
 export const PDFViewer: React.FC<PDFViewerProps> = ({
   docId,
   chunkId,
@@ -445,21 +530,23 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({
   dataSource = '',
   semanticHighlightModelConfig,
   onOpenMetadata,
-  searchDenseWeight = 0.8,
-  rerankEnabled = true,
-  recencyBoostEnabled = false,
-  recencyWeight = 0.15,
-  recencyScaleDays = 365,
-  sectionTypes = [],
-  keywordBoostShortQueries = true,
-  minChunkSize = 100,
-  minScore = 0,
-  rerankModel = null,
-  searchModel = null,
+  ...searchSettingProps
 }) => {
+  const {
+    searchDenseWeight,
+    rerankEnabled,
+    recencyBoostEnabled,
+    recencyWeight,
+    recencyScaleDays,
+    sectionTypes,
+    keywordBoostShortQueries,
+    minChunkSize,
+    minScore,
+    rerankModel,
+    searchModel,
+  } = withDefaults<InPdfSearchSettings>(searchSettingProps, IN_PDF_SEARCH_DEFAULTS);
   // Extract fields from metadata (check multiple possible field locations)
-  const webUrl = metadata.report_url || metadata.map_report_url || metadata.src_doc_raw_metadata?.report_url;
-  const pdfUrl = metadata.pdf_url || metadata.map_pdf_url || metadata.src_doc_raw_metadata?.pdf_url;
+  const { webUrl, pdfUrl } = getDocumentLinks(metadata);
   const organization = metadata.organization;
   const year = metadata.year;
   const score = metadata.score;
@@ -525,24 +612,15 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({
   // Load PDF
   useEffect(() => {
     const initPDF = async () => {
-      if (window.pdfjsLib) {
-        await loadPDF();
-        return;
-      }
-
-      const script = document.createElement('script');
-      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-      script.async = true;
-      script.onload = async () => {
-        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-        await loadPDF();
-      };
-      script.onerror = () => {
+      try {
+        await loadPdfjs();
+      } catch (err) {
+        console.error('Failed to load PDF.js:', err);
         setError('Failed to load PDF.js library');
         setLoading(false);
-      };
-      document.body.appendChild(script);
+        return;
+      }
+      await loadPDF();
     };
 
     initPDF();
@@ -720,7 +798,7 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({
   const loadPDF = async () => {
     try {
       const url = `${API_BASE_URL}/pdf/${docId}?data_source=${dataSource}`;
-      const loadingTask = window.pdfjsLib.getDocument(url);
+      const loadingTask = window.pdfjsLib.getDocument(pdfjsDocumentOptions(url));
       const pdf = await loadingTask.promise;
 
       setPdfDoc(pdf);
@@ -852,9 +930,6 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({
 
       // Canvas
       const canvas = document.createElement('canvas');
-      const context = canvas.getContext('2d');
-      if (!context) return;
-
       const outputScale = window.devicePixelRatio || 1;
       canvas.width = Math.floor(viewport.width * outputScale);
       canvas.height = Math.floor(viewport.height * outputScale);
@@ -866,9 +941,9 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({
 
       // Render PDF
       const renderContext = {
-        canvasContext: context,
+        canvas,
         viewport: viewport,
-        transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null
+        transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined
       };
 
       const renderTask = page.render(renderContext);
@@ -891,16 +966,22 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({
         pointerEvents: 'auto',
         zIndex: '2' // Above canvas (canvas is z-index 1 or default)
       });
-      textLayer.style.setProperty('--scale-factor', scale.toString());
+      // PDF.js sizes the text layer and its text from these CSS variables, as
+      // its own viewer does (--scale-factor times --user-unit).
+      textLayer.style.setProperty(
+        '--total-scale-factor',
+        String(viewport.scale * (viewport.userUnit || 1))
+      );
+      textLayer.style.setProperty('--scale-round-x', '1px');
+      textLayer.style.setProperty('--scale-round-y', '1px');
       pageContainer.appendChild(textLayer);
 
       const textContent = await page.getTextContent();
-      await window.pdfjsLib.renderTextLayer({
-        textContent,
+      await new window.pdfjsLib.TextLayer({
+        textContentSource: textContent,
         container: textLayer,
         viewport,
-        textDivs: []
-      });
+      }).render();
 
       // Make text layer transparent FIRST (like test script) - this ensures text is always readable
       textLayer.style.color = 'transparent';
@@ -1429,7 +1510,7 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({
   if (loading) {
     return (
       <div className="pdf-viewer-container">
-        <div className="pdf-viewer-loading">Loading PDF...</div>
+        <WanderingSpinner label="Loading PDF" />
       </div>
     );
   }
@@ -1562,35 +1643,14 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({
             disabled={isSearching}
             className="pdf-search-button"
           >
-            {isSearching ? (
-              <>
-                {Array.from('Searching...').map((char, i) => (
-                  <span
-                    key={i}
-                    className="wave-char"
-                    style={{ animationDelay: `${i * 0.1}s` }}
-                  >
-                    {char}
-                  </span>
-                ))}
-              </>
-            ) : (
-              'Search'
-            )}
+            <SearchButtonLabel isSearching={isSearching} />
           </button>
-          {inPdfSearchResults.length > 0 && (
-            <>
-              <span className="search-results-info">
-                {currentMatchIndex + 1} of {inPdfSearchResults.length}
-              </span>
-              <button onClick={goToPrevMatch} className="search-nav-button">
-                ↑
-              </button>
-              <button onClick={goToNextMatch} className="search-nav-button">
-                ↓
-              </button>
-            </>
-          )}
+          <SearchResultsNav
+            currentMatchIndex={currentMatchIndex}
+            matchCount={inPdfSearchResults.length}
+            onPrev={goToPrevMatch}
+            onNext={goToNextMatch}
+          />
         </div>
       </div>
 

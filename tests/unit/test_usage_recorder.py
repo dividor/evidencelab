@@ -1,6 +1,7 @@
 """Tests for the server-side LLM usage recorder
 (``ui.backend.services.usage_recorder``)."""
 
+import logging
 import uuid
 from decimal import Decimal
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from ui.backend.services.usage_recorder import has_usage, record_llm_usage, usage_cost
+from ui.backend.utils.llm_footprint import FOOTPRINT_ROW_COLUMNS, estimate_footprint
 
 pytestmark = pytest.mark.unit
 
@@ -24,6 +26,7 @@ class _FakeSession:
     def __init__(self, existing=None):
         self.existing = existing
         self.added = []
+        self.executed = []
         self.committed = False
 
     async def __aenter__(self):
@@ -33,6 +36,7 @@ class _FakeSession:
         return False
 
     async def execute(self, stmt):
+        self.executed.append(stmt)
         result = MagicMock()
         result.scalars.return_value.first.return_value = self.existing
         return result
@@ -58,6 +62,7 @@ def _existing_row(**overrides):
         "prompt_tokens": 1000,
         "completion_tokens": 200,
         "cost_usd": Decimal("0.000720"),
+        **{column: None for column in FOOTPRINT_ROW_COLUMNS},
     }
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
@@ -94,6 +99,18 @@ class TestUsagePayloadHelpers:
     def test_usage_cost_unknown_model_is_none(self):
         assert usage_cost({"llm_model": "mystery", "prompt_tokens": 10}) is None
 
+    def test_usage_cost_prices_writer_and_checker_tokens_separately(self):
+        writer = {"llm_model": "gpt-4.1-mini", "prompt_tokens": 1000}
+        checker = {"llm_model": "nova-2-lite", "completion_tokens": 2000}
+        root = {
+            "llm_model": "gpt-4.1-mini",
+            "prompt_tokens": 1000,
+            "completion_tokens": 2000,
+        }
+        assert usage_cost({**root, "model_usage": [writer, checker]}) == (
+            usage_cost(writer) + usage_cost(checker)
+        )
+
 
 # ---------------------------------------------------------------------------
 # record_llm_usage
@@ -101,6 +118,46 @@ class TestUsagePayloadHelpers:
 
 
 class TestRecordLlmUsage:
+    @pytest.mark.asyncio
+    async def test_record_when_limit_set_and_model_unpriced_then_logs_error_and_writes(
+        self, monkeypatch, caplog
+    ):
+        from ui.backend.services.ai_daily_limit import LIMIT_ENV, UNPRICED_CALL_LOG
+
+        monkeypatch.setenv(LIMIT_ENV, "25")
+        session = _FakeSession(existing=None)
+        with caplog.at_level(
+            logging.ERROR, logger="ui.backend.services.ai_daily_limit"
+        ):
+            recorded = await record_llm_usage(
+                usage={"llm_model": "qwen2.5-7b-instruct", "prompt_tokens": 50},
+                activity_type="search",
+                query="q",
+                session_factory=_factory(session),
+            )
+        assert recorded is True
+        assert len(session.added) == 1
+        assert session.added[0].cost_usd is None
+        assert f"{UNPRICED_CALL_LOG}: the call to qwen2.5-7b-instruct" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_record_when_limit_unset_and_model_unpriced_then_no_error(
+        self, monkeypatch, caplog
+    ):
+        from ui.backend.services.ai_daily_limit import LIMIT_ENV
+
+        monkeypatch.delenv(LIMIT_ENV, raising=False)
+        with caplog.at_level(
+            logging.ERROR, logger="ui.backend.services.ai_daily_limit"
+        ):
+            await record_llm_usage(
+                usage={"llm_model": "qwen2.5-7b-instruct", "prompt_tokens": 50},
+                activity_type="search",
+                query="q",
+                session_factory=_factory(_FakeSession(existing=None)),
+            )
+        assert caplog.records == []
+
     @pytest.mark.asyncio
     async def test_record_when_no_tokens_then_skips(self):
         session = _FakeSession()
@@ -206,6 +263,37 @@ class TestRecordLlmUsage:
         assert existing.filters == {"type": "brief"}
 
     @pytest.mark.asyncio
+    async def test_record_adds_each_calls_footprint_from_its_own_model(self):
+        # gpt-4.1-mini is covered by EcoLogits; gemini-2.0-flash has no basis,
+        # so its output tokens are counted as unestimated instead.
+        existing = _existing_row()
+        session = _FakeSession(existing=existing)
+        for usage in (
+            _USAGE,
+            {
+                "llm_model": "gemini-2.0-flash",
+                "prompt_tokens": 10,
+                "completion_tokens": 300,
+            },
+            _USAGE,
+        ):
+            await record_llm_usage(
+                usage=usage,
+                activity_type="brief",
+                query="q",
+                session_id="sess-1",
+                search_id=existing.search_id,
+                session_factory=_factory(session),
+            )
+        one_call = estimate_footprint("gpt-4.1-mini", 500)
+        assert existing.energy_kwh_min == pytest.approx(2 * one_call.energy_kwh[0])
+        assert existing.gwp_kgco2eq_max == pytest.approx(2 * one_call.gwp_kgco2eq[1])
+        assert existing.water_l_max == pytest.approx(2 * one_call.water_l[1])
+        assert existing.footprint_unestimated_tokens == 300
+        # The row records what its figures rest on.
+        assert existing.footprint_basis == {"gpt-4.1-mini": 1000}
+
+    @pytest.mark.asyncio
     async def test_record_when_model_unknown_then_tokens_without_cost(self):
         session = _FakeSession(existing=None)
         recorded = await record_llm_usage(
@@ -282,39 +370,30 @@ class TestRecordLlmUsage:
 # ---------------------------------------------------------------------------
 
 
+def _row_lookup(session):
+    """The statement that looked for the row to add the usage to."""
+    (lookup,) = [str(s) for s in session.executed if "FROM user_activity" in str(s)]
+    return lookup
+
+
 class TestOwnerScoping:
     @pytest.mark.asyncio
     async def test_lookup_is_owner_scoped(self):
         """The SELECT must constrain on user_id (or session_id) when given."""
-        captured = {}
-
-        class _CapturingSession(_FakeSession):
-            async def execute(self, stmt):
-                captured["stmt"] = str(stmt)
-                return await super().execute(stmt)
-
-        session = _CapturingSession(existing=None)
-        user_id = uuid.uuid4()
+        session = _FakeSession(existing=None)
         await record_llm_usage(
             usage=_USAGE,
             activity_type=None,
             query="q",
-            user_id=user_id,
+            user_id=uuid.uuid4(),
             search_id=uuid.uuid4(),
             session_factory=_factory(session),
         )
-        assert "user_id" in captured["stmt"]
+        assert "user_activity.user_id = " in _row_lookup(session)
 
     @pytest.mark.asyncio
     async def test_lookup_scopes_by_session_when_anonymous(self):
-        captured = {}
-
-        class _CapturingSession(_FakeSession):
-            async def execute(self, stmt):
-                captured["stmt"] = str(stmt)
-                return await super().execute(stmt)
-
-        session = _CapturingSession(existing=None)
+        session = _FakeSession(existing=None)
         await record_llm_usage(
             usage=_USAGE,
             activity_type=None,
@@ -323,7 +402,7 @@ class TestOwnerScoping:
             search_id=uuid.uuid4(),
             session_factory=_factory(session),
         )
-        assert "session_id" in captured["stmt"]
+        assert "user_activity.session_id = " in _row_lookup(session)
 
 
 # ---------------------------------------------------------------------------
@@ -393,3 +472,99 @@ class TestBackgroundScheduling:
 
         # No running event loop here — scheduling must swallow, not raise.
         schedule_llm_usage_recording(usage=_USAGE, activity_type="brief", query="q")
+
+
+# ---------------------------------------------------------------------------
+# One row for one id
+# ---------------------------------------------------------------------------
+
+
+class TestOneRowForOneId:
+    """Calls that arrive together for an id with no row yet once each added a
+    row. They now take a lock on the id first, so they are recorded one at a
+    time: the first adds the row and the others find it."""
+
+    @pytest.mark.asyncio
+    async def test_record_when_id_given_then_locks_it_before_looking_for_the_row(
+        self,
+    ):
+        session = _FakeSession(existing=None)
+        search_id = uuid.uuid4()
+        await record_llm_usage(
+            usage=_USAGE,
+            activity_type="highlight",
+            query="q",
+            user_id=uuid.uuid4(),
+            search_id=search_id,
+            session_factory=_factory(session),
+        )
+        lock, lookup = session.executed[0], session.executed[1]
+        assert "pg_advisory_xact_lock" in str(lock)
+        assert lock.compile().params == {"row_id": str(search_id)}
+        assert "FROM user_activity" in str(lookup)
+
+    @pytest.mark.asyncio
+    async def test_record_when_no_id_given_then_no_lock_is_taken(self):
+        session = _FakeSession(existing=None)
+        await record_llm_usage(
+            usage=_USAGE,
+            activity_type="evaluation",
+            query="q",
+            session_factory=_factory(session),
+        )
+        assert not [s for s in session.executed if "advisory" in str(s)]
+        assert len(session.added) == 1
+
+
+# ---------------------------------------------------------------------------
+# The day's AI total (AI_DAILY_COST_LIMIT_USD)
+# ---------------------------------------------------------------------------
+
+
+def _daily_spend_writes(session):
+    from sqlalchemy.dialects import postgresql
+
+    compiled = [s.compile(dialect=postgresql.dialect()) for s in session.executed]
+    return [c.params for c in compiled if "INSERT INTO ai_daily_spend" in str(c)]
+
+
+class TestDailySpendTotal:
+    @pytest.mark.asyncio
+    async def test_record_when_cost_known_then_added_to_the_days_total(self):
+        session = _FakeSession(existing=None)
+        await record_llm_usage(
+            usage=_USAGE,
+            activity_type="brief",
+            query="q",
+            session_factory=_factory(session),
+        )
+        (write,) = _daily_spend_writes(session)
+        assert write["cost_usd"] == _USAGE_COST
+        assert session.committed is True
+
+    @pytest.mark.asyncio
+    async def test_record_when_accumulating_onto_an_old_row_then_still_added_today(
+        self,
+    ):
+        session = _FakeSession(existing=_existing_row())
+        await record_llm_usage(
+            usage=_USAGE,
+            activity_type="brief",
+            query="q",
+            search_id=uuid.uuid4(),
+            server_owned=True,
+            session_factory=_factory(session),
+        )
+        (write,) = _daily_spend_writes(session)
+        assert write["cost_usd"] == _USAGE_COST
+
+    @pytest.mark.asyncio
+    async def test_record_when_model_unpriced_then_nothing_added(self):
+        session = _FakeSession(existing=None)
+        await record_llm_usage(
+            usage={"llm_model": "qwen2.5-7b-instruct", "prompt_tokens": 50},
+            activity_type="mcp-assistant",
+            query="q",
+            session_factory=_factory(session),
+        )
+        assert _daily_spend_writes(session) == []

@@ -22,7 +22,7 @@ from fastapi import (
 )
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from ui.backend.auth.db import get_async_session
@@ -46,10 +46,10 @@ from ui.backend.schemas.testing import (
     BRIEF_ACCESS_OWN,
     BRIEF_ACCESS_SHARED,
     BriefAccess,
+    BriefCase,
     BriefCheckCandidate,
     BriefCitationCheckCreate,
     BriefCitationCheckDetail,
-    BriefCitationCheckPassageRead,
     BriefCitationCheckRead,
     TestCaseCreate,
     TestCaseRead,
@@ -62,17 +62,22 @@ from ui.backend.schemas.testing import (
     TestExperimentRead,
     TestExperimentUpdate,
 )
+from ui.backend.services import brief_check_reads, brief_check_runs
 from ui.backend.services import brief_version_store as versions
+from ui.backend.services.admin_audit import record_admin_change
+from ui.backend.services.ai_daily_limit import require_ai_allowance
 from ui.backend.services.brief_citation_model import BriefCitationError
+from ui.backend.services.brief_claim_records import check_rows, uses_claim_records
 from ui.backend.services.brief_fact_check import brief_changed
+from ui.backend.services.brief_outline_numbers import number_saved_sections
 from ui.backend.services.brief_sharing import user_group_ids
-from ui.backend.services.citation_check_runner import (
-    build_review_workbook,
-    count_cited_passages,
-    resolve_judge_model,
-    run_check,
+from ui.backend.services.brief_template_evaluation import (
+    DEFAULT_BRIEF_EXPECTATIONS,
+    TemplateSelectionError,
+    brief_expectation_matrix,
+    read_selected_templates,
 )
-from ui.backend.services.citation_fidelity import researched_sections
+from ui.backend.services.citation_check_runner import build_review_workbook
 from ui.backend.services.test_runner import run_experiment
 from ui.backend.utils.app_limits import get_rate_limits, limiter
 
@@ -90,6 +95,21 @@ _RL_SEARCH, _RL_DEFAULT, _RL_AI = get_rate_limits()
 def _validate_capability(capability: str) -> None:
     if capability not in VALID_CAPABILITIES:
         raise HTTPException(status_code=400, detail="Invalid capability")
+
+
+def _case_input(dataset, values):
+    if dataset.capability != "brief":
+        return values
+    from pydantic import ValidationError
+
+    try:
+        return BriefCase.model_validate(values).model_dump(
+            mode="json", exclude_none=True
+        )
+    except ValidationError as exc:
+        problem = exc.errors(include_input=False)[0]
+        field = ".".join(map(str, problem["loc"]))
+        raise HTTPException(422, detail=f"{field}: {problem['msg']}") from exc
 
 
 def _validate_data_source(source: str) -> None:
@@ -129,9 +149,12 @@ async def _get_experiment(
 
 
 async def _dataset_read(session: AsyncSession, dataset: TestDataset) -> TestDatasetRead:
-    num_cases = await session.scalar(
-        select(func.count(TestCase.id)).where(TestCase.dataset_id == dataset.id)
-    )
+    from ui.backend.auth.models import BriefTemplate
+
+    query = select(func.count(TestCase.id)).where(TestCase.dataset_id == dataset.id)
+    if dataset.capability == "brief":
+        query = select(func.count(BriefTemplate.id))
+    num_cases = await session.scalar(query)
     last_exp = await session.scalar(
         select(TestExperiment)
         .where(TestExperiment.dataset_id == dataset.id)
@@ -277,10 +300,12 @@ async def create_case(
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ) -> TestCase:
-    await _get_dataset(session, dataset_id)
+    dataset = await _get_dataset(session, dataset_id)
+    if dataset.capability == "brief":
+        raise HTTPException(422, "Create a Brief template to add an evaluation record.")
     case = TestCase(
         dataset_id=dataset_id,
-        input=body.input,
+        input=_case_input(dataset, body.input),
         tags=body.tags,
         notes=body.notes,
     )
@@ -301,7 +326,8 @@ async def update_case(
 ) -> TestCase:
     case = await _get_case(session, case_id)
     if body.input is not None:
-        case.input = body.input
+        dataset = await _get_dataset(session, case.dataset_id)
+        case.input = _case_input(dataset, body.input)
     if body.tags is not None:
         case.tags = body.tags
     if body.notes is not None:
@@ -330,6 +356,22 @@ async def delete_case(
 # ---------------------------------------------------------------------------
 
 
+@router.get("/brief-expectations", tags=["testing"])
+def brief_expectations(admin: User = Depends(current_superuser)):
+    """The editable starting checks for Brief template experiments."""
+    return DEFAULT_BRIEF_EXPECTATIONS
+
+
+async def _validate_templates(session, dataset, matrix):
+    if dataset.capability == "brief":
+        try:
+            await read_selected_templates(session, matrix or {})
+            return brief_expectation_matrix(matrix)
+        except TemplateSelectionError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    return matrix
+
+
 @router.post(
     "/experiments", response_model=TestExperimentRead, status_code=201, tags=["testing"]
 )
@@ -341,13 +383,14 @@ async def create_experiment(
     session: AsyncSession = Depends(get_async_session),
 ) -> TestExperiment:
     """Create a draft experiment (define dataset + per-row assertions); not run."""
-    await _get_dataset(session, body.dataset_id)
+    dataset = await _get_dataset(session, body.dataset_id)
+    matrix = await _validate_templates(session, dataset, body.case_expectations)
     experiment = TestExperiment(
         dataset_id=body.dataset_id,
         name=body.name,
         status=EXPERIMENT_DRAFT,
         config=body.config,
-        case_expectations=body.case_expectations,
+        case_expectations=matrix,
         created_by_user_id=admin.id,
     )
     session.add(experiment)
@@ -371,12 +414,20 @@ async def update_experiment(
     experiment = await _get_experiment(session, experiment_id)
     if experiment.status == EXPERIMENT_RUNNING:
         raise HTTPException(status_code=409, detail="Experiment is running")
+    if body.config is not None or body.case_expectations is not None:
+        experiment.case_expectations = await _validate_templates(
+            session,
+            await _get_dataset(session, experiment.dataset_id),
+            (
+                body.case_expectations
+                if body.case_expectations is not None
+                else experiment.case_expectations
+            ),
+        )
     if body.name is not None:
         experiment.name = body.name
     if body.config is not None:
         experiment.config = body.config
-    if body.case_expectations is not None:
-        experiment.case_expectations = body.case_expectations
     await session.commit()
     await session.refresh(experiment)
     return experiment
@@ -386,6 +437,7 @@ async def update_experiment(
     "/experiments/{experiment_id}/run",
     response_model=TestExperimentRead,
     tags=["testing"],
+    dependencies=[Depends(require_ai_allowance)],
 )
 @limiter.limit(_RL_AI)
 async def run_experiment_endpoint(
@@ -483,10 +535,11 @@ async def get_experiment(
     experiment = (await session.execute(stmt)).scalar_one_or_none()
     if experiment is None:
         raise HTTPException(status_code=404, detail="Experiment not found")
-    detail = TestExperimentDetail.model_validate(experiment)
+    detail = await run_in_threadpool(TestExperimentDetail.model_validate, experiment)
     detail.runs.sort(key=lambda r: r.run_number, reverse=True)
     for run in detail.runs:
         run.results.sort(key=lambda r: r.created_at)
+        number_saved_sections(run.results)
     return detail
 
 
@@ -517,9 +570,16 @@ async def _accessible_briefs(
 ) -> List[Tuple[Brief, BriefAccess]]:
     """The user's own briefs, those shared with them (directly or via a
     group) and, for an admin, every other user's brief too; newest first, as
-    ``(brief, access)`` pairs where access is one of ``BRIEF_ACCESS_*``."""
+    ``(brief, access)`` pairs where access is one of ``BRIEF_ACCESS_*``.
+
+    The briefs come without their content, which can be megabytes each:
+    deciding who may see a brief must never read every brief in full.
+    """
+    without_content = defer(Brief.content)
     own = (
-        await session.execute(select(Brief).where(Brief.user_id == user.id))
+        await session.execute(
+            select(Brief).options(without_content).where(Brief.user_id == user.id)
+        )
     ).scalars()
     briefs = [(b, BRIEF_ACCESS_OWN) for b in own]
     group_ids = await user_group_ids(session, user.id)
@@ -529,6 +589,7 @@ async def _accessible_briefs(
     shared = (
         await session.execute(
             select(Brief)
+            .options(without_content)
             .join(BriefShare, BriefShare.brief_id == Brief.id)
             .where(condition, Brief.user_id != user.id)
             .distinct()
@@ -538,7 +599,9 @@ async def _accessible_briefs(
     if user.is_superuser:
         seen = {b.id for b, _ in briefs}
         others = (
-            await session.execute(select(Brief).where(Brief.user_id != user.id))
+            await session.execute(
+                select(Brief).options(without_content).where(Brief.user_id != user.id)
+            )
         ).scalars()
         briefs.extend((b, BRIEF_ACCESS_OTHER) for b in others if b.id not in seen)
     briefs.sort(key=lambda pair: pair[0].updated_at or pair[0].created_at, reverse=True)
@@ -599,9 +662,10 @@ async def list_checkable_briefs(
     latest = await _latest_checks(session, ids)
     current = await versions.latest_numbers(session, ids)
     owners = await _owner_names(session, list({b.user_id for b, _ in pairs}))
+    counts = await brief_check_reads.brief_counts(session, [b for b, _ in pairs])
     out = []
     for brief, access in pairs:
-        content = brief.content or {}
+        researched, cited = counts[brief.id]
         out.append(
             BriefCheckCandidate(
                 id=brief.id,
@@ -610,8 +674,8 @@ async def list_checkable_briefs(
                 updated_at=brief.updated_at or brief.created_at,
                 owner_name=owners.get(brief.user_id, ""),
                 access=access,
-                researched_sections=len(researched_sections(content)),
-                cited_passages=count_cited_passages(content),
+                researched_sections=researched,
+                cited_passages=cited,
                 last_check=(
                     _check_read(latest[brief.id], current.get(brief.id))
                     if brief.id in latest
@@ -623,12 +687,11 @@ async def list_checkable_briefs(
 
 
 def _check_read(
-    check: BriefCitationCheck, current_version: Optional[int], detail: bool = False
+    check: BriefCitationCheck, current_version: Optional[int]
 ) -> BriefCitationCheckRead:
     """A check as the API returns it, saying whether the brief has moved on
     to a newer version than the one the check judged."""
-    model = BriefCitationCheckDetail if detail else BriefCitationCheckRead
-    return model.model_validate(check).model_copy(
+    return BriefCitationCheckRead.model_validate(check).model_copy(
         update={"brief_changed": brief_changed(check, current_version)}
     )
 
@@ -654,6 +717,7 @@ async def _get_check(
     response_model=BriefCitationCheckRead,
     status_code=201,
     tags=["testing"],
+    dependencies=[Depends(require_ai_allowance)],
 )
 @limiter.limit(_RL_AI)
 async def create_brief_check(
@@ -665,41 +729,12 @@ async def create_brief_check(
 ) -> BriefCitationCheck:
     """Start a citation check of a brief in the background; the UI polls."""
     brief = await _accessible_brief(session, body.brief_id, admin)
-    combo = (body.model_combo or "").strip() or None
-    if combo is not None and combo not in _model_combo_names():
-        raise HTTPException(status_code=400, detail="Invalid model_combo")
-    judge_model = resolve_judge_model(combo)
-    if not judge_model:
-        raise HTTPException(status_code=503, detail="No judge model is configured")
-    # The check judges the brief's current version and pins it: a brief with
-    # no version yet gets its baseline version in the same transaction.
     try:
-        version = await versions.ensure_version(session, brief)
+        return await brief_check_runs.start(
+            session, brief, admin, body.model_combo, background_tasks
+        )
     except BriefCitationError as exc:
         raise citation_http_error(exc)
-    check = BriefCitationCheck(
-        brief_id=brief.id,
-        brief_title=brief.title,
-        data_source=brief.data_source,
-        created_by_user_id=admin.id,
-        judge_model=judge_model,
-        model_combo=combo,
-        brief_version_id=version.id,
-        brief_version_number=version.number,
-        status=EXPERIMENT_PENDING,
-        summary_stats=None,
-    )
-    session.add(check)
-    await session.commit()
-    await session.refresh(check)
-    background_tasks.add_task(run_check, check.id)
-    return check
-
-
-def _model_combo_names() -> List[str]:
-    from pipeline.db.config import UI_MODEL_COMBOS
-
-    return list(UI_MODEL_COMBOS)
 
 
 @router.get(
@@ -723,6 +758,33 @@ async def list_brief_checks(
     return [_check_read(check, current) for check in result.scalars().all()]
 
 
+def _sections_checked(check: BriefCitationCheck) -> Optional[int]:
+    progress = (check.summary_stats or {}).get("progress") or {}
+    return progress.get("completed")
+
+
+@router.get(
+    "/brief-checks/{check_id}/progress",
+    response_model=BriefCitationCheckRead,
+    tags=["testing"],
+)
+@limiter.limit(_RL_DEFAULT)
+async def get_brief_check_progress(
+    request: Request,
+    check_id: uuid.UUID,
+    admin: User = Depends(current_superuser),
+    session: AsyncSession = Depends(get_async_session),
+) -> BriefCitationCheckRead:
+    """A check's status and how far it has got, without its results.
+
+    The page asks for this while a check runs, and for the results
+    (``get_brief_check``) only when another section has finished.
+    """
+    check = await _get_check(session, check_id, admin)
+    current = await _current_version(session, check.brief_id)
+    return _check_read(check, current)
+
+
 @router.get(
     "/brief-checks/{check_id}",
     response_model=BriefCitationCheckDetail,
@@ -734,11 +796,24 @@ async def get_brief_check(
     check_id: uuid.UUID,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
-) -> BriefCitationCheckRead:
+) -> Response:
+    """A check with its results (megabytes for a long brief).
+
+    The results are built once at a time for each state of the check, and
+    without a database connection (see ``brief_check_reads``), so any number
+    of open pages cannot slow the API down for everyone else.
+    """
     check = await _get_check(session, check_id, admin)
-    await session.refresh(check, attribute_names=["passages"])
     current = await _current_version(session, check.brief_id)
-    return _check_read(check, current, detail=True)
+    state = (check.id, check.status, _sections_checked(check), current)
+    # Give the connection back before waiting for the results.
+    await session.close()
+    body = await brief_check_reads.shared(
+        state, lambda: brief_check_reads.check_detail(check_id, current)
+    )
+    if body is None:
+        raise HTTPException(status_code=404, detail=_CHECK_NOT_FOUND)
+    return Response(content=body, media_type="application/json")
 
 
 @router.post(
@@ -755,13 +830,7 @@ async def cancel_brief_check(
 ) -> BriefCitationCheck:
     """Mark an in-flight check failed; the runner stops at its next passage."""
     check = await _get_check(session, check_id, admin)
-    if check.status in (EXPERIMENT_RUNNING, EXPERIMENT_PENDING):
-        check.status = EXPERIMENT_FAILED
-        check.finished_at = func.now()
-        check.summary_stats = {"error": "Cancelled by user"}
-        await session.commit()
-        await session.refresh(check)
-    return check
+    return await brief_check_runs.stop(session, check)
 
 
 @router.delete("/brief-checks/{check_id}", status_code=204, tags=["testing"])
@@ -789,14 +858,23 @@ async def export_brief_check(
     """The review workbook (Flagged / All judgements / Summary), as the
     notebook writes it."""
     check = await _get_check(session, check_id, admin)
-    await session.refresh(check, attribute_names=["passages"])
-    passages = [
-        BriefCitationCheckPassageRead.model_validate(p).model_dump()
-        for p in check.passages
-    ]
+    await record_admin_change(
+        "brief_check_exported",
+        admin,
+        request,
+        check_id=check_id,
+        brief_id=check.brief_id,
+    )
+    await session.refresh(check, attribute_names=["passages", "section_results"])
+    if uses_claim_records(check):
+        await brief_check_reads.stored_quote_checks(session, check)
+    passages = await run_in_threadpool(check_rows, check)
     stats = check.summary_stats or {}
     payload = await run_in_threadpool(
-        build_review_workbook, passages, stats.get("by_section") or []
+        build_review_workbook,
+        passages,
+        stats.get("by_section") or [],
+        check.section_results,
     )
     filename = f"citation_check_{check.brief_id}.xlsx"
     return Response(

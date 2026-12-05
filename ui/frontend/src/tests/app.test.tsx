@@ -1,9 +1,10 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, within, cleanup } from '@testing-library/react';
 import axios from 'axios';
 
-jest.mock('react-markdown', () => {
-  const React = jest.requireActual('react');
+vi.mock('react-markdown', async () => {
+  const React = await vi.importActual<typeof import('react')>('react');
   return {
     __esModule: true,
     default: ({ children }: { children: React.ReactNode }) =>
@@ -13,34 +14,34 @@ jest.mock('react-markdown', () => {
 
 import App from '../App';
 
-jest.mock('axios');
-jest.mock('../components/Documents', () => ({
+vi.mock('axios');
+vi.mock('../components/Documents', () => ({
   Documents: () => <div>Documents View</div>,
 }));
-jest.mock('../components/Pipeline', () => ({
+vi.mock('../components/Pipeline', () => ({
   Pipeline: () => <div>Pipeline View</div>,
   Processing: () => <div>Processing View</div>,
 }));
-jest.mock('../components/PDFViewer', () => ({
+vi.mock('../components/PDFViewer', () => ({
   PDFViewer: () => <div>PDF Viewer</div>,
 }));
-jest.mock('../components/TocModal', () => ({
+vi.mock('../components/TocModal', () => ({
   __esModule: true,
   default: () => <div>TOC Modal</div>,
 }));
-jest.mock('../components/SearchResultCard', () => ({
+vi.mock('../components/SearchResultCard', () => ({
   __esModule: true,
   default: () => <div>Result Card</div>,
 }));
 
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+const mockedAxios = axios as Mocked<typeof axios>;
 const TEST_SUMMARIZATION_MODEL = 'qwen2.5-7b-instruct';
 const TEST_RERANKER_MODEL = 'jinaai/jina-reranker-v2-base-multilingual';
 
 describe('App', () => {
   beforeEach(() => {
     // Reset mocks before each test - clears call history but keeps implementations
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     // Reset the URL
     window.history.pushState({}, '', '/');
   });
@@ -48,6 +49,13 @@ describe('App', () => {
   afterEach(() => {
     // Clean up React components
     cleanup();
+  });
+
+  test('shows the shared loading animation on Brief while research settings are pending', () => {
+    mockedAxios.get.mockImplementation(() => new Promise(() => {}));
+    window.history.pushState(null, '', '/brief');
+    render(<App />);
+    expect(screen.getByRole('status', { name: 'Loading' })).toHaveClass('search-loading-wandering');
   });
 
   test('loads config and navigates tabs', async () => {
@@ -77,7 +85,7 @@ describe('App', () => {
       return Promise.resolve({ data: {} });
     });
 
-    const pushStateSpy = jest.spyOn(window.history, 'pushState');
+    const pushStateSpy = vi.spyOn(window.history, 'pushState');
     window.history.pushState({}, '', '/');
 
     render(<App />);
@@ -216,7 +224,10 @@ describe('App', () => {
     fireEvent.click(modelButton);
     fireEvent.click(await screen.findByRole('button', { name: 'Huggingface' }));
 
-    expect(await screen.findByRole('button', { name: /Models Huggingface/i })).toBeInTheDocument();
+    // The trigger's label, value and arrow are separate spans. Whether the
+    // test DOM puts a space between them depends on its default styles, so
+    // allow either.
+    expect(await screen.findByRole('button', { name: /^Models\s*Huggingface/i })).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText('Search documents'), {
       target: { value: 'test query' },

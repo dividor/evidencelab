@@ -5,7 +5,7 @@ import os
 import uuid
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,7 +27,12 @@ from ui.backend.auth.users import (
     fastapi_users,
     get_user_manager,
 )
-from ui.backend.services.group_settings import user_effective_settings
+from ui.backend.services.admin_audit import record_admin_change
+from ui.backend.services.group_settings import (
+    PERSONAL_IMPACT_SETTING,
+    personal_impact_enabled,
+    user_effective_settings,
+)
 from ui.backend.services.permissions import add_user_to_default_group
 
 logger = logging.getLogger(__name__)
@@ -148,25 +153,41 @@ async def admin_create_user(
 @router.patch("/{user_id}/flags", response_model=UserRead, tags=["users"])
 async def update_user_flags(
     user_id: uuid.UUID,
+    request: Request,
     is_active: bool | None = None,
     is_verified: bool | None = None,
     is_superuser: bool | None = None,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ):
-    """Update user flags (superuser only)."""
+    """Update user flags (superuser only), and record each change in the audit log."""
     result = await session.execute(select(User).where(User.id == user_id))  # type: ignore[arg-type]
     user = result.scalars().first()
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
-    if is_active is not None:
-        user.is_active = is_active
-    if is_verified is not None:
-        user.is_verified = is_verified
-    if is_superuser is not None:
-        user.is_superuser = is_superuser
+    wanted = {
+        "is_active": is_active,
+        "is_verified": is_verified,
+        "is_superuser": is_superuser,
+    }
+    changes = {
+        flag: {"from": getattr(user, flag), "to": value}
+        for flag, value in wanted.items()
+        if value is not None and value != getattr(user, flag)
+    }
+    for flag, change in changes.items():
+        setattr(user, flag, change["to"])
     await session.commit()
     await session.refresh(user)
+    if changes:
+        await record_admin_change(
+            "user_flags_changed",
+            admin,
+            request,
+            target_user_id=user.id,
+            target_email=user.email,
+            changes=changes,
+        )
     return user
 
 
@@ -178,6 +199,7 @@ async def update_user_flags(
 @router.delete("/{user_id}", tags=["users"])
 async def admin_delete_user(
     user_id: uuid.UUID,
+    request: Request,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ):
@@ -209,6 +231,13 @@ async def admin_delete_user(
     await session.execute(delete(User).where(User.id == user_id))  # type: ignore[arg-type]
     await session.commit()
 
+    await record_admin_change(
+        "admin_user_deleted",
+        admin,
+        request,
+        target_user_id=user_id,
+        target_email=user_email,
+    )
     logger.info("Admin deleted user: %s (%s)", user_email, user_id)
     return {"detail": f"User {user_email} deleted."}
 
@@ -252,9 +281,10 @@ async def get_effective_settings(
 
     Settings are merged across groups — first non-null value per key wins,
     ordered by group name ASC (so "Default" group is lowest priority).
-    Returns only the overridden keys; empty dict means no overrides.
+    Returns the overridden keys and whether personal impact is available.
     """
-    return await user_effective_settings(session, user.id)
+    settings = await user_effective_settings(session, user.id)
+    return {**settings, PERSONAL_IMPACT_SETTING: personal_impact_enabled(settings)}
 
 
 # ---------------------------------------------------------------------------

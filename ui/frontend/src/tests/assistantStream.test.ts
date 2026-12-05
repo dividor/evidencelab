@@ -1,3 +1,5 @@
+const FOOD_SECURITY = 'food security';
+
 /**
  * Unit tests for the assistant SSE stream utility.
  */
@@ -20,7 +22,7 @@ describe('Assistant Stream Utilities', () => {
     });
 
     test('parses plan event', () => {
-      const data = { type: 'plan', queries: ['food security', 'nutrition'] };
+      const data = { type: 'plan', queries: [FOOD_SECURITY, 'nutrition'] };
       const line = `data: ${JSON.stringify(data)}`;
       const payload = line.trim().slice(6);
       const parsed = JSON.parse(payload);
@@ -32,7 +34,7 @@ describe('Assistant Stream Utilities', () => {
       const data = {
         type: 'search_status',
         queries: [
-          { query: 'food security', result_count: 10 },
+          { query: FOOD_SECURITY, result_count: 10 },
           { query: 'nutrition outcomes', result_count: 5 },
         ],
         total_results: 15,
@@ -43,7 +45,7 @@ describe('Assistant Stream Utilities', () => {
       expect(parsed.type).toBe('search_status');
       expect(parsed.queries).toHaveLength(2);
       expect(parsed.total_results).toBe(15);
-      expect(parsed.queries[0].query).toBe('food security');
+      expect(parsed.queries[0].query).toBe(FOOD_SECURITY);
       expect(parsed.queries[0].result_count).toBe(10);
     });
 

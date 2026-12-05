@@ -8,16 +8,22 @@ profiles live in routes/brief_library.py.
 Administrators (superusers) can list every brief, open any brief read-only and
 copy any brief into their own. Opening or copying a brief they neither own nor
 were sent is recorded in the audit log.
+
+A brief's voice & tone profiles go with it: sharing a brief shares the ones its
+owner owns, and a copy replaces any the new owner cannot use with one of their
+own (see services/brief_voices.py).
 """
 
 import copy
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import func, or_, select
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -31,11 +37,17 @@ from ui.backend.auth.schemas import (
     BriefCreate,
     BriefListItem,
     BriefRead,
+    BriefSearchSettingsDescribe,
+    BriefSearchSettingsDescription,
     BriefShareCreate,
+    BriefSourceFilterProblem,
     BriefUpdate,
 )
+from ui.backend.auth.testing_models import BriefCitationCheck
 from ui.backend.auth.users import current_active_user, current_superuser
 from ui.backend.schemas.testing import (
+    BriefCheckRun,
+    BriefCheckStart,
     BriefCitationCheckRead,
     BriefFactCheckEvidence,
     BriefFactCheckEvidenceRead,
@@ -44,7 +56,9 @@ from ui.backend.schemas.testing import (
     BriefFactCheckRead,
     BriefFactCheckSection,
 )
+from ui.backend.services import brief_check_runs
 from ui.backend.services import brief_citations as bc
+from ui.backend.services.ai_daily_limit import require_ai_allowance
 from ui.backend.services.brief_activity import upsert_brief_activity
 from ui.backend.services.brief_citations_convert import convert_legacy, is_legacy
 from ui.backend.services.brief_fact_check import (
@@ -52,13 +66,32 @@ from ui.backend.services.brief_fact_check import (
     fact_check,
     fact_check_evidence,
 )
+from ui.backend.services.brief_search_settings import (
+    SEARCH_SETTINGS_KEY,
+    effective_settings,
+    group_defaults,
+    parse_search_settings,
+    sections_with_other_settings,
+    setting_labels,
+    validate_saved_search_settings,
+)
 from ui.backend.services.brief_sharing import (
+    ShareTarget,
     add_share,
+    item_share_targets,
     owner_name,
     remove_share,
     share_targets,
     shared_with,
     user_group_ids,
+)
+from ui.backend.services.brief_sources import (
+    SOURCE_FILTERS_KEY,
+    SourceFiltersCheck,
+    check_source_filters,
+    parse_source_filters,
+    sections_with_other_sources,
+    validate_saved_source_filters,
 )
 from ui.backend.services.brief_version_store import (
     VersionChange,
@@ -66,6 +99,14 @@ from ui.backend.services.brief_version_store import (
     record_version,
 )
 from ui.backend.services.brief_versions import KIND_COPIED, KIND_CREATED
+from ui.backend.services.brief_voices import (
+    brief_voice_ids,
+    relink_brief_content,
+    relinked,
+    share_owned_voices,
+    voices_for_owner,
+)
+from ui.backend.services.group_settings import user_effective_settings
 from ui.backend.utils.app_limits import get_rate_limits, limiter
 from ui.backend.utils.app_state import validate_data_source
 
@@ -247,6 +288,8 @@ async def _to_brief_read(
 ) -> BriefRead:
     """Build the full read model, including owner name and share targets."""
     owner = await session.get(User, brief.user_id)
+    sources = _source_filters_check(brief)
+    settings = await _search_settings_check(session, brief, sources)
     return BriefRead(
         id=brief.id,
         user_id=brief.user_id,
@@ -263,33 +306,132 @@ async def _to_brief_read(
             else []
         ),
         version_count=await count_versions(session, brief.id),
+        source_filter_labels=sources.labels,
+        source_filter_problems=[
+            BriefSourceFilterProblem(**problem) for problem in sources.problems
+        ],
+        sections_with_other_sources=_in_brief_order(
+            brief.content or {},
+            set(sections_with_other_sources(brief.content or {}, sources.labels))
+            | set(settings.other_sections),
+        ),
+        search_settings=settings.effective,
+        search_setting_labels=settings.labels,
         created_at=brief.created_at,
         updated_at=brief.updated_at,
     )
 
 
+@dataclass
+class _SettingsCheck:
+    effective: dict
+    labels: list
+    other_sections: list
+
+
+async def _search_settings_check(
+    session: AsyncSession, brief: Brief, sources: SourceFiltersCheck
+) -> _SettingsCheck:
+    """The settings research uses for this brief, the ones that differ from
+    its owner's group defaults, and the sections written with other settings.
+
+    Saved settings that are no longer valid are reported with the filters'
+    problems, so research refuses to run until they are saved again.
+    """
+    defaults = group_defaults(await user_effective_settings(session, brief.user_id))
+    content = brief.content or {}
+    try:
+        saved = parse_search_settings(content.get(SEARCH_SETTINGS_KEY))
+    except ValueError as exc:
+        sources.problems.append({"field": "", "message": str(exc)})
+        return _SettingsCheck(defaults, [], [])
+    effective = effective_settings(saved, defaults)
+    return _SettingsCheck(
+        effective,
+        setting_labels(effective, defaults, brief.data_source or ""),
+        sections_with_other_settings(content, effective),
+    )
+
+
+def _in_brief_order(content: dict, section_ids: set) -> list:
+    return [
+        s["id"] for s in content.get("sections") or [] if s.get("id") in section_ids
+    ]
+
+
+def _source_filters_check(brief: Brief) -> SourceFiltersCheck:
+    """The brief's sources as labels, and the fields this library no longer has."""
+    raw = (brief.content or {}).get(SOURCE_FILTERS_KEY)
+    try:
+        filters = parse_source_filters(raw)
+    except ValueError as exc:
+        return SourceFiltersCheck(problems=[{"field": "", "message": str(exc)}])
+    return check_source_filters(filters, brief.data_source or "")
+
+
+def _list_columns() -> tuple:
+    """The columns a brief list shows, never ``content``.
+
+    ``content`` holds every section's text and sources and runs to megabytes
+    per brief (39 briefs held 31 MB, the largest 3.4 MB, measured 2026-11-25).
+    Loading it to show a list kept Brief Central waiting and held up the API's
+    other requests while it was decoded. Postgres counts the sections and
+    reads ``sourceCount`` instead.
+    """
+    sections = Brief.content["sections"]
+    return (
+        Brief.id,
+        Brief.user_id,
+        Brief.title,
+        Brief.query,
+        Brief.data_source,
+        Brief.voice_profile_id,
+        Brief.created_at,
+        Brief.updated_at,
+        func.coalesce(
+            func.jsonb_array_length(
+                case((func.jsonb_typeof(sections) == "array", sections))
+            ),
+            0,
+        ).label("section_count"),
+        func.coalesce(Brief.content["sourceCount"].as_integer(), 0).label(
+            "source_count"
+        ),
+    )
+
+
+async def _owners_by_id(
+    session: AsyncSession, user_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, User]:
+    """The listed briefs' owners, in one query."""
+    if not user_ids:
+        return {}
+    rows = await session.execute(select(User).where(User.id.in_(user_ids)))
+    # unique(): User eager-loads collections (oauth accounts), which
+    # SQLAlchemy requires be de-duplicated before iterating.
+    return {u.id: u for u in rows.scalars().unique().all()}
+
+
 def _to_list_item(
-    brief: Brief,
+    row: Row,
     owner_name: str | None,
     share_count: int,
     owner_email: str | None = None,
 ) -> BriefListItem:
-    """Compact card model for list views."""
-    content = brief.content or {}
-    sections = content.get("sections") or []
+    """Compact card model for list views, from a ``_list_columns()`` row."""
     return BriefListItem(
-        id=brief.id,
-        title=brief.title,
-        query=brief.query,
-        data_source=brief.data_source,
-        voice_profile_id=brief.voice_profile_id,
-        section_count=len(sections),
-        source_count=content.get("sourceCount") or 0,
+        id=row.id,
+        title=row.title,
+        query=row.query,
+        data_source=row.data_source,
+        voice_profile_id=row.voice_profile_id,
+        section_count=row.section_count,
+        source_count=row.source_count,
         owner_name=owner_name,
         owner_email=owner_email,
         share_count=share_count,
-        created_at=brief.created_at,
-        updated_at=brief.updated_at,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
     )
 
 
@@ -305,11 +447,16 @@ async def create_brief(
     session: AsyncSession = Depends(get_async_session),
 ):
     """Save a new brief; its citations are computed and stored here."""
+    data_source = await run_in_threadpool(validate_data_source, body.data_source)
+    validate_saved_source_filters(
+        body.content.get(SOURCE_FILTERS_KEY), None, data_source
+    )
+    validate_saved_search_settings(body.content.get(SEARCH_SETTINGS_KEY))
     brief = Brief(
         user_id=user.id,
         title=body.title,
         query=body.query,
-        data_source=await run_in_threadpool(validate_data_source, body.data_source),
+        data_source=data_source,
         voice_profile_id=body.voice_profile_id,
         content=new_brief_content(body.content, body.convert),
     )
@@ -326,6 +473,33 @@ async def create_brief(
     return await _to_brief_read(session, brief, can_edit=True)
 
 
+@router.post(
+    "/briefs/search-settings/describe",
+    response_model=BriefSearchSettingsDescription,
+    tags=["briefs"],
+)
+@limiter.limit(_RL_DEFAULT)
+async def describe_search_settings(
+    body: BriefSearchSettingsDescribe,
+    request: Request,
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_async_session),
+) -> BriefSearchSettingsDescription:
+    """The settings of a brief not saved yet that differ from the user's group
+    defaults, in the words the brief page uses once it is saved."""
+    data_source = await run_in_threadpool(validate_data_source, body.data_source)
+    try:
+        saved = parse_search_settings(body.search_settings)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    defaults = group_defaults(await user_effective_settings(session, user.id))
+    await session.close()
+    effective = effective_settings(saved, defaults)
+    return BriefSearchSettingsDescription(
+        labels=setting_labels(effective, defaults, data_source)
+    )
+
+
 @router.get("/briefs/", tags=["briefs"])
 async def list_briefs(
     user: User = Depends(current_active_user),
@@ -333,9 +507,11 @@ async def list_briefs(
 ):
     """List the current user's briefs (compact, newest first)."""
     result = await session.execute(
-        select(Brief).where(Brief.user_id == user.id).order_by(Brief.updated_at.desc())
+        select(*_list_columns())
+        .where(Brief.user_id == user.id)
+        .order_by(Brief.updated_at.desc())
     )
-    briefs = result.scalars().all()
+    briefs = result.all()
     counts = await session.execute(
         select(BriefShare.brief_id, func.count(BriefShare.id))
         .where(BriefShare.brief_id.in_([b.id for b in briefs]))
@@ -353,15 +529,17 @@ async def list_shared_briefs(
     """List briefs shared with the current user (directly or via a group)."""
     group_ids = await user_group_ids(session, user.id)
     result = await session.execute(
-        select(Brief)
+        select(*_list_columns())
         .join(BriefShare, BriefShare.brief_id == Brief.id)
         .where(shared_with(BriefShare, user.id, group_ids), Brief.user_id != user.id)
         .order_by(Brief.updated_at.desc())
         .distinct()
     )
+    briefs = result.all()
+    owners = await _owners_by_id(session, {b.user_id for b in briefs})
     items = []
-    for brief in result.scalars().all():
-        owner = await session.get(User, brief.user_id)
+    for brief in briefs:
+        owner = owners.get(brief.user_id)
         items.append(_to_list_item(brief, owner_name(owner) if owner else None, 0))
     return items
 
@@ -372,14 +550,11 @@ async def list_all_briefs(
     session: AsyncSession = Depends(get_async_session),
 ):
     """Every brief in the system, newest first, with its owner (admin only)."""
-    result = await session.execute(select(Brief).order_by(Brief.updated_at.desc()))
-    briefs = result.scalars().all()
-    owner_rows = await session.execute(
-        select(User).where(User.id.in_({b.user_id for b in briefs}))
+    result = await session.execute(
+        select(*_list_columns()).order_by(Brief.updated_at.desc())
     )
-    # unique(): User eager-loads collections (oauth accounts), which
-    # SQLAlchemy requires be de-duplicated before iterating.
-    owners = {u.id: u for u in owner_rows.scalars().unique().all()}
+    briefs = result.all()
+    owners = await _owners_by_id(session, {b.user_id for b in briefs})
     counts = await session.execute(
         select(BriefShare.brief_id, func.count(BriefShare.id))
         .where(BriefShare.brief_id.in_([b.id for b in briefs]))
@@ -485,7 +660,12 @@ async def get_brief_fact_check(
         check_read = BriefCitationCheckRead.model_validate(check).model_copy(
             update={"brief_changed": brief_changed(check, answer["current_version"])}
         )
+    active = await brief_check_runs.active_run(session, brief.id) if _can_edit else None
     return BriefFactCheckRead(
+        active_run=brief_check_runs.progress(active) if active else None,
+        start_disabled_reason=brief_check_runs.start_disabled_reason(
+            brief, _can_edit, answer
+        ),
         check=check_read,
         brief_version=answer["brief_version"],
         current_version=answer["current_version"],
@@ -496,6 +676,82 @@ async def get_brief_fact_check(
         legend=[BriefFactCheckLegendItem(**item) for item in answer["legend"]],
         marks=[BriefFactCheckMark(**mark) for mark in answer["marks"]],
     )
+
+
+@router.post(
+    "/briefs/{brief_id}/fact-check/runs",
+    response_model=BriefCheckRun,
+    dependencies=[Depends(require_ai_allowance)],
+    tags=["briefs"],
+)
+@limiter.limit(_RL_AI)
+async def start_fact_check(
+    brief_id: uuid.UUID,
+    body: BriefCheckStart,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    brief = await _get_owned_brief(session, brief_id, user)
+    try:
+        check = await brief_check_runs.start(
+            session, brief, user, body.model_combo, background_tasks, from_document=True
+        )
+    except bc.BriefCitationError as exc:
+        raise citation_http_error(exc)
+    return brief_check_runs.progress(check)
+
+
+async def _owned_run(session, brief_id, check_id, user):
+    result = await session.execute(
+        select(BriefCitationCheck)
+        .join(Brief)
+        .where(
+            BriefCitationCheck.id == check_id,
+            Brief.id == brief_id,
+            Brief.user_id == user.id,
+        )
+    )
+    check = result.scalars().first()
+    if not check:
+        raise HTTPException(404, "Fact check not found")
+    return check
+
+
+@router.get(
+    "/briefs/{brief_id}/fact-check/runs/{check_id}",
+    response_model=BriefCheckRun,
+    tags=["briefs"],
+)
+@limiter.limit(_RL_DEFAULT)
+async def get_fact_check_progress(
+    brief_id: uuid.UUID,
+    check_id: uuid.UUID,
+    request: Request,
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    return brief_check_runs.progress(
+        await _owned_run(session, brief_id, check_id, user)
+    )
+
+
+@router.post(
+    "/briefs/{brief_id}/fact-check/runs/{check_id}/stop",
+    response_model=BriefCheckRun,
+    tags=["briefs"],
+)
+@limiter.limit(_RL_DEFAULT)
+async def stop_fact_check(
+    brief_id: uuid.UUID,
+    check_id: uuid.UUID,
+    request: Request,
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    check = await _owned_run(session, brief_id, check_id, user)
+    return brief_check_runs.progress(await brief_check_runs.stop(session, check))
 
 
 @router.get(
@@ -541,6 +797,7 @@ async def copy_brief(
     That is their own brief, one shared with them (directly or through a
     group), or, for administrators, any brief. The copy starts private: shares
     and comments stay with the original, and it gets its own activity record.
+    Its voices come with it: one the user cannot use is replaced by their own.
     """
     source, _ = await _get_viewable_brief(session, brief_id, user)
     try:
@@ -548,7 +805,8 @@ async def copy_brief(
     except bc.BriefCitationError as exc:
         raise citation_http_error(exc)
     title = f"{source.title}{_COPY_SUFFIX}"[:_TITLE_MAX]
-    content = copy.deepcopy(source.content or {})
+    voices = await voices_for_owner(session, user, _voices_of(source))
+    content = relink_brief_content(source.content or {}, voices)
     content.pop("activityId", None)
     content["title"] = title
     brief = Brief(
@@ -556,7 +814,7 @@ async def copy_brief(
         title=title,
         query=source.query,
         data_source=source.data_source,
-        voice_profile_id=source.voice_profile_id,
+        voice_profile_id=relinked(source.voice_profile_id, voices),
         content=content,
     )
     session.add(brief)
@@ -594,12 +852,30 @@ async def update_brief(
     if body.voice_profile_id is not None:
         brief.voice_profile_id = body.voice_profile_id
     content = copy.deepcopy(brief.content or {})
+    if body.content is not None and not body.content.get(SOURCE_FILTERS_KEY):
+        # "No sources" on a brief that never had any changes nothing; don't
+        # record it as a setting change.
+        if SOURCE_FILTERS_KEY not in content:
+            body.content.pop(SOURCE_FILTERS_KEY, None)
+    if body.content is not None and SOURCE_FILTERS_KEY in body.content:
+        validate_saved_source_filters(
+            body.content[SOURCE_FILTERS_KEY],
+            content.get(SOURCE_FILTERS_KEY),
+            brief.data_source or "",
+        )
+    if body.content is not None and SEARCH_SETTINGS_KEY in body.content:
+        validate_saved_search_settings(body.content[SEARCH_SETTINGS_KEY])
     if body.content is not None:
         try:
             content = bc.apply_structure(content, body.content)
         except bc.BriefCitationError as exc:
             raise citation_http_error(exc)
     await store_brief_content(session, brief, content, user)
+    # A voice added to an already-shared brief reaches its readers too.
+    readers = await item_share_targets(
+        session, BriefShare, BriefShare.brief_id, brief.id
+    )
+    await _share_brief_voices(session, brief, user, readers)
     return await _to_brief_read(session, brief, can_edit=True)
 
 
@@ -620,6 +896,22 @@ async def delete_brief(
 # ---------------------------------------------------------------------------
 
 
+async def _share_brief_voices(
+    session: AsyncSession, brief: Brief, owner: User, targets: list[ShareTarget]
+) -> None:
+    """Share the voices a brief uses, that its owner owns, with ``targets``."""
+    await share_owned_voices(session, owner, _voices_of(brief), targets)
+    await session.commit()
+
+
+def _voices_of(brief: Brief) -> set[uuid.UUID]:
+    """Every voice & tone profile a brief names, for itself or a section."""
+    named = brief_voice_ids(brief.content or {})
+    if brief.voice_profile_id:
+        named.add(brief.voice_profile_id)
+    return named
+
+
 @router.post("/briefs/{brief_id}/shares", response_model=BriefRead, tags=["briefs"])
 async def add_brief_share(
     brief_id: uuid.UUID,
@@ -627,11 +919,15 @@ async def add_brief_share(
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_async_session),
 ):
-    """Grant viewer access to a user (by email) or group (by name)."""
+    """Grant viewer access to a user (by email) or group (by name).
+
+    The voices the brief uses that its owner owns are shared with them too.
+    """
     brief = await _get_owned_brief(session, brief_id, user)
-    await add_share(
+    target = await add_share(
         session, BriefShare, BriefShare.brief_id, brief.id, user, body.target, "brief"
     )
+    await _share_brief_voices(session, brief, user, [target])
     await session.refresh(brief)
     return await _to_brief_read(session, brief, can_edit=True)
 

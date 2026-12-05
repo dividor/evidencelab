@@ -1,7 +1,11 @@
-import React, { useEffect, useRef } from 'react';
-import { USER_MODULE_MODE } from '../../config';
+import React, { useEffect, useRef, useState } from 'react';
+import { USER_MODULE, USER_MODULE_MODE } from '../../config';
 import { useAuth } from '../../hooks/useAuth';
-import { autoSignInPaused } from '../../utils/oauthSignIn';
+import {
+  acknowledgeSignInFailure,
+  autoSignInPaused,
+  signInFailureHere,
+} from '../../utils/oauthSignIn';
 import LoginModal from './LoginModal';
 
 /**
@@ -11,11 +15,20 @@ import LoginModal from './LoginModal';
  * If the session expired (401 or inactivity timeout), the modal shows an
  * informational banner so the user understands why they need to sign in again.
  *
- * When the deployment offers only one way to sign in, the modal goes straight
- * to that provider's sign-in page — but not after a session times out (an
- * unattended tab would otherwise be signed back in over and over), nor after
- * someone signs out or a trip to the provider came back still signed out in
- * this tab (see pauseAutoSignIn). The button shows in those cases.
+ * When the deployment offers only one way to sign in (Microsoft or Google), the
+ * modal goes straight to that provider's sign-in page. After someone signs out
+ * or their session times out, it asks the provider for its account picker, so
+ * they are not signed straight back in (see pickAccountNextTime). After a trip
+ * to the provider came back still signed out in this tab, it shows the button
+ * instead (see pauseAutoSignIn).
+ *
+ * The server starts a sign-in it could not finish again by itself, once. When
+ * that fails too, it sends the browser back with a mark in the address
+ * (signInFailureHere): the gate takes the mark out, and the modal says the
+ * sign-in could not be finished and shows the button. An account whose email
+ * domain the site doesn't allow comes back with a mark of its own, and the
+ * modal says that instead. Where sign-in is
+ * optional, the modal opens over the app and can be closed.
  *
  * Where sign-in is required, nothing is shown until the session check has
  * answered, so the app never flashes up before the sign-in page.
@@ -28,6 +41,14 @@ import LoginModal from './LoginModal';
 export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, isLoading, sessionExpired } = useAuth();
   const redirectedRef = useRef(false);
+  const [signInFailed] = useState(signInFailureHere);
+  const [failureClosed, setFailureClosed] = useState(false);
+
+  useEffect(() => {
+    if (signInFailed) acknowledgeSignInFailure();
+  }, [signInFailed]);
+
+  const autoSignIn = !signInFailed && !autoSignInPaused();
 
   // Detect MCP OAuth flow from URL params
   const params = new URLSearchParams(window.location.search);
@@ -48,7 +69,13 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   // MCP auth flow: always show login modal until authenticated
   if (mcpAuth && !user) {
     return (
-      <LoginModal onClose={() => {}} required sessionExpired={false} autoSignIn={!autoSignInPaused()} />
+      <LoginModal
+        onClose={() => {}}
+        required
+        sessionExpired={false}
+        autoSignIn={autoSignIn}
+        signInFailed={signInFailed}
+      />
     );
   }
 
@@ -67,10 +94,19 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
         onClose={() => {}}
         required
         sessionExpired={sessionExpired}
-        autoSignIn={!sessionExpired && !autoSignInPaused()}
+        autoSignIn={autoSignIn}
+        signInFailed={signInFailed}
       />
     );
   }
 
-  return <>{children}</>;
+  const showFailure = USER_MODULE && signInFailed !== null && !failureClosed && !isLoading && !user;
+  return (
+    <>
+      {children}
+      {showFailure && (
+        <LoginModal onClose={() => setFailureClosed(true)} autoSignIn={false} signInFailed={signInFailed} />
+      )}
+    </>
+  );
 };

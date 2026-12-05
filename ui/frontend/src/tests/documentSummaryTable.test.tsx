@@ -5,21 +5,36 @@ import { DocumentsTableRow } from '../components/documents/DocumentsTableRow';
 import { docSummaryPayload, readDocSummaryDefaults } from '../components/admin/DocumentSummaryGroupSection';
 import { formatProvenance, summaryProvenance } from '../components/documents/summary/summaryProvenance';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined, USER_FEEDBACK: false }));
+vi.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined, USER_FEEDBACK: false }));
 
 const SUMMARY = 'A short summary of the evaluation.';
 const TITLE = 'Kenya school meals';
 
 describe('Summary cell', () => {
   test('clicking the summary opens it', () => {
-    const onOpen = jest.fn();
+    const onOpen = vi.fn();
     render(<DocumentsSummaryCell summary={SUMMARY} docTitle={TITLE} onOpenSummary={onOpen} />);
     fireEvent.click(screen.getByRole('button', { name: /A short summary/ }));
     expect(onOpen).toHaveBeenCalledWith(SUMMARY, TITLE);
   });
 
+  test('a long summary with a link is one control: no link or button inside it', () => {
+    const onOpen = vi.fn();
+    const long = `See [the report](https://example.org/report). ${'Findings on school meals. '.repeat(12)}`;
+    render(<DocumentsSummaryCell summary={long} docTitle={TITLE} onOpenSummary={onOpen} />);
+
+    const cell = screen.getByRole('button', { name: /See the report/ });
+    expect(cell.querySelectorAll('a, button, [role="button"], [tabindex]')).toHaveLength(0);
+    expect(screen.getByText('See more')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('See more'));
+    fireEvent.keyDown(cell, { key: 'Enter' });
+    expect(onOpen).toHaveBeenCalledTimes(2);
+  });
+
   test('an empty summary offers administrators "Add summary"', () => {
-    const onOpen = jest.fn();
+    const onOpen = vi.fn();
     const { rerender } = render(<DocumentsSummaryCell summary="" docTitle={TITLE} onOpenSummary={onOpen} />);
     expect(screen.getByText('-')).toBeInTheDocument();
     rerender(<DocumentsSummaryCell summary="" docTitle={TITLE} onOpenSummary={onOpen} canEdit />);
@@ -35,15 +50,15 @@ const renderRow = (props: Record<string, unknown>) =>
         <DocumentsTableRow
           doc={{ id: 'd1', doc_id: 'd1', title: TITLE, full_summary: SUMMARY }}
           index={0}
-          onOpenSummary={jest.fn()}
-          onOpenToc={jest.fn()}
-          onOpenMetadata={jest.fn()}
-          onOpenTimeline={jest.fn()}
-          onOpenLogs={jest.fn()}
-          onViewChunks={jest.fn()}
-          onReprocess={jest.fn()}
-          onOpenQueue={jest.fn()}
-          onOpenPdfPreview={jest.fn()}
+          onOpenSummary={vi.fn()}
+          onOpenToc={vi.fn()}
+          onOpenMetadata={vi.fn()}
+          onOpenTimeline={vi.fn()}
+          onOpenLogs={vi.fn()}
+          onViewChunks={vi.fn()}
+          onReprocess={vi.fn()}
+          onOpenQueue={vi.fn()}
+          onOpenPdfPreview={vi.fn()}
           reprocessingDocId={null}
           {...props}
         />
@@ -53,7 +68,7 @@ const renderRow = (props: Record<string, unknown>) =>
 
 describe('Row selection', () => {
   test('administrators can tick a document', () => {
-    const onToggleSelect = jest.fn();
+    const onToggleSelect = vi.fn();
     renderRow({ selected: true, onToggleSelect });
     const box = screen.getByLabelText(`Select ${TITLE}`);
     expect(box).toBeChecked();
@@ -120,7 +135,7 @@ describe('Summary provenance', () => {
 
   test('the cell shows it under the summary', () => {
     const provenance = { label: 'Edited by admin@example.org', at: AT };
-    render(<DocumentsSummaryCell summary={SUMMARY} docTitle={TITLE} onOpenSummary={jest.fn()} provenance={provenance} />);
+    render(<DocumentsSummaryCell summary={SUMMARY} docTitle={TITLE} onOpenSummary={vi.fn()} provenance={provenance} />);
     expect(screen.getByText(formatProvenance(provenance))).toBeInTheDocument();
     expect(formatProvenance(provenance)).toMatch(/^Edited by admin@example\.org · .*2026/);
   });

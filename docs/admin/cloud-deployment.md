@@ -8,7 +8,7 @@ Evidence Lab runs as a set of containers. On one machine, Docker Compose runs th
 
 This page describes that layout and its settings, with tested example deployments for AWS, Azure and Google Cloud.
 
-**On this page**
+**What this guide covers**
 
 | Section | What it covers |
 |---|---|
@@ -69,6 +69,7 @@ The ui container writes these into its nginx configuration when it starts. If a 
 | `MCP_UPSTREAM` | ui | `http://mcp:8001` | The mcp service's address |
 | `NGINX_RESOLVER` | ui | `127.0.0.11` (Docker's DNS server) | The cloud network's DNS server |
 | `NGINX_REAL_IP_FROM` | ui | `127.0.0.1` (no proxy trusted) | The load balancer's address range, for example `10.0.0.0/16` |
+| `UI_CSP_POLICY` | ui | Scripts from the site only, plus Google Analytics | Only if the site loads outside assets; see [Outside assets and the Content-Security-Policy](third-party-services.md#outside-assets-and-the-content-security-policy) |
 
 nginx looks up the api and mcp addresses through `NGINX_RESOLVER` while it runs, so it follows a service when the platform replaces it at a new address.
 
@@ -127,14 +128,17 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | embedding | ECS service on Fargate (arm64), `michaelf34/infinity:0.0.70` | 1 task, 1 vCPU and 4 GB, always running |
 | migrate | ECS task on Fargate, run by the deploy script before the services start | 0.5 vCPU, 1 GB |
 | pipeline | ECS task on Fargate, run when you ingest documents | 4 vCPU, 16 GB |
-| Postgres | Amazon RDS for PostgreSQL 17 (`db_engine_version`), Multi-AZ and encrypted. RDS keeps the password in Secrets Manager. | db.t4g.medium, 50 GB storage, 7 days of backups |
-| Qdrant | Qdrant 1.18.3 on an EC2 instance in a private subnet, or your Qdrant Cloud cluster if you set `qdrant_url` | t4g.medium, 30 GB disk |
-| Redis | Amazon ElastiCache (Valkey, compatible with Redis), encrypted in transit | cache.t4g.micro |
+| Postgres | Amazon RDS for PostgreSQL 17 (`db_engine_version`), Multi-AZ and encrypted, with its own parameter group (see [Database size, settings and alerts](#database-size-settings-and-alerts)). RDS keeps the password in Secrets Manager. | db.t4g.medium (4 GB of memory; db.t4g.small, 2 GB, is the smallest accepted), 50 GB storage, 7 days of backups |
+| Qdrant | Qdrant 1.18.3 on an EC2 instance in a private subnet, or your Qdrant Cloud cluster if you set `qdrant_url`. The instance reads Qdrant's key from its own secret, `<name>/qdrant`, when it starts, with a role that may read that secret and nothing else. | t4g.medium, 30 GB disk |
+| Redis | Amazon ElastiCache (Valkey, compatible with Redis), encrypted in transit. Clients must give a generated password. | cache.t4g.micro |
 | Documents and page images | Amazon EFS, mounted at `/app/data` | Elastic throughput |
-| Web app image | Amazon ECR repository `<name>/ui` | — |
-| Keys and passwords | AWS Secrets Manager: `<name>/app` holds the generated keys, `<name>/providers` any model provider keys | — |
-| Model access | An IAM task role for the api, mcp, pipeline and migrate containers, allowed to call Amazon Bedrock models | — |
+| Web app image | Amazon ECR repository `<name>/ui`. Each build is pushed under a tag of its own, and ECR refuses to overwrite a tag. ECR checks each image for known vulnerabilities when it is pushed. The tag the ui service runs is kept in the SSM parameter `/<name>/ui-image-tag`. | — |
+| Keys and passwords | AWS Secrets Manager: `<name>/app` holds the generated keys and the Redis address with its password, `<name>/qdrant` Qdrant's key for its instance, `<name>/providers` any model provider keys | — |
+| Firewall rules (security groups) | ui accepts only the load balancer, on port 80. The api and mcp accept only ui, on ports 8000 and 8001. The embedding server accepts only the api, mcp and the one-off tasks, on port 7997. The databases, file share and Qdrant accept only the api, mcp and the one-off tasks (migrate, pipeline and restore). ui and the embedding server go out to the internet only over HTTPS. | — |
+| Model access | An IAM task role for the api, mcp, pipeline and migrate containers, allowed to call only the Amazon Bedrock models `config.json` lists, only in the regions the app calls them in, and only from the NAT gateway's address | — |
+| Bedrock call log | Amazon Bedrock's model invocation logging, in each region the app calls Bedrock in: who called which model, and how many tokens, without the text (`bedrock_call_log`) | Kept 365 days |
 | Logs | Amazon CloudWatch Logs, one log group per service, `/ecs/<name>/<service>` | 30 days |
+| Security logs | Off unless `security_logs` is set: load balancer, CloudFront, AWS WAF and VPC flow logs in S3, and the Postgres log in CloudWatch (see [Security logs](#security-logs)) | Kept 90 days |
 | Backups | AWS Backup: a vault and plan named `<name>` backing up Postgres, the EFS file share and Qdrant's instance | Weekly, kept 35 days |
 | Data transfer | A private S3 bucket `<name>-transfer-…` and a restore task with its own role, for moving existing data in | Uploads deleted after 30 days |
 | Domain | A Route 53 record pointing at the load balancer, or at CloudFront with `cloudfront_enabled`, if you set a domain | — |
@@ -144,9 +148,23 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 What a deploy keeps, and how it is backed up:
 
 - **Postgres** keeps its data across deploys. It starts on the default minor version of `db_engine_version` (PostgreSQL 17 unless set) and keeps that version: AWS applies minor upgrades itself in the weekly maintenance window, so a deploy never upgrades or restarts it. Changing `db_engine_version` only affects a new database; move an existing one to a new major version with an RDS upgrade in the AWS console, or recreate it and load its data back (see Moving existing data in). RDS keeps 7 days of automated backups (`db_backup_retention_days`), and removing the deployment takes a final snapshot unless `db_skip_final_snapshot` is set.
-- **Qdrant on EC2** keeps its index on the instance's own disk. The instance starts from the newest Amazon Linux image and keeps that image afterwards, so a newer Amazon Linux release never replaces it. Changing Qdrant's version or key does replace the instance, and the index goes with its disk; restore it from a backup, or run the pipeline again to rebuild it.
+- **Qdrant on EC2** keeps its index on the instance's own disk. The instance starts from the newest Amazon Linux image and keeps that image afterwards, so a newer Amazon Linux release never replaces it. Its start-up script runs at every boot. A deploy that changes the script, for example for a new Qdrant version, stops and starts the instance instead of replacing it: Qdrant is unavailable for a few minutes, and the index stays on the disk.
 - **Documents and page images** on EFS are kept across deploys.
 - **Scheduled backups:** AWS Backup backs up all three (the database, the EFS file share and Qdrant's instance) into a backup vault named after the deployment, every Sunday at 03:00 UTC, and keeps each backup for 35 days. Change this with `backup_schedule` (an AWS Backup cron expression) and `backup_retention_days`, or turn it off with `backups_enabled = false`. Restore from the AWS Backup console: a database or file share restores as a new one, and Qdrant's instance as a new instance with the index on its disk. Removing the deployment deletes the vault and its backups.
+
+### Protection against deletion
+
+A test deployment can be removed in one step. For a deployment with real data, set `deletion_protection = true` in `terraform.tfvars` and run `deploy.sh`. It is off by default. When it is on:
+
+- AWS refuses to delete the database. Removing it still takes a final snapshot, as before.
+- The backup vault is locked, so no one can delete a backup before `backup_retention_days` have passed. The vault is not deleted while it holds backups.
+- A deleted secret in Secrets Manager can be recovered for 7 days, instead of being deleted at once.
+- The transfer bucket and the pipeline files bucket are not deleted while they hold files.
+- `teardown.sh` stops before deleting anything.
+
+To remove a protected deployment, set `deletion_protection = false`, run `deploy.sh`, and then run `teardown.sh`. The deploy is needed because the protection is a setting on each AWS resource, and it must be turned off there first.
+
+The vault lock is in governance mode. An administrator with the `backup:DeleteBackupVaultLockConfiguration` permission can remove it, and turning `deletion_protection` off does this. The template never uses compliance mode, which nobody can remove.
 
 ### How the AWS services find each other
 
@@ -159,7 +177,7 @@ The api, mcp and embedding services register their addresses in a private DNS na
 | ui | `NGINX_RESOLVER` | `10.0.0.2`, the VPC's DNS server |
 | ui | `NGINX_REAL_IP_FROM` | `10.0.0.0/16` |
 | api | `FORWARDED_ALLOW_IPS` | `10.0.0.0/16` |
-| api, mcp, pipeline, migrate | `RATELIMIT_STORAGE_URL` | `rediss://<ElastiCache endpoint>:6379/0` |
+| api, mcp, pipeline, migrate | `RATELIMIT_STORAGE_URL` | `rediss://:<password>@<ElastiCache endpoint>:6379/0`, from the `<name>/app` secret |
 | api, mcp, pipeline, migrate | `POSTGRES_HOST` | The RDS endpoint |
 | api, mcp, pipeline, migrate | `PGSSLMODE`, `PGSSLROOTCERT` | `verify-full`, and the RDS certificate bundle for the region |
 | api, mcp, pipeline, migrate | `QDRANT_HOST`, `QDRANT_API_KEY` | The Qdrant instance's address and generated key, or your Qdrant Cloud URL and key |
@@ -167,6 +185,43 @@ The api, mcp and embedding services register their addresses in a private DNS na
 | api, mcp, pipeline, migrate | `AWS_REGION` | The deployment's region, used for Amazon Bedrock calls |
 
 `config.json` is too large for a container setting. It travels compressed, and each container writes it to `/app/config.json` when it starts.
+
+### Database size, settings and alerts
+
+**Size.** The database needs at least 2 GB of memory. `db_instance_class` is `db.t4g.medium` (4 GB) by default. The template refuses the micro and nano classes, which have 1 GB or less: Terraform stops with an error that names `db.t4g.small` (2 GB) as the smallest size it accepts. A database with 1 GB ran out of memory, used its disk as memory (swap), and then refused new connections, so the site stopped working until the database was restarted.
+
+**Connections nobody uses.** The database has its own parameter group, named `<name>-` and a number, with these settings:
+
+| Setting | Value | What it does |
+|---|---|---|
+| `tcp_keepalives_idle`, `tcp_keepalives_interval`, `tcp_keepalives_count` | 60 seconds, 10 seconds, 6 | The server checks a connection that has been silent for a minute, every 10 seconds, and closes it after 6 checks go unanswered. A connection left by a container that stopped or lost its network is closed within about 2 minutes, and its memory freed. |
+| `idle_in_transaction_session_timeout` | 10 minutes (`db_idle_in_transaction_timeout_minutes`) | Ends a session that opened a transaction and then sent nothing for that long, so a stuck client can't hold a connection for good. The research assistant keeps a transaction open while it writes an answer, and saves the conversation at the end, so a much shorter limit would lose long answers from the conversation history. `0` turns the limit off. |
+
+`max_connections` is left to RDS, which sets it from the instance's memory. There is no limit on how long one statement may run (`statement_timeout`), because migrations and restores run long statements.
+
+**One restart after upgrading.** A new deployment's database starts with the parameter group. An existing database moves to it on the next deploy, but AWS applies a newly attached group's settings only after the database restarts ([AWS: Associating a DB parameter group](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithParamGroups.Associating.html)). Until then the group shows as `pending-reboot`. Restart the database once, at a quiet time. The site can't reach the database while it restarts.
+
+```bash
+aws rds reboot-db-instance --region <region> --db-instance-identifier <name>
+aws rds describe-db-instances --region <region> --db-instance-identifier <name> \
+  --query 'DBInstances[0].DBParameterGroups'
+```
+
+The second command should then show `in-sync`. Later changes to `db_idle_in_transaction_timeout_minutes` apply without a restart, because all four settings are dynamic ([AWS: RDS for PostgreSQL parameters](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Parameters.html)).
+
+**After a major version upgrade** of an existing database (for example from 17 to 18 in the AWS console), set `db_engine_version` to the new version before the next deploy. A parameter group is made for one major version, so the deploy makes a new one for the new version, moves the database to it and deletes the old one. Then restart the database once more, as above.
+
+**Email alerts.** With `alert_emails` set (see [Limiting and watching AI use](#limiting-and-watching-ai-use)), three CloudWatch alarms watch the database and email the same addresses:
+
+| Alarm | Sends an email when | Setting (default) |
+|---|---|---|
+| `<name> database low on memory` | Free memory (`FreeableMemory`) stays below the level for 15 minutes | `db_alarm_free_memory_mb` (512 MB) |
+| `<name> database using swap` | Swap, disk used as memory (`SwapUsage`), stays above the level for 15 minutes | `db_alarm_swap_mb` (256 MB) |
+| `<name> database connections near the limit` | The number of connections (`DatabaseConnections`) stays above the level for 5 minutes | `db_alarm_connections` (150) |
+
+- **Why these levels.** AWS suggests keeping a quarter of a database's memory free, and 512 MB is a quarter of db.t4g.small's 2 GB. The 1 GB database above had 70 MB free and 1 GB of swap the day before it stopped, past both levels.
+- **The connections level depends on the size.** Postgres refuses new connections beyond `max_connections`. RDS sets it to the instance's memory in bytes divided by 9,531,392: at most 225 on db.t4g.small and 450 on db.t4g.medium, and a little less in practice, because RDS keeps some memory for itself. On a bigger instance, set `db_alarm_connections` to about 90% of what `SHOW max_connections` returns.
+- **What to do.** The email names the setting that holds its level. Look in `pg_stat_activity` for heavy or long queries and for clients holding many connections, or choose a bigger `db_instance_class`.
 
 ### Deploying the AWS demo
 
@@ -223,6 +278,8 @@ If your AWS account is on the Free plan, check you removed the `#` from the `qdr
 db_backup_retention_days = 1
 ```
 
+AWS's Free plan lists only the micro database sizes as free, and the template refuses those as too small (see [Database size, settings and alerts](#database-size-settings-and-alerts)). If the Free plan refuses `db.t4g.small`, upgrade the account to the Paid plan.
+
 **5. Check the Bedrock models.** The demo uses the **AWS Bedrock** models in `config.json`: Titan Text Embeddings V2, Amazon Nova 2 Lite and Amazon Rerank 1.0. No model keys are needed, because the containers call Bedrock with their task role. Check your region offers the first two:
 
 ```bash
@@ -245,7 +302,7 @@ Terraform asks you to type `yes` twice: once to create the infrastructure, and o
 1. Writes the demo configuration to `deploy/aws/.demo/`.
 2. Creates the network, database, Redis, file share, Qdrant, image registry, load balancer and ECS cluster.
 3. Stores any model provider keys in Secrets Manager (none for Bedrock).
-4. Builds the web app image and pushes it to ECR.
+4. Builds the web app image, pushes it to ECR under a new tag (the commit and the time, such as `7eabf5f7-20261203T101500Z`) and records that tag in `/<name>/ui-image-tag`.
 5. Runs the database migrations.
 6. Starts the services, and waits until they are all running.
 7. Downloads 2 World Bank documents and processes them.
@@ -261,7 +318,7 @@ With `--demo`, the web app is built with the site's API key, so visitors can use
 deploy/aws/scripts/teardown.sh
 ```
 
-Terraform lists what it will delete and asks you to type `yes`. The database, file share and Qdrant are deleted with all their data, and the backup vault with its backups; RDS's final snapshot is kept unless `db_skip_final_snapshot` is set. The script then checks that Terraform manages nothing more for the deployment, and prints `Everything Terraform created for <name> is deleted.` It also prints a command to list anything else tagged with the deployment name. AWS's tag list keeps showing deleted resources for a while, so run that command later if you want to check.
+Terraform lists what it will delete and asks you to type `yes`. The database, file share and Qdrant are deleted with all their data, and the backup vault with its backups; RDS's final snapshot is kept unless `db_skip_final_snapshot` is set. The script then checks that Terraform manages nothing more for the deployment, and prints `Everything Terraform created for <name> is deleted.` It also prints a command to list anything else tagged with the deployment name. AWS's tag list keeps showing deleted resources for a while, so run that command later if you want to check. If `deletion_protection` is on, the script stops without deleting anything (see [Protection against deletion](#protection-against-deletion)).
 
 ### Deploying your own documents
 
@@ -283,7 +340,7 @@ To start from another Evidence Lab installation's data (another cloud, or a Dock
 - **An archive of the data source's folder**, the folder named after its `data_subdir` inside the data folder (`/app/data`). Make it on the old host so it holds that one folder:
 
 ```bash
-tar -C <data folder> -czf wfp-data.tar.gz wfp
+tar -C <data folder> -czf reports-data.tar.gz reports
 ```
 
 The Qdrant index does not come across: the restore empties the data source's search index, and the pipeline rebuilds it with this deployment's embedding model, without parsing, summarising or tagging again.
@@ -293,7 +350,7 @@ The Qdrant index does not come across: the restore empties the data source's sea
 ```bash
 bucket="$(terraform -chdir=deploy/aws output -raw transfer_bucket)"
 aws s3 cp postgres-evidencelab.sql.gz "s3://$bucket/"
-aws s3 cp wfp-data.tar.gz "s3://$bucket/"
+aws s3 cp reports-data.tar.gz "s3://$bucket/"
 ```
 
 2. Check what the export holds. This changes nothing:
@@ -307,7 +364,7 @@ It lists the export's tables and row counts, its extensions, and the roles its o
 3. Load them. You confirm by typing the database's name:
 
 ```bash
-deploy/aws/scripts/restore-data.sh restore postgres-evidencelab.sql.gz wfp-data.tar.gz wfp
+deploy/aws/scripts/restore-data.sh restore postgres-evidencelab.sql.gz reports-data.tar.gz reports
 ```
 
 The restore task unpacks the archive onto the file share (links the old machine wrote as its own absolute paths into the folder, such as the parsed folders' links to their original files, are made to point at the same files here; any other absolute link stops the restore), loads the export into a new database in one transaction that stops at the first error, and only then swaps it in. The previous database is kept, renamed `evidencelab_before_<time>` and closed to connections, so nothing is lost if the load fails. The script then runs the migrations, empties the data source's search index and marks its documents for indexing.
@@ -315,7 +372,7 @@ The restore task unpacks the archive onto the file share (links the old machine 
 4. Rebuild the search index, a few documents first:
 
 ```bash
-deploy/aws/scripts/run-task.sh pipeline python -m pipeline.orchestrator --data-source wfp \
+deploy/aws/scripts/run-task.sh pipeline python -m pipeline.orchestrator --data-source reports \
   --skip-download --skip-scan --skip-parse --skip-summarize --skip-tag --num-records 5
 ```
 
@@ -328,7 +385,7 @@ Only the restore task can read the transfer bucket, and it can write only under 
 To keep a copy of a deployment's data, or to load it into another deployment (for example a production site filled from a checked test site), dump it to the transfer bucket. This is the cloud counterpart of the Docker host's `dump_postgres.py` and `dump_qdrant.py` ([Database Maintenance](database-maintenance.md)), which need direct access to the database and Qdrant. Unlike the scheduled AWS Backup restore points, which stay in the account and are deleted with the deployment, a dump is a set of files you keep and can load anywhere:
 
 ```bash
-deploy/aws/scripts/dump-data.sh wfp
+deploy/aws/scripts/dump-data.sh reports
 ```
 
 The restore task writes, under `dumps/<UTC time>/` in the transfer bucket:
@@ -411,13 +468,15 @@ The template sets `OAUTH_CALLBACK_BASE_URL` to the site address followed by `/ap
 
 See [User Administration](user-administration.md) for what each sign-in setting does.
 
+With `cloudfront_enabled`, AWS WAF's core rule set would block Microsoft's reply to the callback, because its query string is longer than the rule allows. The template counts that rule instead of blocking it (see [CloudFront and AWS WAF](#cloudfront-and-aws-waf)). If you set `waf_core_rules_to_count` yourself, keep `SizeRestrictions_QUERYSTRING` in it.
+
 ### CloudFront and AWS WAF
 
 Set `cloudfront_enabled = true` to put Amazon CloudFront and an AWS WAF web ACL in front of the site:
 
 - The load balancer moves to the private subnets and has no internet address. CloudFront reaches it through a [VPC origin](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html), and its security group accepts only CloudFront's origin-facing servers, so nothing can get past the firewall by going straight to the load balancer.
 - The site is HTTPS even without a domain, on CloudFront's own `https://<id>.cloudfront.net` address. With `domain_name`, the template requests the certificate in us-east-1, where CloudFront needs it, and points the domain at CloudFront.
-- Pages, the API, MCP and A2A are never cached, and reach nginx with every header, cookie and query string. The web app's built files under `/static/` are cached.
+- Pages, the API, MCP and A2A are never cached, and reach nginx with every header, cookie and query string. The web app's built scripts, stylesheets and fonts under `/assets/` are cached and compressed.
 - Between CloudFront and the load balancer the traffic is plain HTTP inside the VPC, because no certificate can match the load balancer's internal name.
 - The api, the mcp server and nginx still see each visitor's own address, so rate limits and the audit log count visitors, not CloudFront's servers. CloudFront adds the visitor's address to `X-Forwarded-For`, and the load balancer passes that header on unchanged instead of adding CloudFront's address after it. Without CloudFront, the load balancer adds the visitor's address itself.
 
@@ -429,7 +488,7 @@ The web ACL is in us-east-1, as CloudFront requires. Its rules run in this order
 | `rate-limit-per-ip` | Blocks an address that sends more requests in 5 minutes than the limit, until its rate drops. Visitors behind one office or VPN address share it. | `waf_rate_limit` (default `2000`; `0` turns it off) |
 | `AWSManagedRulesAmazonIpReputationList` | AWS's list of addresses known for bots and attacks | — |
 | `AWSManagedRulesKnownBadInputsRuleSet` | Requests that match known exploits | — |
-| `AWSManagedRulesCommonRuleSet` | AWS's core rule set. `SizeRestrictions_BODY` in it blocks request bodies over 8 KB, and Evidence Lab accepts up to 2 MB, so that rule only counts. | `waf_core_rules_to_count` (default `["SizeRestrictions_BODY"]`) |
+| `AWSManagedRulesCommonRuleSet` | AWS's core rule set. Two of its rules would block normal use, so they only count. `SizeRestrictions_BODY` blocks request bodies over 8 KB, and Evidence Lab accepts up to 2 MB. `SizeRestrictions_QUERYSTRING` blocks query strings over 2,048 bytes, and Microsoft sign-in sends visitors back to `/api/auth/microsoft/callback` with a longer one, so while that rule blocks, no Microsoft sign-in can finish. A list you set replaces the default, so keep both in it. | `waf_core_rules_to_count` (default `["SizeRestrictions_BODY", "SizeRestrictions_QUERYSTRING"]`) |
 
 Other settings:
 
@@ -447,6 +506,216 @@ Before you deploy:
 
 Terraform's own tests check these settings, but they have not yet been tried on a real deployment.
 
+### Limiting and watching AI use
+
+**Only the models in `config.json`, only from the deployment.** The containers' task role may call only the Amazon Bedrock models `config.json` offers: the `aws_bedrock` entries of `supported_llms`, `supported_embedding_models` and `supported_rerank_models`. A changed setting or a script running as the role can't call any other model, so it can't run up a bill on a pricier one. To use another Bedrock model, add it to `config.json` and deploy. Every model in `supported_llms` can be chosen per group in Group Settings > LLMs, so the role may call each of them: list only the models you're willing to pay for. A `config.json` with no Bedrock model gives the role no Bedrock permission at all.
+
+The role is also limited in where it works:
+
+- **Only from the deployment's own address.** Every container reaches AWS through the NAT gateway, which has one fixed public address. The role may call Bedrock only from that address, so a copy of its credentials used anywhere else is refused.
+- **Only in the regions the app calls.** Chat and embedding models are allowed in the deployment's region, and a rerank model in its `region`. A cross-region inference profile, such as `us.amazon.nova-2-lite-v1:0`, is allowed in the deployment's region. Its base model is allowed in every region the profile may send a request to, but only for requests that came through the profile. So nobody can call a model directly in a region the alarms below don't watch.
+
+**Email alerts on Bedrock use.** Set the addresses and, for each model, a level for a rolling hour:
+
+```hcl
+alert_emails = ["ops@example.org"]
+
+bedrock_alarms = {
+  "us.amazon.nova-2-lite-v1:0"   = { input_tokens_per_hour = 2000000, output_tokens_per_hour = 300000 }
+  "amazon.titan-embed-text-v2:0" = { input_tokens_per_hour = 50000000 }
+  "amazon.rerank-v1:0"           = { region = "us-west-2", invocations_per_hour = 5000 }
+}
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `alert_emails` | `[]` | Addresses subscribed to an SNS topic named `<name>-alerts`, made in the deployment's region and in any other region an alarm watches. Each address must confirm AWS's email for each topic within 48 hours, or no alert reaches it: see [Confirming the alert emails](#confirming-the-alert-emails). The same addresses get the database alarms (see [Database size, settings and alerts](#database-size-settings-and-alerts)). |
+| `bedrock_alarms` | `{}` | One CloudWatch alarm per model and level: `input_tokens_per_hour`, `output_tokens_per_hour` and `invocations_per_hour` (requests). Set at least one. `region` is where the model is called, when that isn't the deployment's region; rerank models are offered in only some regions. Needs `alert_emails`. |
+
+- **The key is the `ModelId` CloudWatch records.** A call through an inference profile is recorded under the profile's ID. List the IDs your deployment has used with `aws cloudwatch list-metrics --namespace AWS/Bedrock --region <region>`.
+- **Base the levels on normal use.** Look at each model's busiest hour over a couple of weeks (CloudWatch, `AWS/Bedrock`, the `Sum` of each metric per hour) and set the level well above it, for example three times. Pipeline runs embed and summarise whole documents, so their hours are the busiest.
+- **How fast it reacts.** CloudWatch checks each alarm every minute against the hour just past, so an email follows within minutes of a level being passed. Hours with no use count as normal.
+- **Who used it.** The alarm says which model. The admin **LLM Usage** tab shows which users, groups and pipeline documents used it.
+- **Cost.** Each alarm is a standard-resolution CloudWatch alarm on one metric ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)); email notifications are charged by Amazon SNS ([SNS pricing](https://aws.amazon.com/sns/pricing/)).
+
+**A daily AI limit.** `AI_DAILY_COST_LIMIT_USD` caps what the AI features may cost in one UTC day (see [Daily AI limit](system-monitoring.md#daily-ai-limit)). Set it with the containers' other settings:
+
+```hcl
+extra_environment = {
+  AI_DAILY_COST_LIMIT_USD = "25"
+}
+```
+
+With it set, the api and mcp containers refuse to start while config.json uses a model that has no price in `ui/backend/utils/llm_costs.py`; the error names the models.
+
+With `alert_emails` set as well, the template watches the api and mcp logs for the line the limit writes when it is reached (`AI daily limit reached`) and emails the addresses once. The Bedrock alarms above are the ones that also cover pipeline runs, which the daily limit doesn't count.
+
+#### The Bedrock call log
+
+`bedrock_call_log` (on by default) turns on Amazon Bedrock's model invocation logging in each region the app calls Bedrock in. Every InvokeModel and Converse call, by any caller in the account, gets a record in the CloudWatch log group `/aws/bedrock/<name>/model-invocations` of that region. Each record holds who made the call (the role and its session, or the user), the model or inference profile, and the input and output token counts ([AWS: model invocation logging](https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html)). The text of prompts and answers, images, embeddings and video are left out, so your documents and questions stay out of the log.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `bedrock_call_log` | `true` | Turns the call log on in each region the app calls Bedrock in. `false` turns it off. |
+| `bedrock_call_log_retention_days` | `365` | Days to keep it, one of the values CloudWatch Logs offers. |
+
+- **One per account.** Bedrock keeps one logging setting per account and region, so in an account that several deployments share, turn it on in only one.
+- **Find who used a model.** Use CloudWatch Logs Insights on the log group, for example to total each caller's tokens today:
+
+  ```text
+  fields identity.arn, modelId, input.inputTokenCount, output.outputTokenCount
+  | stats sum(input.inputTokenCount) as input, sum(output.outputTokenCount) as output by identity.arn, modelId
+  ```
+
+- **CloudTrail also records each call** with the caller and the address it came from, in the region it was made from, but not its tokens.
+- **Cost.** CloudWatch Logs charges for each GB stored and kept ([pricing](https://aws.amazon.com/cloudwatch/pricing/)). Records without text are small.
+
+#### A daily hard stop
+
+The daily AI limit pauses the app's own AI features, and the alarms send email. Neither stops a pipeline run that has gone wrong, or someone else in the account using a stolen key. The daily hard stop does: it blocks any caller that spends more than its own cap on Amazon Bedrock in one UTC day. It is off unless you set it:
+
+```hcl
+alert_emails     = ["ops@example.org"]
+bedrock_call_log = true
+
+bedrock_daily_stop = {
+  evidence_lab_limit_usd = 100  # the app's own role, per UTC day
+  other_caller_limit_usd = 20   # each other IAM role or user, per UTC day
+}
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `bedrock_daily_stop` | `null` (off) | Turns the stop on. `evidence_lab_limit_usd` is the cap for the containers' task role, `<name>-ecs-task`, which is the site and its pipeline runs, all users together. `other_caller_limit_usd` is the cap for every other IAM role or user in the account, such as a person's sign-in or a script with its own role. Both are US dollars per UTC day, above 0. |
+| `bedrock_daily_stop.check_every_minutes` | `1` | How often the stop checks, from 1 to 60 minutes. |
+
+It needs three other things, and the plan stops with a message if one is missing:
+
+- **`bedrock_call_log` on**, which is how it finds out who spent what.
+- **At least one address in `alert_emails`**, so someone hears about a block.
+- **A price for every Amazon Bedrock model in `config.json`**: `price_per_million` with `input` and `output` for chat models, `price_per_million` with `input` for embedding models, and `price_per_thousand_calls` for rerank models, all in US dollars. A `config.json` without any Bedrock model is refused too, because there would be nothing to watch.
+
+How it works:
+
+- **Counting.** A small Lambda function, `<name>-bedrock-daily-stop`, runs on a schedule. It adds up the day's use of every Bedrock model in `config.json`, from every caller, using the `AWS/Bedrock` CloudWatch metrics and the prices in `config.json`.
+- **Finding who.** Once the day's total passes the smaller of the two caps, it also reads the call log with CloudWatch Logs Insights to find what each role or user used today. Until then no caller can be past its cap, so the log isn't read.
+- **Blocking.** It attaches the policy `<name>-bedrock-stopped` to the role or user of each caller past its own cap, and to no one else. A caller under its cap is never blocked, whatever the day's total. The policy denies only model calls, so a blocked role can still deploy and use the console. AWS applies it within minutes, also to credentials already handed out. The function has permission to attach that one policy and no other.
+- **How fast.** A caller is blocked at the first check after it passes its cap, once its calls have reached the call log. AWS doesn't say how long that takes, so a caller can spend a few minutes' worth more than its cap.
+- **The email.** `alert_emails` gets the name of each caller it blocked, what that caller used today, its cap, and the command that removes the block.
+- **If the stop itself breaks,** two alarms email `alert_emails`: one when a run fails, and one when no run has happened for an hour.
+- **If the app's own role is blocked,** all its AI features stop until the block is removed. Search stops too if your embedding model is on Bedrock, because each query is embedded first.
+
+**Removing a block.** A block stays until someone removes it. A deploy doesn't remove it, so a redeploy can't undo it by accident.
+
+1. Find out why the caller spent so much. The email names it. Admin > LLM Usage shows the site's own calls, and the call log shows every caller. If it isn't normal use, stop the cause first, for example a script stuck in a loop, or credentials that leaked (replace them).
+2. Make room under that caller's cap, or it is blocked again at the next check. Either wait for 00:00 UTC, when every caller's count starts again, or raise its cap and deploy.
+3. Detach the policy named in the email. In AWS CloudShell, in the deployment's account:
+
+   ```bash
+   policy="arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):policy/<name>-bedrock-stopped"
+   # Who is blocked:
+   aws iam list-entities-for-policy --policy-arn "$policy" --query '{roles: PolicyRoles[].RoleName, users: PolicyUsers[].UserName}'
+   # Remove the block from one role, or one user:
+   aws iam detach-role-policy --role-name <role> --policy-arn "$policy"
+   aws iam detach-user-policy --user-name <user> --policy-arn "$policy"
+   ```
+
+Before turning the stop off or removing the deployment, remove every block: AWS won't delete the policy while it is attached to a role or user.
+
+What it can't do:
+
+- **Some callers can't be blocked this way:** the account's root user, federated users, and callers from other AWS accounts. When one of them passes the other-caller cap, every run fails and the "Bedrock daily stop failed" alarm emails. The function's log group, `/aws/lambda/<name>-bedrock-daily-stop`, says which caller it was. Stop them by hand.
+- **Models not in `config.json` count as $0.** The stop only has prices for the models `config.json` lists. The app's own role can't call any other model, but another caller can, and the stop doesn't see that spending.
+- **Only an organisation rule stops the whole account.** If your account belongs to an AWS Organization, a service control policy (SCP) set by the organisation's administrators is the only way to stop every caller, the root user included.
+
+**Cost.** Small next to the spending it guards:
+
+- **The schedule and the function** usually fit in AWS's free allowances, even running every minute: about 43,000 runs a month, against 14 million free scheduled runs and 1 million free function requests a month ([Lambda pricing](https://aws.amazon.com/lambda/pricing/), [EventBridge pricing](https://aws.amazon.com/eventbridge/pricing/)).
+- **Reading the metrics** costs a little per metric read: each run reads two metrics per chat model and one per embedding or rerank model ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)). A larger `check_every_minutes` reads less often.
+- **Reading the call log** with Logs Insights is charged per GB scanned, and only happens on days past the smaller cap.
+
+#### Confirming the alert emails
+
+AWS delivers alerts only to an address that has confirmed it wants them. Terraform subscribes each address in `alert_emails` but can't confirm it: AWS sends the confirmation link only to that mailbox, so nobody can sign a mailbox up without its owner's agreement. After a deploy that adds or changes an address, the owner of that mailbox:
+
+1. **Within 48 hours**, opens the email from AWS Notifications titled *AWS Notification - Subscription Confirmation*, for the topic `<name>-alerts`. If it isn't in the inbox, check junk and any email quarantine.
+2. Clicks **Confirm subscription** in the email, then **Confirm subscription** on the page that opens.
+3. Checks it with the AWS CLI (or AWS CloudShell) in the deployment's account. Each address should show a full subscription ARN; `PendingConfirmation` means it isn't confirmed yet:
+
+   ```bash
+   aws sns list-subscriptions-by-topic --region <region> --topic-arn "arn:aws:sns:<region>:$(aws sts get-caller-identity --query Account --output text):<name>-alerts" --query 'Subscriptions[].[Endpoint,SubscriptionArn]' --output table
+   ```
+
+4. Sends a test alert, which should arrive within a few minutes. The alarm goes back to OK by itself at its next check. With a daily AI limit set:
+
+   ```bash
+   aws cloudwatch set-alarm-state --region <region> --alarm-name "<name> AI daily limit reached" --state-value ALARM --state-reason "Test of the alert email"
+   ```
+
+   Without one, use the alarm `<name> database low on memory`, which every deployment with `alert_emails` has.
+
+- **Each region is one more email.** An alarm in another region (`region` in `bedrock_alarms`) gets a topic of its own there, and each address confirms that one too.
+- **Missed the 48 hours?** AWS deletes an unconfirmed subscription; the next deploy subscribes the address again and a new email arrives.
+- **Don't use the unsubscribe link** at the bottom of an alert email. It removes the address (after one more click on the page it opens) until the next deploy subscribes it again, which then needs confirming again. With a group mailbox, anyone in the group can do this.
+
+### Security logs
+
+Set `security_logs = true` to keep records of who reached the site and what the network and database did. They help you look into an attack or a misuse after the event. The setting is off by default, so a test deployment pays nothing for it.
+
+When it is on, the template sends these logs to storage it creates:
+
+| Log | What it records | Where it goes |
+|---|---|---|
+| Load balancer access logs | One line per request: when, from which address, which path, the response code and how long it took | The S3 bucket `<name>-security-logs-…`, under `alb/` |
+| VPC flow logs | One record per network connection in and out of the VPC (the deployment's private network): the addresses, ports and bytes, and whether it was accepted or rejected | The same bucket, under `vpc-flow-logs/` |
+| CloudFront access logs (only with `cloudfront_enabled`) | One line per request CloudFront served. Cookies are left out. | The same bucket, under `cloudfront/` |
+| AWS WAF logs (only with `cloudfront_enabled`) | One record per request the firewall checked, with the rule that matched and what it did. The `cookie`, `authorization` and `x-api-key` headers are left out, so sign-in tokens and API keys never reach the log. | A second S3 bucket in us-east-1, `aws-waf-logs-<name>-…`. WAF needs its bucket's name to start with `aws-waf-logs-`. |
+| Postgres log | The database's own log: connections, errors and warnings | The CloudWatch log group `/aws/rds/instance/<name>/postgresql` |
+
+| Setting | Default | What it does |
+|---|---|---|
+| `security_logs` | `false` | Turns all of these logs on. `false` creates none of them. |
+| `security_log_retention_days` | `90` | Days to keep the logs. The buckets delete older files, and the log group deletes older records. It must be one of the values CloudWatch Logs offers, such as 30, 90, 180 or 365. |
+
+Both buckets block public access, encrypt what they store with S3-managed keys, and refuse any request that does not use HTTPS. Removing the deployment deletes the buckets and the logs in them.
+
+CloudFront's access logs use its older "standard (legacy)" logging, which cannot write to a bucket in a region you have to opt in to, such as Africa (Cape Town). With `cloudfront_enabled` and `security_logs` both on, deploy in a region that is on by default ([AWS: CloudFront standard logging](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/standard-logging-legacy-s3.html)).
+
+**Costs.** What you pay depends on how much each log holds, and the prices differ by region, so check AWS's pages for yours:
+
+- **S3 storage** for every log in the buckets ([S3 pricing](https://aws.amazon.com/s3/pricing/)). The retention limits how much builds up.
+- **Delivery of AWS WAF and VPC flow logs to S3**, charged per GB as "vended logs" ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)).
+- **Load balancer and CloudFront access logs** have no delivery charge, only the S3 storage.
+- **The Postgres log in CloudWatch**, charged per GB taken in and per GB stored each month ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)).
+
+These logs haven't been measured on a real deployment yet, so this page gives no monthly figure.
+
+Terraform's own tests check these settings, but they have not yet been tried on a real deployment.
+
+### Keeping Terraform's state in S3
+
+Terraform records what it created in a state file. By default this file is `deploy/aws/terraform.tfstate` on the computer that ran the deploy. The state holds every key and password Terraform generates, in plain text. A test deployment made from your own computer can keep this local file.
+
+For a production deployment, keep the state in an S3 bucket instead. The bucket keeps the keys off laptops, and it gives a team or a deploy pipeline one shared copy. Terraform locks that copy while it works, so two deploys cannot change it at once. Locking needs Terraform 1.10 or later.
+
+1. Create the bucket. Pick a name nobody else will have, because bucket names are global across AWS:
+
+   ```bash
+   deploy/aws/scripts/create-state-bucket.sh <bucket-name> <region>
+   ```
+
+   The script uses your AWS credentials and prints the account it is using. It creates the bucket if it does not exist. It then blocks all public access, turns on versioning so earlier states can be recovered, turns on default encryption, and refuses any request that does not use HTTPS. You can run it again safely.
+2. Save the `terraform { backend "s3" { ... } }` block the script prints as `deploy/aws/backend.tf`. Git ignores this file, because it names your private bucket.
+3. If the deployment already exists, move its local state into the bucket:
+
+   ```bash
+   terraform -chdir=deploy/aws init -migrate-state
+   ```
+
+   Terraform asks before it copies the state. Once the copy is in the bucket, delete the local `terraform.tfstate` and `terraform.tfstate.backup` files, because they still hold the keys.
+
+`deploy.sh` and `teardown.sh` work the same way with the backend file in place.
+
 ### Upgrading
 
 1. Check out the new release of the code.
@@ -454,6 +723,27 @@ Terraform's own tests check these settings, but they have not yet been tried on 
 3. Run `deploy/aws/scripts/deploy.sh` again, with `--demo 2` if the deployment is the demo.
 
 The script applies any changes, rebuilds the web app image, runs the migrations and then replaces the services' tasks.
+
+The first deploy of a release that gives the database its own parameter group needs one database restart afterwards: see [Database size, settings and alerts](#database-size-settings-and-alerts). A database with less than 2 GB of memory needs a bigger `db_instance_class` in `terraform.tfvars`, such as `db.t4g.small`, because the template refuses the smaller ones. The deploy then resizes the database, which takes it offline for a while. Afterwards, check the parameter group as described there, and restart once more if it still shows `pending-reboot`.
+
+#### Upgrading to the release with Redis passwords, split firewall rules and the Qdrant key secret
+
+The first deploy of this release changes these things on an existing deployment. Nothing is deleted or recreated except firewall rules.
+
+- **Qdrant's instance is stopped and started once**, not replaced, so its index stays on its disk. Search is unavailable for a few minutes while it restarts. The deploy gives the instance a role that may read Qdrant's key from the new `<name>/qdrant` secret, and replaces its start-up script with one that reads the key there instead of holding it. If the script cannot read the key, the Qdrant that was running keeps running, and the reason is in `/var/log/cloud-init-output.log` on the instance.
+- **Redis gets a password in place.** AWS adds it without a restart and, for now, still accepts connections without it. The containers start using it when the deploy replaces their tasks. Once the deploy has finished, make the password required with one command (it takes a few minutes, and the site keeps working):
+
+  ```bash
+  out() { terraform -chdir=deploy/aws output -raw "$1"; }
+  aws elasticache modify-replication-group --region "$(out region)" \
+      --replication-group-id "$(out redis_replication_group_id)" \
+      --auth-token "$(out redis_auth_token)" \
+      --auth-token-update-strategy SET --apply-immediately
+  ```
+
+  A new deployment requires the password from the start and needs no command.
+- **The containers move into separate firewall groups** (ui, embedding, and the existing `<name>-tasks` group for the api, mcp and one-off tasks), and the rule that let every container reach every port of every other one is removed. ECS replaces the tasks to move them. While that happens the site can fail for a minute or two, until the new ui tasks are running.
+- **The web app image registry stops accepting a tag twice** and starts checking pushed images for known vulnerabilities. The image the site runs now keeps its `latest` tag; the deploy pushes the new build under a tag of its own and moves the ui service to it. Run `deploy.sh` for this upgrade, not `terraform apply` alone, so that a new image is built.
 
 ## Example: Azure
 
@@ -791,7 +1081,7 @@ Each example serves the site at an address the cloud gives it. Of the three temp
 
 | Cloud | Address without a domain | Your own domain |
 |---|---|---|
-| AWS | `http://<load balancer>.<region>.elb.amazonaws.com`, over plain HTTP. With `cloudfront_enabled`, `https://<id>.cloudfront.net`. | Set `domain_name` and `route53_zone_id` in `terraform.tfvars`. The domain must be in a Route 53 hosted zone in the same account. The template then requests an ACM certificate, proves you own the domain with a Route 53 record, serves HTTPS on the load balancer, redirects HTTP to HTTPS, and points the domain at the load balancer. With `cloudfront_enabled`, the certificate is in us-east-1 and the domain points at CloudFront instead. Terraform's own tests check these settings, but they have not yet been tried on a real deployment. |
+| AWS | `http://<load balancer>.<region>.elb.amazonaws.com`, over plain HTTP. With `cloudfront_enabled`, `https://<id>.cloudfront.net`. | Set `domain_name` and `route53_zone_id` in `terraform.tfvars`. The domain must be in a Route 53 hosted zone in the same account. The template then requests an ACM certificate, proves you own the domain with a Route 53 record, serves HTTPS on the load balancer, redirects HTTP to HTTPS, and points the domain at the load balancer. With `cloudfront_enabled`, the certificate is in us-east-1 and the domain points at CloudFront instead. If the domain's DNS is elsewhere, see [A domain whose DNS is not in Route 53](#a-domain-whose-dns-is-not-in-route-53). Terraform's own tests check these settings, but they have not yet been tried on a real deployment. |
 | Azure | `https://ui.<environment domain>`, over HTTPS with a certificate Container Apps manages | Not set up by the template |
 | Google Cloud | `https://<name>-web-<project number>.<region>.run.app`, over HTTPS from Cloud Run | Not set up by the template |
 
@@ -814,8 +1104,20 @@ So adding a domain by hand in the cloud's console is not enough: these settings 
 - **Use a domain or CloudFront for anything beyond a test on AWS.** With neither, the site is plain HTTP, so passwords, sign-in cookies and any API key in the page cross the internet unencrypted.
 - **Use a domain for a long-lived site on any cloud.** The Azure and Google Cloud addresses are HTTPS already, but they are long, and they change if you deploy again under another name, environment or project. Links people have saved and MCP clients set up with the old address then stop working.
 - **Use a subdomain**, such as `evidencelab.example.org`, rather than the bare domain. Azure needs only a CNAME record for a subdomain, but an A record for the bare domain.
-- **Keep the domain's DNS in the same cloud** (Route 53, Azure DNS or Cloud DNS), so Terraform can create the records itself, as the AWS template does. With DNS elsewhere, you add the records by hand and the deploy waits until they exist.
+- **Keep the domain's DNS in the same cloud** (Route 53, Azure DNS or Cloud DNS), so Terraform can create the records itself, as the AWS template does. With DNS elsewhere, you add the records by hand, as below.
 - **Try a new domain on a test deployment first**, since the certificate is only issued once the DNS records are in place.
+
+### A domain whose DNS is not in Route 53
+
+On AWS, a domain whose DNS is somewhere else, such as Google Cloud DNS or your organisation's DNS, takes two applies, with records added by hand in between:
+
+1. Set `domain_name` and leave `route53_zone_id` empty. Apply. The template requests the certificate only, and the site stays on its current address.
+2. Add each record in the `certificate_validation_records` output (`terraform output certificate_validation_records`) to the domain's DNS. They are CNAME records. Leave them there: ACM renews the certificate with them.
+3. Wait until `certificate_status` (after `terraform apply -refresh-only`) or the ACM console shows the certificate as Issued, usually minutes after the records resolve.
+4. Set `domain_certificate_validated = true` and run the deploy again. CloudFront, or the load balancer, now serves the domain, and the site address changes to it, so register `https://<domain>/api` with Google and Microsoft sign-in before this step if you use them.
+5. Point the domain at the site with the record in the `domain_dns_record` output, a CNAME to CloudFront or the load balancer.
+
+A CNAME cannot be the bare domain at the top of a DNS zone. For that name, move the zone to Route 53 and set `route53_zone_id`.
 
 To add a domain to the Azure or Google Cloud template, follow the cloud's own guidance:
 

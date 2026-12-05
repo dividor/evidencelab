@@ -1,9 +1,11 @@
+import type { Mock, Mocked } from 'vitest';
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import axios from 'axios';
+import { autoSignInPaused, pickAccountNextTime } from '../../utils/oauthSignIn';
 
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
 import LoginModal from './LoginModal';
 import { AuthContext } from '../../hooks/useAuth';
@@ -14,15 +16,15 @@ const mockAuthValue = (overrides: Partial<AuthContextValue> = {}): AuthContextVa
   token: null,
   isLoading: false,
   isAuthenticated: false,
-  login: jest.fn(),
-  register: jest.fn(),
-  logout: jest.fn(),
-  refreshUser: jest.fn(),
+  login: vi.fn(),
+  register: vi.fn(),
+  logout: vi.fn(),
+  refreshUser: vi.fn(),
   sessionExpired: false,
   verificationMessage: null,
-  clearVerificationMessage: jest.fn(),
+  clearVerificationMessage: vi.fn(),
   resetPasswordToken: null,
-  clearResetPasswordToken: jest.fn(),
+  clearResetPasswordToken: vi.fn(),
   ...overrides,
 });
 
@@ -62,14 +64,23 @@ const renderModal = (
 ) =>
   render(
     <AuthContext.Provider value={authValue || mockAuthValue()}>
-      <LoginModal onClose={props?.onClose || jest.fn()} {...props} />
+      <LoginModal onClose={props?.onClose || vi.fn()} {...props} />
     </AuthContext.Provider>
   );
+
+const BUTTON_LOGIN_TAB = 'button.login-tab';
+const FORGOT_LINK_TEXT = 'Forgot password?';
+const SEND_RESET_LINK = 'Send Reset Link';
+const TEST_TOKEN_ABC = 'test-token-abc';
+const NEW_FIELD_LABEL = 'New Password';
+const CONFIRM_FIELD_LABEL = 'Confirm Password';
+const RESET_BUTTON_LABEL = 'Reset Password';
+const YOUR_SESSION_HAS_EXPIRED_PLEASE = 'Your session has expired. Please sign in again to continue.';
 
 describe('LoginModal', () => {
   it('renders with Sign In tab active by default', () => {
     renderModal();
-    const signInTab = screen.getByText('Sign In', { selector: 'button.login-tab' });
+    const signInTab = screen.getByText('Sign In', { selector: BUTTON_LOGIN_TAB });
     expect(signInTab).toHaveClass('login-tab-active');
   });
 
@@ -119,7 +130,7 @@ describe('LoginModal', () => {
     expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
     expect(
-      screen.queryByText('Register', { selector: 'button.login-tab' }),
+      screen.queryByText('Register', { selector: BUTTON_LOGIN_TAB }),
     ).not.toBeInTheDocument();
     // "or" divider is also hidden when no email form follows
     expect(screen.queryByText('or')).not.toBeInTheDocument();
@@ -129,16 +140,16 @@ describe('LoginModal', () => {
     renderModal();
     await waitForSignInOptions();
     fireEvent.click(screen.getByText('Register'));
-    const registerTab = screen.getByText('Register', { selector: 'button.login-tab' });
+    const registerTab = screen.getByText('Register', { selector: BUTTON_LOGIN_TAB });
     expect(registerTab).toHaveClass('login-tab-active');
     expect(screen.getByText('Create Account')).toBeInTheDocument();
   });
 
   it('calls onClose when overlay is clicked', () => {
-    const onClose = jest.fn();
+    const onClose = vi.fn();
     renderModal(undefined, { onClose });
     fireEvent.click(
-      screen.getByText('Sign In', { selector: 'button.login-tab' }).closest('.modal-overlay')!,
+      screen.getByText('Sign In', { selector: BUTTON_LOGIN_TAB }).closest('.modal-overlay')!,
     );
     // The overlay click triggers onClose, but stopPropagation on modal-content prevents it
     // when clicking inside. We click the overlay itself.
@@ -153,37 +164,37 @@ describe('LoginModal — Forgot password', () => {
   it('shows "Forgot password?" link in login mode', async () => {
     renderModal();
     await waitForSignInOptions();
-    expect(screen.getByText('Forgot password?')).toBeInTheDocument();
+    expect(screen.getByText(FORGOT_LINK_TEXT)).toBeInTheDocument();
   });
 
   it('does not show "Forgot password?" link in register mode', async () => {
     renderModal();
     await waitForSignInOptions();
     fireEvent.click(screen.getByText('Register'));
-    expect(screen.queryByText('Forgot password?')).not.toBeInTheDocument();
+    expect(screen.queryByText(FORGOT_LINK_TEXT)).not.toBeInTheDocument();
   });
 
   it('switches to forgot mode when link is clicked', async () => {
     renderModal();
     await waitForSignInOptions();
-    fireEvent.click(screen.getByText('Forgot password?'));
+    fireEvent.click(screen.getByText(FORGOT_LINK_TEXT));
     expect(
       screen.getByText(/Enter your email address and we'll send you a link/),
     ).toBeInTheDocument();
-    expect(screen.getByText('Send Reset Link')).toBeInTheDocument();
+    expect(screen.getByText(SEND_RESET_LINK)).toBeInTheDocument();
   });
 
   it('shows email field in forgot mode', async () => {
     renderModal();
     await waitForSignInOptions();
-    fireEvent.click(screen.getByText('Forgot password?'));
+    fireEvent.click(screen.getByText(FORGOT_LINK_TEXT));
     expect(screen.getByLabelText('Email')).toBeInTheDocument();
   });
 
   it('shows "Back to Sign In" link in forgot mode', async () => {
     renderModal();
     await waitForSignInOptions();
-    fireEvent.click(screen.getByText('Forgot password?'));
+    fireEvent.click(screen.getByText(FORGOT_LINK_TEXT));
     expect(screen.getByText('Back to Sign In')).toBeInTheDocument();
   });
 
@@ -191,16 +202,16 @@ describe('LoginModal — Forgot password', () => {
     renderModal();
     // Wait for auth-status fetch to complete so OAuth buttons would appear
     await screen.findByText(/Sign in with Google/);
-    fireEvent.click(screen.getByText('Forgot password?'));
+    fireEvent.click(screen.getByText(FORGOT_LINK_TEXT));
     fireEvent.click(screen.getByText('Back to Sign In'));
     expect(screen.getByText(/Sign in with Google/)).toBeInTheDocument();
-    expect(screen.getByText('Forgot password?')).toBeInTheDocument();
+    expect(screen.getByText(FORGOT_LINK_TEXT)).toBeInTheDocument();
   });
 
   it('hides OAuth buttons and password field in forgot mode', async () => {
     renderModal();
     await screen.findByText(/Sign in with Google/);
-    fireEvent.click(screen.getByText('Forgot password?'));
+    fireEvent.click(screen.getByText(FORGOT_LINK_TEXT));
     expect(screen.queryByText(/Sign in with Google/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
   });
@@ -209,11 +220,11 @@ describe('LoginModal — Forgot password', () => {
     mockedAxios.post.mockResolvedValueOnce({ data: {} });
     renderModal();
     await waitForSignInOptions();
-    fireEvent.click(screen.getByText('Forgot password?'));
+    fireEvent.click(screen.getByText(FORGOT_LINK_TEXT));
 
     const emailInput = screen.getByLabelText('Email');
     fireEvent.change(emailInput, { target: { value: 'test@example.com' } });
-    fireEvent.click(screen.getByText('Send Reset Link'));
+    fireEvent.click(screen.getByText(SEND_RESET_LINK));
 
     await waitFor(() => {
       expect(screen.getByText(/If an account exists for that email/)).toBeInTheDocument();
@@ -228,11 +239,11 @@ describe('LoginModal — Forgot password', () => {
     mockedAxios.post.mockRejectedValueOnce(new Error('Network error'));
     renderModal();
     await waitForSignInOptions();
-    fireEvent.click(screen.getByText('Forgot password?'));
+    fireEvent.click(screen.getByText(FORGOT_LINK_TEXT));
 
     const emailInput = screen.getByLabelText('Email');
     fireEvent.change(emailInput, { target: { value: 'nonexistent@example.com' } });
-    fireEvent.click(screen.getByText('Send Reset Link'));
+    fireEvent.click(screen.getByText(SEND_RESET_LINK));
 
     await waitFor(() => {
       expect(screen.getByText(/If an account exists for that email/)).toBeInTheDocument();
@@ -246,29 +257,55 @@ describe('LoginModal — Forgot password', () => {
 
 describe('LoginModal — Reset password', () => {
   it('opens in reset mode when resetToken is provided', () => {
-    renderModal(undefined, { resetToken: 'test-token-abc' });
+    renderModal(undefined, { resetToken: TEST_TOKEN_ABC });
     expect(screen.getByText('Choose a new password for your account.')).toBeInTheDocument();
-    expect(screen.getByLabelText('New Password')).toBeInTheDocument();
-    expect(screen.getByLabelText('Confirm Password')).toBeInTheDocument();
-    expect(screen.getByText('Reset Password')).toBeInTheDocument();
+    expect(screen.getByLabelText(NEW_FIELD_LABEL)).toBeInTheDocument();
+    expect(screen.getByLabelText(CONFIRM_FIELD_LABEL)).toBeInTheDocument();
+    expect(screen.getByText(RESET_BUTTON_LABEL)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Microsoft only', { email_login_disabled: true, google_oauth_enabled: false }],
+    ['both providers', { email_login_disabled: true }],
+  ])(
+    'offers the ways to sign in, not a reset form, when email login is off (%s)',
+    async (_label, statusOverrides) => {
+      mockAuthStatusResponse(statusOverrides);
+      renderModal(undefined, { resetToken: TEST_TOKEN_ABC });
+
+      expect(await screen.findByText(/Password reset is not available/)).toBeInTheDocument();
+      expect(screen.getByText(/Sign in with Microsoft/)).toBeInTheDocument();
+      expect(screen.queryByLabelText(NEW_FIELD_LABEL)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
+      expect(mockedAxios.post).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps the reset form when email login is on', async () => {
+    renderModal(undefined, { resetToken: TEST_TOKEN_ABC });
+
+    await waitFor(() => expect(mockedAxios.get).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.getByLabelText(NEW_FIELD_LABEL)).toBeInTheDocument();
+    expect(screen.queryByText(/Password reset is not available/)).not.toBeInTheDocument();
   });
 
   it('does not show OAuth buttons or email field in reset mode', () => {
-    renderModal(undefined, { resetToken: 'test-token-abc' });
+    renderModal(undefined, { resetToken: TEST_TOKEN_ABC });
     expect(screen.queryByText(/Sign in with Google/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
   });
 
   it('shows error when passwords do not match', async () => {
-    renderModal(undefined, { resetToken: 'test-token-abc' });
+    renderModal(undefined, { resetToken: TEST_TOKEN_ABC });
 
-    fireEvent.change(screen.getByLabelText('New Password'), {
+    fireEvent.change(screen.getByLabelText(NEW_FIELD_LABEL), {
       target: { value: 'newpassword123' },
     });
-    fireEvent.change(screen.getByLabelText('Confirm Password'), {
+    fireEvent.change(screen.getByLabelText(CONFIRM_FIELD_LABEL), {
       target: { value: 'different456' },
     });
-    fireEvent.click(screen.getByText('Reset Password'));
+    fireEvent.click(screen.getByText(RESET_BUTTON_LABEL));
 
     await waitFor(() => {
       expect(screen.getByText('Passwords do not match.')).toBeInTheDocument();
@@ -281,13 +318,13 @@ describe('LoginModal — Reset password', () => {
     mockedAxios.post.mockResolvedValueOnce({ data: {} });
     renderModal(undefined, { resetToken: 'valid-token-123' });
 
-    fireEvent.change(screen.getByLabelText('New Password'), {
+    fireEvent.change(screen.getByLabelText(NEW_FIELD_LABEL), {
       target: { value: 'newpassword123' },
     });
-    fireEvent.change(screen.getByLabelText('Confirm Password'), {
+    fireEvent.change(screen.getByLabelText(CONFIRM_FIELD_LABEL), {
       target: { value: 'newpassword123' },
     });
-    fireEvent.click(screen.getByText('Reset Password'));
+    fireEvent.click(screen.getByText(RESET_BUTTON_LABEL));
 
     await waitFor(() => {
       expect(
@@ -306,13 +343,13 @@ describe('LoginModal — Reset password', () => {
     });
     renderModal(undefined, { resetToken: 'expired-token' });
 
-    fireEvent.change(screen.getByLabelText('New Password'), {
+    fireEvent.change(screen.getByLabelText(NEW_FIELD_LABEL), {
       target: { value: 'newpassword123' },
     });
-    fireEvent.change(screen.getByLabelText('Confirm Password'), {
+    fireEvent.change(screen.getByLabelText(CONFIRM_FIELD_LABEL), {
       target: { value: 'newpassword123' },
     });
-    fireEvent.click(screen.getByText('Reset Password'));
+    fireEvent.click(screen.getByText(RESET_BUTTON_LABEL));
 
     await waitFor(() => {
       expect(
@@ -327,13 +364,13 @@ describe('LoginModal — Reset password', () => {
     });
     renderModal(undefined, { resetToken: 'some-token' });
 
-    fireEvent.change(screen.getByLabelText('New Password'), {
+    fireEvent.change(screen.getByLabelText(NEW_FIELD_LABEL), {
       target: { value: 'newpassword123' },
     });
-    fireEvent.change(screen.getByLabelText('Confirm Password'), {
+    fireEvent.change(screen.getByLabelText(CONFIRM_FIELD_LABEL), {
       target: { value: 'newpassword123' },
     });
-    fireEvent.click(screen.getByText('Reset Password'));
+    fireEvent.click(screen.getByText(RESET_BUTTON_LABEL));
 
     await waitFor(() => {
       expect(screen.getByText('Some other error')).toBeInTheDocument();
@@ -341,8 +378,8 @@ describe('LoginModal — Reset password', () => {
   });
 
   it('can navigate to Sign In tab from reset mode', async () => {
-    renderModal(undefined, { resetToken: 'test-token-abc' });
-    fireEvent.click(screen.getByText('Sign In', { selector: 'button.login-tab' }));
+    renderModal(undefined, { resetToken: TEST_TOKEN_ABC });
+    fireEvent.click(screen.getByText('Sign In', { selector: BUTTON_LOGIN_TAB }));
     expect(await screen.findByText(/Sign in with Google/)).toBeInTheDocument();
     expect(screen.getByLabelText('Password')).toBeInTheDocument();
   });
@@ -356,14 +393,14 @@ describe('LoginModal — Session expired banner', () => {
   it('shows session expired info banner when sessionExpired is true', () => {
     renderModal(undefined, { sessionExpired: true });
     expect(
-      screen.getByText('Your session has expired. Please sign in again to continue.'),
+      screen.getByText(YOUR_SESSION_HAS_EXPIRED_PLEASE),
     ).toBeInTheDocument();
   });
 
   it('does not show session expired banner by default', () => {
     renderModal();
     expect(
-      screen.queryByText('Your session has expired. Please sign in again to continue.'),
+      screen.queryByText(YOUR_SESSION_HAS_EXPIRED_PLEASE),
     ).not.toBeInTheDocument();
   });
 
@@ -371,17 +408,17 @@ describe('LoginModal — Session expired banner', () => {
     renderModal(undefined, { sessionExpired: true });
     // Initially visible
     expect(
-      screen.getByText('Your session has expired. Please sign in again to continue.'),
+      screen.getByText(YOUR_SESSION_HAS_EXPIRED_PLEASE),
     ).toBeInTheDocument();
 
     // Trigger a login error
-    const loginMock = jest.fn().mockRejectedValue({
+    const loginMock = vi.fn().mockRejectedValue({
       response: { data: { detail: 'Invalid credentials' } },
     });
     const authValue = mockAuthValue({ login: loginMock });
     const { rerender } = render(
       <AuthContext.Provider value={authValue}>
-        <LoginModal onClose={jest.fn()} sessionExpired={true} />
+        <LoginModal onClose={vi.fn()} sessionExpired={true} />
       </AuthContext.Provider>,
     );
 
@@ -389,7 +426,7 @@ describe('LoginModal — Session expired banner', () => {
     // (the banner condition is: sessionExpired && !error && !displaySuccess)
     // We test the initial render condition here: banner IS shown when no error
     expect(
-      screen.getAllByText('Your session has expired. Please sign in again to continue.').length,
+      screen.getAllByText(YOUR_SESSION_HAS_EXPIRED_PLEASE).length,
     ).toBeGreaterThan(0);
   });
 
@@ -400,7 +437,7 @@ describe('LoginModal — Session expired banner', () => {
     renderModal(authValue, { sessionExpired: true });
     // The displaySuccess takes priority — session expired banner should be hidden
     expect(
-      screen.queryByText('Your session has expired. Please sign in again to continue.'),
+      screen.queryByText(YOUR_SESSION_HAS_EXPIRED_PLEASE),
     ).not.toBeInTheDocument();
     expect(
       screen.getByText('Your email has been verified!'),
@@ -410,7 +447,7 @@ describe('LoginModal — Session expired banner', () => {
   it('uses auth-info CSS class for styling', () => {
     renderModal(undefined, { sessionExpired: true });
     const banner = screen.getByText(
-      'Your session has expired. Please sign in again to continue.',
+      YOUR_SESSION_HAS_EXPIRED_PLEASE,
     );
     expect(banner).toHaveClass('auth-info');
   });
@@ -433,7 +470,7 @@ describe('LoginModal — only one way to sign in', () => {
   let assignedHref = '';
 
   const mockAuthorize = (ok: boolean, httpStatus: number, body: object) => {
-    global.fetch = jest.fn().mockResolvedValue({
+    global.fetch = vi.fn().mockResolvedValue({
       ok,
       status: httpStatus,
       json: () => Promise.resolve(body),
@@ -469,11 +506,12 @@ describe('LoginModal — only one way to sign in', () => {
     expect(container).toBeEmptyDOMElement();
     await waitFor(() => expect(assignedHref).toBe(MICROSOFT_PAGE));
     expect(container).toBeEmptyDOMElement();
-    const calledUrl = (global.fetch as jest.Mock).mock.calls[0][0] as string;
+    const calledUrl = (global.fetch as Mock).mock.calls[0][0] as string;
     expect(calledUrl).toContain('/auth/microsoft/authorize');
     expect(calledUrl).toContain('return_to=' + encodeURIComponent('/?q=resilience'));
+    expect(calledUrl).not.toContain('prompt=');
     // A trip that comes back still signed out must show the button, not go again.
-    expect(window.sessionStorage.length).toBe(1);
+    expect(autoSignInPaused()).toBe(true);
     expect(screen.queryByText(/Sign in with Microsoft/)).not.toBeInTheDocument();
   });
 
@@ -484,8 +522,47 @@ describe('LoginModal — only one way to sign in', () => {
 
     await waitFor(() => expect(assignedHref).toBe(GOOGLE_PAGE));
     expect(container).toBeEmptyDOMElement();
-    expect((global.fetch as jest.Mock).mock.calls[0][0]).toContain('/auth/google/authorize');
+    expect((global.fetch as Mock).mock.calls[0][0]).toContain('/auth/google/authorize');
   });
+
+  it.each([
+    ['Microsoft', 'microsoft', { google_oauth_enabled: false }, MICROSOFT_PAGE],
+    ['Google', 'google', { microsoft_oauth_enabled: false }, GOOGLE_PAGE],
+  ] as const)(
+    'asks %s for its account picker after a sign-out or timeout, then pauses',
+    async (_name, provider, providers, page) => {
+      mockAuthStatusResponse({ email_login_disabled: true, ...providers });
+      mockAuthorize(true, 200, { authorization_url: page });
+      pickAccountNextTime();
+      const { container } = renderModal(undefined, { autoSignIn: true, required: true });
+
+      await waitFor(() => expect(assignedHref).toBe(page));
+      expect(container).toBeEmptyDOMElement();
+      const calledUrl = (global.fetch as Mock).mock.calls[0][0] as string;
+      expect(calledUrl).toContain(`/auth/${provider}/authorize`);
+      expect(calledUrl).toContain('&prompt=select_account');
+      // Coming back still signed out shows the button, not another trip.
+      expect(autoSignInPaused()).toBe(true);
+    },
+  );
+
+  it.each([
+    ['email login is on too', { google_oauth_enabled: false }],
+    ['both providers are on', { email_login_disabled: true }],
+  ])(
+    'never goes by itself or asks for the picker after a sign-out when %s',
+    async (_label, statusOverrides) => {
+      mockAuthStatusResponse(statusOverrides);
+      pickAccountNextTime();
+      renderModal(undefined, { autoSignIn: true, required: true });
+
+      fireEvent.click(await screen.findByText(/Sign in with Microsoft/));
+
+      await waitFor(() => expect(assignedHref).toBe(MICROSOFT_PAGE));
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect((global.fetch as Mock).mock.calls[0][0]).not.toContain('prompt=');
+    },
+  );
 
   it('shows the button when the caller does not ask to go straight there', async () => {
     mockAuthStatusResponse({ email_login_disabled: true, google_oauth_enabled: false });
@@ -537,7 +614,7 @@ describe('LoginModal — only one way to sign in', () => {
 
   it('shows the button when Back from the provider restores the page', async () => {
     mockAuthStatusResponse({ email_login_disabled: true, google_oauth_enabled: false });
-    global.fetch = jest.fn(() => new Promise(() => {})) as unknown as typeof fetch;
+    global.fetch = vi.fn(() => new Promise(() => {})) as unknown as typeof fetch;
     const { container } = renderModal(undefined, { autoSignIn: true, required: true });
     await waitFor(() => expect(global.fetch).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
@@ -572,7 +649,7 @@ describe('LoginModal — only one way to sign in', () => {
     mockedAxios.get.mockImplementation(() => new Promise(() => {}));
     renderModal(undefined, { required: true, sessionExpired: true });
 
-    expect(screen.getByText('Sign In', { selector: 'button.login-tab' })).toBeInTheDocument();
+    expect(screen.getByText('Sign In', { selector: BUTTON_LOGIN_TAB })).toBeInTheDocument();
     expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
     expect(screen.queryByText(/Sign in with/)).not.toBeInTheDocument();
   });

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional, Sequence
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import Float, Numeric, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,8 +21,11 @@ from ui.backend.auth.schemas import (
     ActivitySummaryUpdateAnonymous,
 )
 from ui.backend.auth.users import current_superuser, optional_current_user
+from ui.backend.services.admin_audit import record_admin_change
+from ui.backend.services.highlight_usage import not_usage_only
 from ui.backend.utils.excel_text import append_text_row
 from ui.backend.utils.llm_costs import compute_cost
+from ui.backend.utils.llm_footprint import set_footprint
 
 logger = logging.getLogger(__name__)
 
@@ -270,6 +273,7 @@ async def log_activity(
             completion_tokens=body.completion_tokens,
             cost_usd=cost,
         )
+        set_footprint(activity, body.llm_model, body.completion_tokens)
         session.add(activity)
     await session.commit()
     await session.refresh(activity)
@@ -342,11 +346,12 @@ def _merge_filters_update(activity: UserActivity, body) -> None:
 
 
 def _apply_token_usage(activity: UserActivity, body) -> None:
-    """Persist optional LLM usage and cost fields from *body*.
+    """Persist optional LLM usage, cost and footprint fields from *body*.
 
     Server recomputes ``cost_usd`` from the token counts when a rate is
     configured (see ``_resolve_cost``) so a tampered client value can't
-    poison the admin spend view.
+    poison the admin spend view. The estimated footprint is recomputed from
+    the same totals and model.
     """
     if body.llm_model is not None:
         activity.llm_model = body.llm_model
@@ -366,6 +371,7 @@ def _apply_token_usage(activity: UserActivity, body) -> None:
             activity.prompt_tokens,
             activity.completion_tokens,
         )
+        set_footprint(activity, activity.llm_model, activity.completion_tokens)
 
 
 # ---------------------------------------------------------------------------
@@ -385,8 +391,10 @@ async def list_all_activity(
     session: AsyncSession = Depends(get_async_session),
 ):
     """List all user activity with pagination (superuser only)."""
-    base = select(UserActivity, User).outerjoin(
-        User, UserActivity.user_id == User.id  # type: ignore[arg-type]
+    base = (
+        select(UserActivity, User)
+        .outerjoin(User, UserActivity.user_id == User.id)
+        .where(not_usage_only())
     )
 
     if search:
@@ -446,15 +454,19 @@ async def _get_rated_search_ids(
 
 @router.get("/export", tags=["activity"])
 async def export_activity(
+    request: Request,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ):
     """Export all activity as XLSX (superuser only)."""
     import openpyxl
 
+    await record_admin_change("activity_exported", admin, request)
+
     stmt = (
         select(UserActivity, User)
         .outerjoin(User, UserActivity.user_id == User.id)
+        .where(not_usage_only())
         .order_by(UserActivity.created_at.desc())
     )
 

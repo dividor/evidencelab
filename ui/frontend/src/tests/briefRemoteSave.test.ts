@@ -1,6 +1,8 @@
+import type { Mock } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import type { RemoteBrief, SavedBrief } from '../components/brief/briefTypes';
+import * as citationsApiMock from '../components/brief/briefCitationsApi';
 import { useBrief } from '../components/brief/useBrief';
 
 /**
@@ -12,38 +14,39 @@ import { useBrief } from '../components/brief/useBrief';
  * of the row the save created, never before it exists.
  */
 
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
+  SEARCH_SEMANTIC_HIGHLIGHTS: false,
   API_KEY: undefined,
   USER_MODULE: true,
 }));
-jest.mock('../components/brief/briefCitationsApi', () =>
-  require('./helpers/fakeBriefCitations').fakeCitationsApi(),
+vi.mock('../components/brief/briefCitationsApi', async () =>
+  (await import('./helpers/fakeBriefCitations')).fakeCitationsApi(),
 );
-jest.mock('axios', () => ({
+vi.mock('axios', () => ({
   __esModule: true,
-  default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 
-const mockResearchSection = jest.fn();
-jest.mock('../utils/briefStream', () => ({
+const mockResearchSection = vi.fn();
+vi.mock('../utils/briefStream', async () => ({
   __esModule: true,
-  ...jest.requireActual('../utils/briefStream'),
+  ...(await vi.importActual('../utils/briefStream')),
   researchBriefSection: (...args: unknown[]) => mockResearchSection(...args),
 }));
 
-const mockCreateBrief = jest.fn();
-const mockUpdateBrief = jest.fn();
-const mockListMyBriefs = jest.fn();
-const mockGetBrief = jest.fn();
-jest.mock('../components/brief/briefCentralApi', () => ({
+const mockCreateBrief = vi.fn();
+const mockUpdateBrief = vi.fn();
+const mockListMyBriefs = vi.fn();
+const mockGetBrief = vi.fn();
+vi.mock('../components/brief/briefCentralApi', () => ({
   __esModule: true,
   createBrief: (...args: unknown[]) => mockCreateBrief(...args),
   updateBrief: (...args: unknown[]) => mockUpdateBrief(...args),
   listMyBriefs: (...args: unknown[]) => mockListMyBriefs(...args),
   getBrief: (...args: unknown[]) => mockGetBrief(...args),
-  deleteBriefRemote: jest.fn(),
+  deleteBriefRemote: vi.fn(),
 }));
 
 const SECTION_TEXT = 'School feeding raised enrolment in the districts it covered [1].';
@@ -78,7 +81,7 @@ const serverBrief = (content: SavedBrief): RemoteBrief => ({
 
 // The run the citation API last received: the server brief it was recorded
 // on and the section text as streamed.
-const citationsApi = () => jest.requireMock('../components/brief/briefCitationsApi');
+const citationsApi = () => citationsApiMock as unknown as { calls: Record<string, unknown[]> };
 const lastRecordedRun = (): { briefId: string; text: string } | undefined => {
   const calls = citationsApi().calls.recordRun as Array<[string, string, { content: string }]>;
   if (!calls.length) return undefined;
@@ -103,9 +106,9 @@ const researchFirstSection = async (hook: ReturnType<typeof renderRemoteBrief>) 
 
 describe('saving a researched section to the server', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     localStorage.clear();
-    (axios.post as jest.Mock).mockResolvedValue({ data: {} });
+    (axios.post as Mock).mockResolvedValue({ data: {} });
     mockListMyBriefs.mockResolvedValue([]);
     mockUpdateBrief.mockImplementation(async (_id: string, args: { content: SavedBrief }) =>
       serverBrief(args.content),
@@ -122,6 +125,7 @@ describe('saving a researched section to the server', () => {
     const hook = renderRemoteBrief();
     startBrief(hook);
     await waitFor(() => expect(mockCreateBrief).toHaveBeenCalledTimes(1));
+    expect(hook.result.current.currentBriefId).toBeNull();
 
     // The run waits for the row to exist: creation completes while the
     // research is still being recorded, never the other way round.
@@ -129,6 +133,7 @@ describe('saving a researched section to the server', () => {
     await researchFirstSection(hook);
 
     await waitFor(() => expect(lastRecordedRun()).toEqual({ briefId: 'srv-1', text: SECTION_TEXT }));
+    expect(hook.result.current.currentBriefId).toBe('srv-1');
   });
 
   test('a section finished while the saved-brief list refreshes is still saved', async () => {

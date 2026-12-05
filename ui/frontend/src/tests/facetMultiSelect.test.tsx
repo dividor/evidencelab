@@ -4,7 +4,7 @@ import FacetMultiSelect from '../components/admin/testing/FacetMultiSelect';
 
 describe('FacetMultiSelect', () => {
   test('renders selected values as chips and removes on click', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     render(
       <FacetMultiSelect
         options={['Kenya', 'Uganda']}
@@ -18,7 +18,7 @@ describe('FacetMultiSelect', () => {
   });
 
   test('filters options by the typed term and adds the chosen one', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     render(
       <FacetMultiSelect
         options={['Kenya', 'Uganda', 'Tanzania']}
@@ -39,7 +39,7 @@ describe('FacetMultiSelect', () => {
       <FacetMultiSelect
         options={['Kenya', 'Uganda']}
         value={['Kenya']}
-        onChange={jest.fn()}
+        onChange={vi.fn()}
       />,
     );
     fireEvent.change(screen.getByPlaceholderText(/type to filter/i), {

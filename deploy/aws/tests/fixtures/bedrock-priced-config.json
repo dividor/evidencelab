@@ -1,0 +1,17 @@
+{
+  "application": {},
+  "datasources": {},
+  "supported_llms": {
+    "nova-2-lite": { "model": "us.amazon.nova-2-lite-v1:0", "provider": "aws_bedrock", "price_per_million": { "input": 0.5, "output": 4.0 } },
+    "nova-2-lite-again": { "model": "us.amazon.nova-2-lite-v1:0", "provider": "aws_bedrock", "price_per_million": { "input": 1.0, "output": 2.0 } },
+    "gpt-4.1-mini": { "model": "gpt-4.1-mini", "provider": "openai" }
+  },
+  "supported_embedding_models": {
+    "aws_titan_v2": { "model_id": "amazon.titan-embed-text-v2:0", "source": "aws_bedrock", "price_per_million": { "input": 0.02 } },
+    "google_gemini": { "model_id": "gemini-embedding-001", "source": "google_vertex" }
+  },
+  "supported_rerank_models": {
+    "amazon-rerank-1.0-bedrock": { "model_id": "amazon.rerank-v1:0", "provider": "aws_bedrock", "region": "us-west-2", "price_per_thousand_calls": 1.0 },
+    "jina-reranker": { "model_id": "jinaai/jina-reranker-v2-base-multilingual", "provider": "huggingface" }
+  }
+}

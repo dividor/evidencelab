@@ -1,10 +1,11 @@
 import JSZip from 'jszip';
 import { Packer } from 'docx';
 import { briefWordExportOptions } from '../components/brief/BriefTab';
-import { buildExportDocument } from '../utils/exportResultsToDocx';
+import { buildExportDocument, sourceLink } from '../utils/exportResultsToDocx';
 import type { SearchResult } from '../types/api';
+import { wordLinks } from './helpers/wordLinks';
 
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
   API_KEY: undefined,
@@ -28,12 +29,12 @@ const brief = (wordLinkTarget: 'source' | 'evidence_lab') => ({
   briefTitle: 'School feeding',
   referenceGrouping: 'passage' as const,
   wordLinkTarget,
+  sourceFilterInfo: { labels: [], problems: [], otherSources: [], searchSettings: null, settingLabels: [] },
 });
 
-const linkTargets = async (opts: ReturnType<typeof briefWordExportOptions>): Promise<string> => {
+const linkTargets = async (opts: ReturnType<typeof briefWordExportOptions>): Promise<string[]> => {
   const doc = buildExportDocument({ ...opts, siteOrigin: 'https://lab.example.org', now: () => new Date('2026-10-07T00:00:00Z') });
-  const zip = await JSZip.loadAsync(await Packer.toBuffer(doc));
-  return zip.file('word/_rels/document.xml.rels')!.async('string');
+  return wordLinks(await JSZip.loadAsync(await Packer.toBuffer(doc)));
 };
 
 describe("the brief's Word export follows the chosen link target", () => {
@@ -45,20 +46,19 @@ describe("the brief's Word export follows the chosen link target", () => {
   });
 
   test('source links open the source document at the cited page', async () => {
-    const rels = await linkTargets(briefWordExportOptions(brief('source'), 'Text [1].', [RESULT], 'wfp'));
-    expect(rels).toContain(`Target="${REPORT}#page=26"`);
-    expect(rels).not.toContain('/api/pdf/d1');
+    const links = await linkTargets(briefWordExportOptions(brief('source'), 'Text [1].', [RESULT], 'wfp'));
+    expect(links).toContain(`${REPORT}#page=26`);
+    expect(links.join('\n')).not.toContain('/api/pdf/d1');
   });
 
   test('Evidence Lab links open its copy at the cited page', async () => {
-    const rels = await linkTargets(briefWordExportOptions(brief('evidence_lab'), 'Text [1].', [RESULT], 'wfp'));
-    expect(rels).toContain('Target="https://lab.example.org/api/pdf/d1?data_source=wfp#page=26"');
-    expect(rels).not.toContain(REPORT);
+    const links = await linkTargets(briefWordExportOptions(brief('evidence_lab'), 'Text [1].', [RESULT], 'wfp'));
+    expect(links).toContain('https://lab.example.org/api/pdf/d1?data_source=wfp#page=26');
+    expect(links.join('\n')).not.toContain(REPORT);
   });
 });
 
 describe('Word export source links are web addresses only', () => {
-  const { sourceLink } = jest.requireActual('../utils/exportResultsToDocx');
   const base = { doc_id: 'd1', page_num: 3 } as any;
 
   test('keeps an https source address with the cited page', () => {

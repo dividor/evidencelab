@@ -1,6 +1,6 @@
 import { streamAssistantChat } from '../utils/assistantStream';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
+vi.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
 
 describe('streamAssistantChat search_settings payload', () => {
   const originalFetch = global.fetch;
@@ -9,11 +9,11 @@ describe('streamAssistantChat search_settings payload', () => {
   });
 
   const captureBody = async (searchSettings: Record<string, unknown>) => {
-    const fetchMock = jest.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
     global.fetch = fetchMock as unknown as typeof fetch;
     const handlers = {
-      onPhase: jest.fn(), onPlan: jest.fn(), onSearchStatus: jest.fn(), onToken: jest.fn(),
-      onSources: jest.fn(), onDone: jest.fn(), onError: jest.fn(),
+      onPhase: vi.fn(), onPlan: vi.fn(), onSearchStatus: vi.fn(), onToken: vi.fn(),
+      onSources: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     };
     try {
       await streamAssistantChat({ apiBaseUrl: '/api', query: 'q', dataSource: 'wfp', searchSettings, handlers } as any);
@@ -42,5 +42,64 @@ describe('streamAssistantChat search_settings payload', () => {
   test('omits wide keys when not set', async () => {
     const body = await captureBody({ denseWeight: 0.9 });
     expect(body.search_settings).toEqual({ dense_weight: 0.9 });
+  });
+});
+
+describe('streamAssistantChat brief sources', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  const bodyOf = async (extra: Record<string, unknown>) => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const handlers = {
+      onPhase: vi.fn(), onPlan: vi.fn(), onSearchStatus: vi.fn(), onToken: vi.fn(),
+      onSources: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    };
+    try {
+      await streamAssistantChat({ apiBaseUrl: '/api', query: 'q', dataSource: 'wfp', handlers, ...extra } as any);
+    } catch {
+      // only the request matters here
+    }
+    return JSON.parse(fetchMock.mock.calls[0][1].body);
+  };
+
+  test('section research names the saved brief, so the API applies its sources', async () => {
+    expect((await bodyOf({ briefId: 'brief-1' })).brief_id).toBe('brief-1');
+    expect((await bodyOf({})).brief_id).toBeUndefined();
+  });
+
+  test('the survey before an outline carries the new brief sources and settings', async () => {
+    const sources = { version: 1, values: { country: ['Benin'] }, ranges: {} };
+    const settings = { version: 1, rerank: false, sectionTypes: ['findings'] };
+    const body = await bodyOf({
+      briefSurvey: { topic: 'Benin', source_filters: sources, search_settings: settings },
+    });
+    expect(body.brief_survey).toEqual({ topic: 'Benin', source_filters: sources, search_settings: settings });
+  });
+
+  test('the done event hands on the settings a section was written with', async () => {
+    const used = { rerank: false, sectionTypes: ['findings'] };
+    const event = `data: ${JSON.stringify({
+      type: 'done',
+      briefSourceFilters: ['Country: Benin'],
+      briefSearchSettings: used,
+    })}\n\n`;
+    const chunks = [new TextEncoder().encode(event)];
+    const reader = {
+      read: async () => (chunks.length ? { value: chunks.shift(), done: false } : { value: undefined, done: true }),
+    };
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, body: { getReader: () => reader } }) as unknown as typeof fetch;
+    const onDone = vi.fn();
+    const handlers = {
+      onPhase: vi.fn(), onPlan: vi.fn(), onSearchStatus: vi.fn(), onToken: vi.fn(),
+      onSources: vi.fn(), onDone, onError: vi.fn(),
+    };
+    await streamAssistantChat({ apiBaseUrl: '/api', query: 'q', dataSource: 'wfp', handlers } as any);
+    expect(onDone).toHaveBeenCalledWith(
+      expect.objectContaining({ briefSourceFilters: ['Country: Benin'], briefSearchSettings: used }),
+    );
   });
 });

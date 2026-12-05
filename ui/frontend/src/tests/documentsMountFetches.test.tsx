@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import axios from 'axios';
@@ -5,16 +6,16 @@ import axios from 'axios';
 import { Documents } from '../components/Documents';
 import { useDebouncedFilterText } from '../components/documents/documentsUtils';
 
-jest.mock('react-markdown', () => {
-  const React = jest.requireActual('react');
+vi.mock('react-markdown', async () => {
+  const React = await vi.importActual<typeof import('react')>('react');
   return {
     __esModule: true,
     default: ({ children }: { children: React.ReactNode }) =>
       React.createElement('div', null, children),
   };
 });
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
 const DOCUMENTS = '/documents?';
 const ONLY_REPORT = 'Only report';
@@ -75,11 +76,11 @@ const settle = async () => {
     await Promise.resolve();
   });
   await act(async () => {
-    jest.advanceTimersByTime(DEBOUNCE_MS + 100);
+    vi.advanceTimersByTime(DEBOUNCE_MS + 100);
     await Promise.resolve();
   });
   await act(async () => {
-    jest.advanceTimersByTime(DEBOUNCE_MS + 100);
+    vi.advanceTimersByTime(DEBOUNCE_MS + 100);
     await Promise.resolve();
   });
 };
@@ -88,14 +89,16 @@ describe('Documents page requests on mount', () => {
   beforeEach(() => {
     mockedAxios.get.mockReset();
     mockApi();
-    jest.useFakeTimers();
+    vi.useFakeTimers();
   });
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => vi.useRealTimers());
 
   test('loads the list, facets and stats exactly once', async () => {
     render(<Documents dataSource="uneg" />);
     await settle();
-    expect(await screen.findByText(ONLY_REPORT)).toBeInTheDocument();
+    // settle() has already let the responses arrive, so the row is there now.
+    // (findByText would poll with the faked timers and never finish.)
+    expect(screen.getByText(ONLY_REPORT)).toBeInTheDocument();
     expect(count(DOCUMENTS)).toBe(1);
     expect(count('/facets')).toBe(1);
     expect(count('/stats')).toBe(1);
@@ -108,7 +111,7 @@ describe('Documents page requests on mount', () => {
 
     fireEvent.change(screen.getByPlaceholderText('Search by title'), { target: { value: 'climate' } });
     await act(async () => {
-      jest.advanceTimersByTime(DEBOUNCE_MS - 50);
+      vi.advanceTimersByTime(DEBOUNCE_MS - 50);
     });
     expect(count(DOCUMENTS)).toBe(1); // still inside the pause
 
@@ -120,20 +123,22 @@ describe('Documents page requests on mount', () => {
 });
 
 describe('useDebouncedFilterText', () => {
-  beforeEach(() => jest.useFakeTimers());
-  afterEach(() => jest.useRealTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
 
   test('does not fire on mount', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     renderHook(() => useDebouncedFilterText('', false, onChange));
     act(() => {
-      jest.advanceTimersByTime(DEBOUNCE_MS * 2);
+      vi.advanceTimersByTime(DEBOUNCE_MS * 2);
     });
     expect(onChange).not.toHaveBeenCalled();
   });
 
   test('does not fire when only loading toggles', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     const { rerender } = renderHook(
       ({ loading }: { loading: boolean }) => useDebouncedFilterText('', loading, onChange),
       { initialProps: { loading: true } },
@@ -142,13 +147,13 @@ describe('useDebouncedFilterText', () => {
     rerender({ loading: true });
     rerender({ loading: false });
     act(() => {
-      jest.advanceTimersByTime(DEBOUNCE_MS * 2);
+      vi.advanceTimersByTime(DEBOUNCE_MS * 2);
     });
     expect(onChange).not.toHaveBeenCalled();
   });
 
   test('fires once after the pause when the text changes', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     const { rerender } = renderHook(
       ({ text }: { text: string }) => useDebouncedFilterText(text, false, onChange),
       { initialProps: { text: '' } },
@@ -157,35 +162,35 @@ describe('useDebouncedFilterText', () => {
     rerender({ text: 'cl' });
     rerender({ text: 'cli' });
     act(() => {
-      jest.advanceTimersByTime(DEBOUNCE_MS - 1);
+      vi.advanceTimersByTime(DEBOUNCE_MS - 1);
     });
     expect(onChange).not.toHaveBeenCalled();
     act(() => {
-      jest.advanceTimersByTime(2);
+      vi.advanceTimersByTime(2);
     });
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
   test('a change made while loading applies once loading finishes', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     const { rerender } = renderHook(
       ({ text, loading }: { text: string; loading: boolean }) => useDebouncedFilterText(text, loading, onChange),
       { initialProps: { text: '', loading: false } },
     );
     rerender({ text: 'x', loading: true });
     act(() => {
-      jest.advanceTimersByTime(DEBOUNCE_MS * 2);
+      vi.advanceTimersByTime(DEBOUNCE_MS * 2);
     });
     expect(onChange).not.toHaveBeenCalled();
     rerender({ text: 'x', loading: false });
     act(() => {
-      jest.advanceTimersByTime(DEBOUNCE_MS + 1);
+      vi.advanceTimersByTime(DEBOUNCE_MS + 1);
     });
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
   test('clearing back to the applied text does not fire, clearing an applied term does', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     const { rerender } = renderHook(
       ({ text }: { text: string }) => useDebouncedFilterText(text, false, onChange),
       { initialProps: { text: '' } },
@@ -193,18 +198,18 @@ describe('useDebouncedFilterText', () => {
     rerender({ text: 'abc' });
     rerender({ text: '' }); // back to what the list already shows, before the pause elapsed
     act(() => {
-      jest.advanceTimersByTime(DEBOUNCE_MS * 2);
+      vi.advanceTimersByTime(DEBOUNCE_MS * 2);
     });
     expect(onChange).not.toHaveBeenCalled();
 
     rerender({ text: 'abc' });
     act(() => {
-      jest.advanceTimersByTime(DEBOUNCE_MS + 1);
+      vi.advanceTimersByTime(DEBOUNCE_MS + 1);
     });
     expect(onChange).toHaveBeenCalledTimes(1); // 'abc' applied
     rerender({ text: '' });
     act(() => {
-      jest.advanceTimersByTime(DEBOUNCE_MS + 1);
+      vi.advanceTimersByTime(DEBOUNCE_MS + 1);
     });
     expect(onChange).toHaveBeenCalledTimes(2); // clearing an applied term is a change
   });

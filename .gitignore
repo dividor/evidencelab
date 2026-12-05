@@ -301,8 +301,13 @@ notebooks/output/
 *.tfvars
 !*.tfvars.example
 tfplan*
+# A remote state backend names a private bucket
+deploy/*/backend.tf
 
 # deploy/<cloud>/scripts/deploy.sh --demo writes its configuration here
 deploy/aws/.demo/
 deploy/azure/.demo/
 deploy/gcp/.demo/
+
+# Installed dependencies for assembling the Heatmapper MCP App.
+/mcp_server/resources/heatmap/node_modules/

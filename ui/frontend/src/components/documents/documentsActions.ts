@@ -229,6 +229,12 @@ export const openPdfViewerWithChunk = ({
   setPdfViewerOpen(true);
 };
 
+const REPROCESS_FAILED = 'Could not start reprocessing this document. See the console for details.';
+
+/**
+ * Ask the API to reprocess a document. A refusal (for example 503 when the
+ * processing queue can't be reached) is shown to the administrator.
+ */
 export const reprocessDocument = async ({
   doc,
   dataSource,
@@ -253,8 +259,9 @@ export const reprocessDocument = async ({
     const replace = replaceSummary ? '&replace_summary=true' : '';
     await axios.post(`${API_BASE_URL}/documents/${doc.id}/reprocess?data_source=${dataSource}${replace}`);
     onRefresh();
-  } catch (err) {
+  } catch (err: any) {
     console.error('Error reprocessing document:', err);
+    window.alert(err?.response?.data?.detail || REPROCESS_FAILED);
   } finally {
     setReprocessingDocId(null);
   }

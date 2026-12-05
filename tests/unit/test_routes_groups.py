@@ -16,11 +16,13 @@ from ui.backend.auth.schemas import (
     GroupMemberAdd,
     GroupUpdate,
 )
+from ui.backend.routes import groups as groups_routes
 from ui.backend.routes.groups import (
     add_group_member,
     create_group,
     delete_group,
     get_group,
+    get_summary_defaults,
     list_datasource_keys,
     list_group_members,
     list_groups,
@@ -28,6 +30,25 @@ from ui.backend.routes.groups import (
     set_group_datasources,
     update_group,
 )
+from ui.backend.services.llm_service import render_prompt
+
+# The request an admin route records in the audit log.
+_REQUEST = MagicMock(client=MagicMock(host="203.0.113.9"))
+
+
+@pytest.fixture(autouse=True)
+def audit():
+    """Every group change is recorded; tests that care check what."""
+    with patch.object(groups_routes, "record_admin_change", AsyncMock()) as record:
+        yield record
+
+
+def test_summary_defaults_match_the_prompt_used_for_search():
+    default_prompt = get_summary_defaults()["systemPrompt"]
+
+    assert default_prompt.strip()
+    assert default_prompt in render_prompt(query="school feeding", results=[])
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -164,7 +185,9 @@ class TestCreateGroup:
 
         session.refresh = mock_refresh
 
-        result = await create_group(body=body, admin=admin, session=session)
+        result = await create_group(
+            request=_REQUEST, body=body, admin=admin, session=session
+        )
         assert result.name == "New Group"
 
 
@@ -236,9 +259,88 @@ class TestUpdateGroup:
         session.execute = mock_execute
         body = GroupUpdate(name="New Name")
 
-        await update_group(group_id=group.id, body=body, admin=admin, session=session)
+        await update_group(
+            request=_REQUEST, group_id=group.id, body=body, admin=admin, session=session
+        )
         assert group.name == "New Name"
         session.commit.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_update_when_llm_choice_not_in_config_then_422_and_not_saved(
+        self, monkeypatch
+    ):
+        """Group Settings > LLMs may only choose a model config.json lists."""
+        from pipeline.db import config as db_config
+
+        monkeypatch.setattr(
+            db_config, "SUPPORTED_LLMS", {"nova-pro": {"model": "m", "provider": "p"}}
+        )
+        admin = _make_admin()
+        group = _make_group(name="Analysts")
+        session = _make_session()
+
+        async def mock_execute(stmt):
+            return _scalars_result([group])
+
+        session.execute = mock_execute
+        body = GroupUpdate(search_settings={"summaryModel": "gpt-9"})
+
+        with pytest.raises(HTTPException) as exc:
+            await update_group(
+                request=_REQUEST,
+                group_id=group.id,
+                body=body,
+                admin=admin,
+                session=session,
+            )
+        assert exc.value.status_code == 422
+        session.commit.assert_not_called()
+
+        calls = 0
+
+        async def execute_then_read(stmt):
+            nonlocal calls
+            calls += 1
+            return _scalars_result([group] if calls == 1 else [])
+
+        session.execute = execute_then_read
+        ok = GroupUpdate(search_settings={"summaryModel": "nova-pro"})
+        await update_group(
+            request=_REQUEST, group_id=group.id, body=ok, admin=admin, session=session
+        )
+        assert group.search_settings == {"summaryModel": "nova-pro"}
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    @pytest.mark.parametrize("setting", [True, False])
+    async def test_update_when_impact_setting_is_boolean_saves_it(self, setting):
+        group = _make_group(name="Analysts")
+        session = _make_session()
+        session.execute.side_effect = [
+            _scalars_result([group]),
+            _scalars_result([]),
+            _scalars_result([]),
+        ]
+        body = GroupUpdate(search_settings={"personalEnvironmentalImpact": setting})
+
+        await update_group(group.id, body, _REQUEST, _make_admin(), session)
+
+        assert group.search_settings == {"personalEnvironmentalImpact": setting}
+        session.commit.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    async def test_update_when_impact_setting_is_not_boolean_rejects_it(self):
+        group = _make_group(name="Analysts")
+        session = _make_session()
+        session.execute.return_value = _scalars_result([group])
+        body = GroupUpdate(search_settings={"personalEnvironmentalImpact": "false"})
+
+        with pytest.raises(HTTPException) as exc:
+            await update_group(group.id, body, _REQUEST, _make_admin(), session)
+
+        assert exc.value.status_code == 422
+        session.commit.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_updates_description(self):
@@ -259,7 +361,9 @@ class TestUpdateGroup:
         session.execute = mock_execute
         body = GroupUpdate(description="New description")
 
-        await update_group(group_id=group.id, body=body, admin=admin, session=session)
+        await update_group(
+            request=_REQUEST, group_id=group.id, body=body, admin=admin, session=session
+        )
         assert group.description == "New description"
 
     @pytest.mark.asyncio
@@ -272,7 +376,11 @@ class TestUpdateGroup:
 
         with pytest.raises(HTTPException) as exc:
             await update_group(
-                group_id=uuid.uuid4(), body=body, admin=admin, session=session
+                request=_REQUEST,
+                group_id=uuid.uuid4(),
+                body=body,
+                admin=admin,
+                session=session,
             )
         assert exc.value.status_code == 404
 
@@ -293,7 +401,9 @@ class TestDeleteGroup:
         session = _make_session()
         session.execute = AsyncMock(return_value=_scalars_result([group]))
 
-        await delete_group(group_id=group.id, admin=admin, session=session)
+        await delete_group(
+            request=_REQUEST, group_id=group.id, admin=admin, session=session
+        )
         session.delete.assert_called_once_with(group)
         session.commit.assert_called_once()
 
@@ -306,7 +416,9 @@ class TestDeleteGroup:
         session.execute = AsyncMock(return_value=_scalars_result([group]))
 
         with pytest.raises(HTTPException) as exc:
-            await delete_group(group_id=group.id, admin=admin, session=session)
+            await delete_group(
+                request=_REQUEST, group_id=group.id, admin=admin, session=session
+            )
         assert exc.value.status_code == 400
         assert "default" in exc.value.detail.lower()
 
@@ -318,7 +430,9 @@ class TestDeleteGroup:
         session.execute = AsyncMock(return_value=_scalars_result([]))
 
         with pytest.raises(HTTPException) as exc:
-            await delete_group(group_id=uuid.uuid4(), admin=admin, session=session)
+            await delete_group(
+                request=_REQUEST, group_id=uuid.uuid4(), admin=admin, session=session
+            )
         assert exc.value.status_code == 404
 
 
@@ -403,7 +517,7 @@ class TestAddGroupMember:
         body = GroupMemberAdd(user_id=user.id)
 
         result = await add_group_member(
-            group_id=group.id, body=body, admin=admin, session=session
+            request=_REQUEST, group_id=group.id, body=body, admin=admin, session=session
         )
         assert result["status"] == "added"
         session.commit.assert_called_once()
@@ -418,7 +532,11 @@ class TestAddGroupMember:
 
         with pytest.raises(HTTPException) as exc:
             await add_group_member(
-                group_id=uuid.uuid4(), body=body, admin=admin, session=session
+                request=_REQUEST,
+                group_id=uuid.uuid4(),
+                body=body,
+                admin=admin,
+                session=session,
             )
         assert exc.value.status_code == 404
         assert "group" in exc.value.detail.lower()
@@ -444,7 +562,11 @@ class TestAddGroupMember:
 
         with pytest.raises(HTTPException) as exc:
             await add_group_member(
-                group_id=group.id, body=body, admin=admin, session=session
+                request=_REQUEST,
+                group_id=group.id,
+                body=body,
+                admin=admin,
+                session=session,
             )
         assert exc.value.status_code == 404
         assert "user" in exc.value.detail.lower()
@@ -475,7 +597,11 @@ class TestAddGroupMember:
 
         with pytest.raises(HTTPException) as exc:
             await add_group_member(
-                group_id=group.id, body=body, admin=admin, session=session
+                request=_REQUEST,
+                group_id=group.id,
+                body=body,
+                admin=admin,
+                session=session,
             )
         assert exc.value.status_code == 409
 
@@ -498,6 +624,7 @@ class TestRemoveGroupMember:
         session.execute = AsyncMock(return_value=result_mock)
 
         await remove_group_member(
+            request=_REQUEST,
             group_id=uuid.uuid4(),
             user_id=uuid.uuid4(),
             admin=admin,
@@ -516,6 +643,7 @@ class TestRemoveGroupMember:
 
         with pytest.raises(HTTPException) as exc:
             await remove_group_member(
+                request=_REQUEST,
                 group_id=uuid.uuid4(),
                 user_id=uuid.uuid4(),
                 admin=admin,
@@ -552,7 +680,7 @@ class TestSetGroupDatasources:
         body = GroupDatasourceSet(datasource_keys=["UNEG", "ACLED"])
 
         await set_group_datasources(
-            group_id=group.id, body=body, admin=admin, session=session
+            request=_REQUEST, group_id=group.id, body=body, admin=admin, session=session
         )
         session.commit.assert_called_once()
         # session.add should be called twice (one per datasource key)
@@ -578,7 +706,7 @@ class TestSetGroupDatasources:
         body = GroupDatasourceSet(datasource_keys=[])
 
         await set_group_datasources(
-            group_id=group.id, body=body, admin=admin, session=session
+            request=_REQUEST, group_id=group.id, body=body, admin=admin, session=session
         )
         session.commit.assert_called_once()
 
@@ -592,7 +720,11 @@ class TestSetGroupDatasources:
 
         with pytest.raises(HTTPException) as exc:
             await set_group_datasources(
-                group_id=uuid.uuid4(), body=body, admin=admin, session=session
+                request=_REQUEST,
+                group_id=uuid.uuid4(),
+                body=body,
+                admin=admin,
+                session=session,
             )
         assert exc.value.status_code == 404
 
@@ -631,3 +763,93 @@ class TestListDatasourceKeys:
         with patch("pipeline.db.load_datasources_config", return_value=mock_config):
             result = await list_datasource_keys(admin=admin)
             assert result == []
+
+
+# ---------------------------------------------------------------------------
+# Audit log: every group change names the administrator and what changed
+# ---------------------------------------------------------------------------
+
+
+class TestGroupChangesAudited:
+    @pytest.mark.asyncio
+    async def test_datasources_when_set_then_before_and_after_recorded(self, audit):
+        admin = _make_admin()
+        group = _make_group(name="Partners")
+        session = _make_session()
+        results = iter(
+            [
+                _scalars_result([group]),
+                _scalars_result(["uneg", "wfp"]),  # grants before
+                _scalars_result([]),  # delete
+            ]
+        )
+
+        async def execute(_stmt):
+            return next(results, _scalars_result([]))
+
+        session.execute = execute
+        await set_group_datasources(
+            group.id,
+            GroupDatasourceSet(datasource_keys=["wfp"]),
+            _REQUEST,
+            admin,
+            session,
+        )
+
+        audit.assert_awaited_once()
+        event, who, request = audit.await_args.args
+        assert (event, who, request) == ("group_datasources_set", admin, _REQUEST)
+        details = audit.await_args.kwargs
+        assert details["before"] == {"uneg", "wfp"}
+        assert details["after"] == {"wfp"}
+        assert details["group_name"] == "Partners"
+
+    @pytest.mark.asyncio
+    async def test_member_when_added_then_member_recorded(self, audit):
+        admin = _make_admin()
+        group = _make_group(name="Partners")
+        member = MagicMock(email="new.member@example.org")
+        session = _make_session()
+        results = iter(
+            [_scalars_result([group]), _scalars_result([member]), _scalars_result([])]
+        )
+
+        async def execute(_stmt):
+            return next(results)
+
+        session.execute = execute
+        user_id = uuid.uuid4()
+        await add_group_member(
+            group.id, GroupMemberAdd(user_id=user_id), _REQUEST, admin, session
+        )
+
+        assert audit.await_args.args[0] == "group_member_added"
+        assert audit.await_args.kwargs["target_user_id"] == user_id
+        assert audit.await_args.kwargs["target_email"] == "new.member@example.org"
+
+    @pytest.mark.asyncio
+    async def test_update_when_settings_change_then_changed_keys_recorded(self, audit):
+        group = _make_group(search_settings={"summary_model": "a", "tabs": ["x"]})
+        session = _make_session()
+        session.execute = AsyncMock(return_value=_scalars_result([group]))
+        body = GroupUpdate(search_settings={"summary_model": "b", "tabs": ["x"]})
+
+        with patch.object(groups_routes, "validate_group_model_choices"), patch.object(
+            groups_routes, "_group_to_read", AsyncMock()
+        ):
+            await update_group(group.id, body, _REQUEST, _make_admin(), session)
+
+        assert audit.await_args.args[0] == "group_updated"
+        assert audit.await_args.kwargs["changed"] == ["search_settings"]
+        assert audit.await_args.kwargs["settings_changed"] == ["summary_model"]
+
+    @pytest.mark.asyncio
+    async def test_delete_when_refused_then_nothing_recorded(self, audit):
+        group = _make_group(is_default=True)
+        session = _make_session()
+        session.execute = AsyncMock(return_value=_scalars_result([group]))
+
+        with pytest.raises(HTTPException):
+            await delete_group(group.id, _REQUEST, _make_admin(), session)
+
+        audit.assert_not_awaited()

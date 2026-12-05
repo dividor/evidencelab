@@ -1,6 +1,18 @@
-import '@testing-library/jest-dom';
+import '@testing-library/jest-dom/vitest';
+import { vi } from 'vitest';
 import { randomUUID } from 'crypto';
 import { TextDecoder, TextEncoder } from 'util';
+
+// Every test gets the axios stand-in in __mocks__/axios.ts, so no test
+// reaches a real server. Vitest uses that file wherever a test calls
+// vi.mock('axios') without a factory. A test that needs other behaviour gives
+// vi.mock('axios') its own factory.
+vi.mock('axios');
+
+// Charts render as an empty stand-in (src/testMocks/reactPlotly.tsx):
+// plotly.js draws with browser features jsdom doesn't have. Tests that check
+// what is plotted mock the module themselves.
+vi.mock('./components/charts/Plot', () => import('./testMocks/reactPlotly'));
 
 // Polyfill ResizeObserver for jsdom test environment
 global.ResizeObserver = class ResizeObserver {

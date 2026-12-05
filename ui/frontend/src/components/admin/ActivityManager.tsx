@@ -1,3 +1,4 @@
+import { WanderingSpinner } from '../WanderingSpinner';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import axios from 'axios';
@@ -60,6 +61,10 @@ const formatCost = (cost: number | string | null): string => {
   if (!Number.isFinite(n)) return NULL_CELL;
   return `$${n.toFixed(6)}`;
 };
+
+/** A duration in milliseconds as seconds with two decimals ("1.25s"), or "-" when unknown. */
+export const formatDurationSeconds = (ms: number | null | undefined): string =>
+  ms != null ? (ms / 1000).toFixed(2) + 's' : '-';
 
 const formatDate = (iso: string) => {
   try {
@@ -643,10 +648,10 @@ const STATIC_FILTER_OPTIONS: Record<string, string[]> = {
     'assistant-basic',
     'assistant-deep-research',
     'brief',
-    'highlight',
     'evaluation',
     'mcp-assistant',
     'a2a-assistant',
+    'translation',
     'pipeline',
   ],
 };
@@ -856,10 +861,10 @@ const ActivityManager: React.FC = () => {
       )}
 
       <div className="admin-controls" style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
-        <form onSubmit={handleSearchSubmit} style={{ display: 'flex', gap: '0.5rem' }}>
+        <form onSubmit={handleSearchSubmit} className="admin-search-form">
           <input type="text" placeholder="Search by email or query..." value={searchInput}
             onChange={handleSearchInputChange} className="admin-search-input"
-            style={{ minWidth: '250px', padding: '0.4rem 0.6rem', borderRadius: '4px', border: '1px solid #ccc', fontSize: '0.85rem' }} />
+            style={{ padding: '0.4rem 0.6rem', borderRadius: '4px', border: '1px solid #ccc', fontSize: '0.85rem' }} />
           <button type="submit" className="btn-sm" style={{ padding: '0.4rem 0.8rem' }}>Search</button>
         </form>
         <button className="admin-download-button" onClick={handleExport} disabled={exporting} style={{ marginLeft: 'auto' }}>
@@ -877,7 +882,7 @@ const ActivityManager: React.FC = () => {
       </p>
 
       {loading ? (
-        <div className="admin-loading">Loading activity...</div>
+        <WanderingSpinner label="Loading activity" />
       ) : (
         <>
           <div style={{ overflowX: 'auto' }}>
@@ -915,6 +920,7 @@ const ActivityManager: React.FC = () => {
                 ) : (
                   filteredRows.map((r) => {
                     const isExpanded = expandedRows.has(r.id);
+                    const timing = r.filters?.timing;
                     return (
                       <React.Fragment key={r.id}>
                         <tr className={`${hasDetail(r) ? 'admin-expandable-row' : ''} ${isExpanded ? 'admin-expanded-parent' : ''}`}
@@ -932,16 +938,13 @@ const ActivityManager: React.FC = () => {
                           <td style={{ fontSize: '0.82rem', maxWidth: '280px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.query}>{r.query}</td>
                           <td style={{ textAlign: 'center', fontSize: '0.82rem' }}>{getResultCount(r)}</td>
                           <td style={{ textAlign: 'right', fontSize: '0.82rem', fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-                            {r.filters?.timing?.search_duration_ms != null
-                              ? (r.filters.timing.search_duration_ms / 1000).toFixed(2) + 's' : '-'}
+                            {formatDurationSeconds(timing?.search_duration_ms)}
                           </td>
                           <td style={{ textAlign: 'right', fontSize: '0.82rem', fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-                            {r.filters?.timing?.summary_duration_ms != null
-                              ? (r.filters.timing.summary_duration_ms / 1000).toFixed(2) + 's' : '-'}
+                            {formatDurationSeconds(timing?.summary_duration_ms)}
                           </td>
                           <td style={{ textAlign: 'right', fontSize: '0.82rem', fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-                            {r.filters?.timing?.heatmap_duration_ms != null
-                              ? (r.filters.timing.heatmap_duration_ms / 1000).toFixed(2) + 's' : '-'}
+                            {formatDurationSeconds(timing?.heatmap_duration_ms)}
                           </td>
                           <td style={{ fontSize: '0.82rem', whiteSpace: 'nowrap' }}>
                             {r.llm_model || NULL_CELL}

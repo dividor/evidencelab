@@ -1,9 +1,10 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import axios from 'axios';
 
-jest.mock('react-markdown', () => {
-  const React = jest.requireActual('react');
+vi.mock('react-markdown', async () => {
+  const React = await vi.importActual<typeof import('react')>('react');
   return {
     __esModule: true,
     default: ({ children }: { children: React.ReactNode }) =>
@@ -13,9 +14,9 @@ jest.mock('react-markdown', () => {
 
 import { Documents } from '../components/Documents';
 
-jest.mock('axios');
+vi.mock('axios');
 
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+const mockedAxios = axios as Mocked<typeof axios>;
 
 describe('Documents', () => {
   test('loads stats and renders document rows', async () => {

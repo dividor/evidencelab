@@ -5,10 +5,11 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 
+from ui.backend.routes import activity as activity_routes
 from ui.backend.routes.activity import (
     _SORT_COL_MAP,
     _activity_to_read,
@@ -21,8 +22,11 @@ from ui.backend.routes.activity import (
     _merge_filters_update,
     _ms_to_seconds,
     _resolve_cost,
+    export_activity,
+    list_all_activity,
     log_activity,
 )
+from ui.backend.utils.llm_footprint import estimate_footprint
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
@@ -512,6 +516,29 @@ class TestApplyTokenUsage:
         _apply_token_usage(activity, body)
         assert activity.cost_usd == Decimal("0.000400")
 
+    def test_footprint_is_estimated_from_the_reported_totals(self):
+        """Like the cost, the footprint is recomputed from the row's totals."""
+        activity = _make_activity(
+            energy_kwh_min=9.0, energy_kwh_max=9.0, footprint_unestimated_tokens=77
+        )
+        body = self._body(
+            llm_model="gpt-4.1-mini", prompt_tokens=1000, completion_tokens=500
+        )
+        _apply_token_usage(activity, body)
+        expected = estimate_footprint("gpt-4.1-mini", 500)
+        assert (activity.energy_kwh_min, activity.energy_kwh_max) == expected.energy_kwh
+        assert (activity.gwp_kgco2eq_min, activity.gwp_kgco2eq_max) == (
+            expected.gwp_kgco2eq
+        )
+        assert activity.footprint_unestimated_tokens is None
+
+    def test_footprint_of_an_uncovered_model_counts_its_tokens(self):
+        activity = _make_activity()
+        body = self._body(llm_model="gemini-2.0-flash", completion_tokens=300)
+        _apply_token_usage(activity, body)
+        assert activity.energy_kwh_min is None
+        assert activity.footprint_unestimated_tokens == 300
+
     def test_unknown_model_keeps_client_cost(self):
         """When model has no rate, persist whatever cost the client sent."""
         activity = _make_activity()
@@ -710,3 +737,77 @@ def test_brief_is_a_valid_activity_type():
     from ui.backend.routes.llm_usage import _VALID_ACTIVITY_TYPES
 
     assert "brief" in _VALID_ACTIVITY_TYPES
+
+
+# ---------------------------------------------------------------------------
+# Usage-only rows stay out of the Activity tab
+# ---------------------------------------------------------------------------
+
+
+class _RecordingSession:
+    """Keeps every statement it is asked to run and answers with no rows."""
+
+    def __init__(self):
+        self.statements = []
+
+    async def execute(self, statement):
+        self.statements.append(statement)
+        result = Mock()
+        result.scalar.return_value = 0
+        result.unique.return_value.all.return_value = []
+        return result
+
+    def sql(self):
+        from sqlalchemy.dialects import postgresql
+
+        return [
+            str(
+                statement.compile(
+                    dialect=postgresql.dialect(),
+                    compile_kwargs={"literal_binds": True},
+                )
+            )
+            for statement in self.statements
+        ]
+
+
+_LEAVES_OUT_HIGHLIGHT = (
+    "coalesce((user_activity.filters ->> 'type'), '') NOT IN ('highlight')"
+)
+
+
+@pytest.mark.unit
+class TestUsageOnlyRowsHidden:
+    """Highlighting keeps a running usage total as an activity row. It is not
+    something a person did, so the Activity tab never lists or exports it."""
+
+    @pytest.mark.asyncio
+    async def test_list_when_asked_then_counts_and_lists_without_highlight_rows(
+        self,
+    ):
+        session = _RecordingSession()
+        listed = await list_all_activity(
+            page=1,
+            page_size=50,
+            search=None,
+            user_email=None,
+            sort_by="created_at",
+            order="desc",
+            admin=_make_user(),
+            session=session,
+        )
+        count, page = session.sql()
+        assert _LEAVES_OUT_HIGHLIGHT in count
+        assert _LEAVES_OUT_HIGHLIGHT in page
+        assert listed["total"] == 0
+
+    @pytest.mark.asyncio
+    async def test_export_when_asked_then_reads_no_highlight_rows(self):
+        session = _RecordingSession()
+        admin = _make_user()
+        request = MagicMock()
+        with patch.object(activity_routes, "record_admin_change", AsyncMock()) as audit:
+            await export_activity(request=request, admin=admin, session=session)
+        (exported,) = session.sql()
+        assert _LEAVES_OUT_HIGHLIGHT in exported
+        audit.assert_awaited_once_with("activity_exported", admin, request)
