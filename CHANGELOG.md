@@ -67,6 +67,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - The README has a walkthrough and a feature gallery (#732, #748, #753).
 - Dependencies: mcp 1.30 (#698), setproctitle 1.3.8 (#699), docling-ibm-models 3.15.0 (#700), langchain-openai 1.8.5 (#701), qdrant-client 1.18 (#741), @typescript-eslint/parser 8.74.0 (#763), @types/node 25.9.12 (#764).
 - CI fails a pull request when the Python dependency scan (pip-audit), the Dockerfile check (Hadolint) or the API image scan (Trivy) finds a problem. Every current finding is fixed, and the base images are pinned to exact versions (#784). The web app's npm audit still only reports until Create React App is replaced.
+- Evidence Lab runs on Python 3.12, up from 3.11. The image, CI and the pre-commit hooks all use it (#PRNUM).
 - The load test `scripts/performance/test_user_concurrent.py` has no built-in accounts or password. Name the test accounts with `--users` and the data source with `--data-source`, and set their shared password in the environment variable `EVIDENCELAB_TEST_PASSWORD` (#788). Use accounts made for testing, never real people's.
 
 ### Upgrade Notes
@@ -78,6 +79,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - **`AUTH_ALLOWED_EMAIL_DOMAINS` now applies to Google and Microsoft sign-in.** People whose email address is outside the listed domains can no longer sign in that way, including people who already have an account (#775).
 - **`FIRST_SUPERUSER_EMAIL` only promotes an account whose email address is verified,** and no longer marks it verified itself (#779).
 - **API clients:** `PATCH /users/me` refuses a request that includes an email address or a password, with a 422. The web app only sends names, so it isn't affected (#779).
+- **Running the pipeline on your own machine needs Python 3.12.** `scripts/pipeline/run_pipeline_host.sh` stops if its environment at `~/.venvs/evidencelab-ai` was made with an older Python. Delete that folder and run the script again to rebuild it. The pre-commit hooks also need `python3.12` (#PRNUM).
 - **AWS:** a `db_instance_class` with less than 2 GB of memory (the micro and nano classes) is refused at plan. Choose `db.t4g.small` or larger before upgrading. Resizing takes the database offline for a while (#750).
 - **AWS:** the first deploy stops and starts the Qdrant instance once, so search is down for a few minutes. It also replaces the ui and embedding tasks, so the site can fail for a minute or two. Afterwards, run the one command that makes the Redis password required. Use `deploy.sh` for this upgrade, not `terraform apply` alone. The steps are under Upgrading in the cloud deployment guide, `docs/admin/cloud-deployment.md` (#780).
 - **AWS:** after the first deploy, restart the database once, so it uses its new parameter group. The command is under Database size, settings and alerts in `docs/admin/cloud-deployment.md` (#750).

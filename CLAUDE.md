@@ -14,7 +14,7 @@ mcp_server/        # Model Context Protocol server (port 8001) — Claude/ChatGP
 a2a_server/        # Agent-to-Agent protocol server (port 8001) — Google ADK, CrewAI
 ```
 
-**Stack:** Python 3.11, FastAPI, Celery + Redis, SQLAlchemy 2.0, Alembic, Qdrant (vector DB), PostgreSQL 16 (pgvector), React 18, TypeScript, LangChain/LangGraph.
+**Stack:** Python 3.12, FastAPI, Celery + Redis, SQLAlchemy 2.0, Alembic, Qdrant (vector DB), PostgreSQL 16 (pgvector), React 18, TypeScript, LangChain/LangGraph.
 
 **Key config files:**
 - `config.json` — central source of truth for datasources, models, pipeline settings, field mappings

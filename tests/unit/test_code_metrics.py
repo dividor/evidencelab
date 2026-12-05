@@ -25,7 +25,7 @@ class TestShouldSkip:
         assert should_skip(path, {"node_modules"}) is True
 
     def test_skips_venv(self):
-        path = Path(".venv/lib/python3.11/site-packages/foo.py")
+        path = Path(".venv/lib/python3.12/site-packages/foo.py")
         assert should_skip(path, {".venv"}) is True
 
     def test_allows_normal_path(self):
