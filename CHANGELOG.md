@@ -30,6 +30,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Document processing
 
+- Numbered list items show their number once in passages, not twice as in "1.1. 1.1. Training modules" (#786). Reprocess a document to apply this.
 - Every footnote stays in a passage, so search can find it. Before, a footnote whose reference number wasn't recognised, for example one joined to the word before it, ended up in no passage: 17 of 140 in one report. Word passages also keep their own paragraphs instead of being replaced by their tables (#785).
 - A table is added to a passage only when the passage holds enough of the table's own wording. Before, sharing a year such as "2021" was enough: one table was copied into 69 of a report's 219 passages, crowding search results, and in Word files the table replaced the passage's own text (#783).
 - The document parser, Docling, is upgraded from 2.58 to 2.156. It keeps as much of each document's text as before, or more, and writes words whole that the old version split. Word footnotes and endnotes now reach search: each goes straight after the paragraph that cites it, numbered as Word numbers it. A Word file's contents list comes from its heading styles, so annex items no longer appear as headings (#784).
