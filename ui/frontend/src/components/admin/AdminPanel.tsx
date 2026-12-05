@@ -96,6 +96,39 @@ function AdminNavigation({ tab }: { tab: string }) {
   </div>;
 }
 
+type AdminTabProps = Required<Pick<AdminPanelProps, 'dataSource' | 'modelCombo'>>
+  & Pick<AdminPanelProps, 'dataSourceConfig' | 'assistantModelConfig' | 'onResultClick'>;
+
+/** What each admin page shows, by its key in the address. */
+export const ADMIN_TAB_CONTENT: Record<string, (props: AdminTabProps) => React.ReactElement> = {
+  users: () => <UserManager />,
+  groups: () => <GroupManager />,
+  'group-settings': ({ assistantModelConfig }) => <GroupSettingsManager assistantModelConfig={assistantModelConfig} />,
+  ratings: () => <RatingsManager />,
+  activity: () => <ActivityManager />,
+  'llm-usage': () => <LlmUsageManager />,
+  'mcp-audit': () => <McpAuditLog />,
+  'api-keys': () => <ApiKeyManager />,
+  testing: () => <TestingManager />,
+  [SAVED_BRIEFS_PAGE]: ({ dataSource, modelCombo, onResultClick }) => (
+    <BriefTestingManager
+      dataSource={dataSource}
+      modelCombo={modelCombo}
+      onResultClick={onResultClick}
+    />
+  ),
+  'toc-validator': ({ dataSource, dataSourceConfig }) => (
+    <TocValidatorManager
+      dataSource={dataSource}
+      dataSourceConfig={dataSourceConfig}
+    />
+  ),
+};
+
+/** The admin page for the address's page key: Users when the key is unknown. */
+export const adminTabFor = (page: string | null | undefined): string =>
+  page === SAVED_BRIEFS_PAGE ? page : adminTabs.find(([key]) => key === page)?.[0] ?? 'users';
+
 const AdminPanel: React.FC<AdminPanelProps> = ({
   isActive,
   dataSource = '',
@@ -106,7 +139,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
 }) => {
   const { user } = useAuth();
   const { page } = useAdminLocation();
-  const tab = page === SAVED_BRIEFS_PAGE ? page : adminTabs.find(([key]) => key === page)?.[0] ?? 'users';
+  const tab = adminTabFor(page);
 
   if (!USER_MODULE || !isActive || !user?.is_superuser) return null;
 
@@ -114,28 +147,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
     <div className="admin-panel">
       <AdminNavigation tab={tab} />
       <div className="admin-tab-content">
-        {tab === 'users' && <UserManager />}
-        {tab === 'groups' && <GroupManager />}
-        {tab === 'group-settings' && <GroupSettingsManager assistantModelConfig={assistantModelConfig} />}
-        {tab === 'ratings' && <RatingsManager />}
-        {tab === 'activity' && <ActivityManager />}
-        {tab === 'llm-usage' && <LlmUsageManager />}
-        {tab === 'mcp-audit' && <McpAuditLog />}
-        {tab === 'api-keys' && <ApiKeyManager />}
-        {tab === 'testing' && <TestingManager />}
-        {tab === SAVED_BRIEFS_PAGE && (
-          <BriefTestingManager
-            dataSource={dataSource}
-            modelCombo={modelCombo}
-            onResultClick={onResultClick}
-          />
-        )}
-        {tab === 'toc-validator' && (
-          <TocValidatorManager
-            dataSource={dataSource}
-            dataSourceConfig={dataSourceConfig}
-          />
-        )}
+        {ADMIN_TAB_CONTENT[tab]({ dataSource, dataSourceConfig, modelCombo, assistantModelConfig, onResultClick })}
       </div>
     </div>
   );

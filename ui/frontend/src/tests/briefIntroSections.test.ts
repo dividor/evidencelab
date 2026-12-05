@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import {
@@ -10,30 +11,31 @@ import {
 import { useBrief } from '../components/brief/useBrief';
 import { streamAssistantChat } from '../utils/assistantStream';
 
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
+  SEARCH_SEMANTIC_HIGHLIGHTS: false,
   API_KEY: undefined,
   USER_MODULE: false,
 }));
-jest.mock('../components/brief/briefCitationsApi', () =>
-  require('./helpers/fakeBriefCitations').fakeCitationsApi(),
+vi.mock('../components/brief/briefCitationsApi', async () =>
+  (await import('./helpers/fakeBriefCitations')).fakeCitationsApi(),
 );
-jest.mock('axios', () => ({
+vi.mock('axios', () => ({
   __esModule: true,
   default: {
-    get: jest.fn(),
-    post: jest.fn(),
-    put: jest.fn(),
-    delete: jest.fn(),
+    get: vi.fn(),
+    post: vi.fn(),
+    put: vi.fn(),
+    delete: vi.fn(),
   },
 }));
 
-const mockResearchSection = jest.fn();
-const mockRequestRevise = jest.fn();
-jest.mock('../utils/briefStream', () => ({
+const mockResearchSection = vi.fn();
+const mockRequestRevise = vi.fn();
+vi.mock('../utils/briefStream', async () => ({
   __esModule: true,
-  ...jest.requireActual('../utils/briefStream'),
+  ...(await vi.importActual('../utils/briefStream')),
   researchBriefSection: (...args: unknown[]) => mockResearchSection(...args),
   requestBriefRevise: (...args: unknown[]) => mockRequestRevise(...args),
 }));
@@ -121,7 +123,7 @@ describe('introduction requests', () => {
   });
 
   const captureFetchBody = async (run: () => Promise<unknown>) => {
-    const fetchMock = jest.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({}), text: async () => '' });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({}), text: async () => '' });
     global.fetch = fetchMock as unknown as typeof fetch;
     try {
       await run();
@@ -132,8 +134,8 @@ describe('introduction requests', () => {
   };
 
   const handlers = {
-    onPhase: jest.fn(), onPlan: jest.fn(), onSearchStatus: jest.fn(), onToken: jest.fn(),
-    onSources: jest.fn(), onDone: jest.fn(), onError: jest.fn(),
+    onPhase: vi.fn(), onPlan: vi.fn(), onSearchStatus: vi.fn(), onToken: vi.fn(),
+    onSources: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
   };
 
   test('research sends the sub-headings, and omits the field otherwise', async () => {
@@ -150,10 +152,11 @@ describe('introduction requests', () => {
 
 describe('useBrief introduction sections', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     localStorage.clear();
-    // CRA resets mock implementations before each test; re-arm the activity post.
-    (axios.post as jest.Mock).mockResolvedValue({ data: {} });
+    // Every mock is reset before each test (mockReset in vitest.config.ts);
+    // re-arm the activity post.
+    (axios.post as Mock).mockResolvedValue({ data: {} });
     mockResearchSection.mockImplementation(answersInTurn([CLEAN]));
     mockRequestRevise.mockResolvedValue(CLEAN);
   });

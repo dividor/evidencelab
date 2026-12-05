@@ -36,7 +36,7 @@ Internet → Caddy (:443) → nginx in ui (:80) ─┬─ static assets (1yr cac
 Key files: `docker-compose.prod.yml`, `Caddyfile`, `ui/frontend/Dockerfile.prod`, `ui/frontend/nginx.conf`.
 
 Notes:
-- Frontend is a multi-stage build: `node:18-alpine` builds React → `nginx:alpine-slim` serves static files. `REACT_APP_*` env vars are **baked in at build time** — Docker rebuild required to change.
+- Frontend is a multi-stage build: `node:22-alpine` (pinned by digest) builds React with Vite → `nginx:alpine-slim` serves static files. `REACT_APP_*` env vars are **baked in at build time** (Vite's `envPrefix`, read through `src/config.ts` with `import.meta.env`) — Docker rebuild required to change.
 - Qdrant runs on the host via systemd (not in Docker) — containers connect via `host.docker.internal:6333`.
 - Pipeline service is commented out in prod compose by default.
 - API binds to `127.0.0.1:8000` — never publicly exposed.
@@ -75,9 +75,11 @@ docker compose -f docker-compose.prod.yml up -d --build
 pytest tests/unit/ -v
 docker compose exec -T pipeline pytest tests/unit/ -v
 
-# Frontend tests
-cd ui/frontend && npm test -- --watchAll=false
-docker compose exec -e CI=true ui npm test -- --watchAll=false
+# Frontend tests (Vitest), lint and production build
+cd ui/frontend && npm test
+cd ui/frontend && npm run lint
+cd ui/frontend && npm run build   # type check, Vite build, copy-pdfjs, check-build
+docker compose exec -e CI=true ui npm test
 
 # Integration tests (requires full Docker stack)
 docker compose exec -T pipeline pytest tests/integration -v -s
@@ -215,7 +217,6 @@ Follow `SECURITY.md` protocols. Key rules:
 
 ### Dependency Advisories
 - **A critical or high advisory must never reach `main`.** Every dependency and image scanner fails CI on critical and high findings: pip-audit, Trivy on both images, npm audit of the Heatmapper app, and npm audit of the web app. `tests/unit/test_ci_scanners_block.py` fails if one goes back to only reporting. SECURITY.md's "Which checks block a merge" table must match.
-- **The web app's npm audit is the one exception left, and it is being removed.** It still only reports, because Create React App can't be cleared. The change that replaces it with Vite makes the audit block and removes this line. Until it merges, read the web app audit's output on every PR that touches `ui/frontend/`, and fix any critical or high finding in that PR.
 - **A scanner that only reports is a defect, fixed at once.** Never add `|| true`, `continue-on-error`, `--exit-zero` or a "reports only" step, and never leave one in place. Until December 2026 the web app's npm audit only reported, and a critical advisory in plotly.js, a library shipped to every user, sat unread with an ordinary fix available.
 - **Fix findings with real upgrades.** No npm `overrides` or `resolutions`, no `--force`, no audit exceptions or ignore-lists. If no fixed version exists upstream, stop and tell the user which advisory and package chain it is.
 - **Read the scan before describing it.** Run the scanner and read each finding's package chain and fixed version before saying it "comes from" a package, "has no fix" or "is build-time only". Use `npm audit --package-lock-only --json` and `pip-audit -r requirements.txt` (never `npm install` on the host).
@@ -279,6 +280,8 @@ Before submitting, verify: no hardcoded secrets, input validation in place, no d
 - PostgresClient uses mixins (`PostgresAdminMixin`, `PostgresDocMixin`, `PostgresChunkMixin`, `PostgresStatsMixin`) — look there for DB methods, not the base class.
 - Heading normalization is lossy: `_normalize_heading_items()` flattens various formats (string/list/dict) into a list of strings.
 - `code_metrics.py --fail-on-bad` runs in pre-commit — cognitive complexity > 20 will block your commit.
+- The web app builds with Vite and tests with Vitest (no Create React App). `index.html` is at `ui/frontend/`, the build goes to `build/`, and `scripts/check-build.js` fails the build on an inline script, source map, inline font or `eval`, which the CSP would block, and on Node's `global`, which browsers lack (`vite.config.ts` replaces it with `globalThis`: plotly.js uses it, and without that the page stopped on load). The package is ES modules (`"type": "module"`), so the build scripts in `scripts/` use `import`, not `require`. Test mocks reset before each test (`mockReset` in `vitest.config.ts`), and a function a `beforeEach` returns is run as a cleanup, so give hooks a `{ }` body.
+- The charts use `src/components/charts/Plot.tsx`, a plotly.js bundle with only the chart types the app draws; register a new type there. The full bundle's map charts call `eval`, which the CSP blocks.
 - nginx proxies `/mcp/*` and `/a2a/*` with 300s timeouts and disabled buffering — required for streaming connections.
-- The web pages have a strict Content-Security-Policy (`UI_CSP_POLICY`, filled in by `ui/frontend/render-nginx-conf.sh`): scripts and workers from the site only, plus Google Analytics. Never load a script, font or style from a CDN; bundle it (fonts come from `@fontsource`), or serve it from the site as `ui/frontend/scripts/copy-pdfjs.js` does for PDF.js (`/pdfjs/<version>/`, copied into `build/` by `postbuild` and served from `node_modules` by `src/setupProxy.js`; `useWasm: false`). Don't copy vendor files into `public/` or `src/`: the code-metrics hook scans them and lizard crashes on minified PDF.js. A deployment that needs an outside asset sets `UI_CSP_POLICY`.
+- The web pages have a strict Content-Security-Policy (`UI_CSP_POLICY`, filled in by `ui/frontend/render-nginx-conf.sh`): scripts and workers from the site only, plus Google Analytics. Never load a script, font or style from a CDN; bundle it (fonts come from `@fontsource`), or serve it from the site as `ui/frontend/scripts/copy-pdfjs.js` does for PDF.js (`/pdfjs/<version>/`, copied into `build/` by `postbuild` and served from `node_modules` by the development server, `scripts/dev-server.js`; `useWasm: false`). Don't copy vendor files into `public/` or `src/`: the code-metrics hook scans them and lizard crashes on minified PDF.js. A deployment that needs an outside asset sets `UI_CSP_POLICY`.
 - Qdrant runs on the host in production (systemd), not in Docker — connection is via `host.docker.internal:6333`.

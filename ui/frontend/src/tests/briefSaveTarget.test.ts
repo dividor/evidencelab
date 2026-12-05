@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import type { RemoteBrief, SavedBrief } from '../components/brief/briefTypes';
@@ -11,30 +12,31 @@ import { savedSignature, toSavedBrief, useBrief } from '../components/brief/useB
  * server calls open to put the close (and the next open) inside that window.
  */
 
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
+  SEARCH_SEMANTIC_HIGHLIGHTS: false,
   API_KEY: undefined,
   USER_MODULE: true,
 }));
-jest.mock('../components/brief/briefCitationsApi', () =>
-  require('./helpers/fakeBriefCitations').fakeCitationsApi(),
+vi.mock('../components/brief/briefCitationsApi', async () =>
+  (await import('./helpers/fakeBriefCitations')).fakeCitationsApi(),
 );
-jest.mock('axios', () => ({
+vi.mock('axios', () => ({
   __esModule: true,
-  default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 
-const mockCreateBrief = jest.fn();
-const mockUpdateBrief = jest.fn();
-const mockGetBrief = jest.fn();
-jest.mock('../components/brief/briefCentralApi', () => ({
+const mockCreateBrief = vi.fn();
+const mockUpdateBrief = vi.fn();
+const mockGetBrief = vi.fn();
+vi.mock('../components/brief/briefCentralApi', () => ({
   __esModule: true,
   createBrief: (...args: unknown[]) => mockCreateBrief(...args),
   updateBrief: (...args: unknown[]) => mockUpdateBrief(...args),
   getBrief: (...args: unknown[]) => mockGetBrief(...args),
-  listMyBriefs: jest.fn(async () => []),
-  deleteBriefRemote: jest.fn(),
+  listMyBriefs: vi.fn(async () => []),
+  deleteBriefRemote: vi.fn(),
 }));
 
 const DEBOUNCE_MS = 700; // the autosave waits 500 ms after the last change
@@ -102,9 +104,9 @@ const retitle = (hook: ReturnType<typeof renderRemoteBrief>, title: string) =>
 
 describe('opening and closing a brief', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     localStorage.clear();
-    (axios.post as jest.Mock).mockResolvedValue({ data: {} });
+    (axios.post as Mock).mockResolvedValue({ data: {} });
     mockGetBrief.mockImplementation(async (id: string) => BRIEFS[id]);
     mockUpdateBrief.mockImplementation(async (id: string, args: { content: SavedBrief }) =>
       serverBrief(id, args.content.title),

@@ -1,3 +1,4 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { ReviewBar, SectionVersionView, useSectionChanges } from '../components/brief/BriefSectionChanges';
@@ -8,10 +9,10 @@ import * as versionsApi from '../components/brief/briefVersionsApi';
 import { remoteToRead } from '../components/brief/briefRemote';
 import type { RemoteBrief } from '../components/brief/briefTypes';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined, USER_MODULE: true }));
-jest.mock('../components/brief/briefVersionsApi');
+vi.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined, USER_MODULE: true }));
+vi.mock('../components/brief/briefVersionsApi');
 
-const mocked = versionsApi as jest.Mocked<typeof versionsApi>;
+const mocked = versionsApi as Mocked<typeof versionsApi>;
 
 const KEEP = 'Keep Edits';
 const REJECT = 'Reject Edits';
@@ -29,9 +30,9 @@ const entry = (over: Partial<SectionAuditEntry>): SectionAuditEntry => ({
 
 describe('review bar for a change awaiting Keep or Reject', () => {
   test('offers Hide Changes, Keep Edits and Reject Edits', () => {
-    const onToggle = jest.fn();
-    const onKeep = jest.fn();
-    const onReject = jest.fn();
+    const onToggle = vi.fn();
+    const onKeep = vi.fn();
+    const onReject = vi.fn();
     render(
       <ReviewBar kind="generate" showingChanges onToggle={onToggle} onKeep={onKeep} onReject={onReject} />,
     );
@@ -46,15 +47,15 @@ describe('review bar for a change awaiting Keep or Reject', () => {
 
   test('reads Show Changes once the changes are hidden', () => {
     render(
-      <ReviewBar kind="edit" showingChanges={false} onToggle={jest.fn()} onKeep={jest.fn()} onReject={jest.fn()} />,
+      <ReviewBar kind="edit" showingChanges={false} onToggle={vi.fn()} onKeep={vi.fn()} onReject={vi.fn()} />,
     );
     expect(screen.getByRole('button', { name: 'Show Changes' })).toBeInTheDocument();
   });
 
   test('turns Keep and Reject off while a decision is on its way, not Hide Changes', () => {
-    const onToggle = jest.fn();
-    const onKeep = jest.fn();
-    const onReject = jest.fn();
+    const onToggle = vi.fn();
+    const onKeep = vi.fn();
+    const onReject = vi.fn();
     render(
       <ReviewBar kind="edit" showingChanges busy onToggle={onToggle} onKeep={onKeep} onReject={onReject} />,
     );
@@ -109,9 +110,9 @@ describe('when a change awaiting review shows its tracked changes', () => {
 
 describe('an earlier section version opened from the Log', () => {
   test('shows tracked changes and only the restore button', () => {
-    const onRestore = jest.fn();
+    const onRestore = vi.fn();
     const { container } = render(
-      <SectionVersionView entry={entry({ restorable: true })} canRestore onRestore={onRestore} onClose={jest.fn()} />,
+      <SectionVersionView entry={entry({ restorable: true })} canRestore onRestore={onRestore} onClose={vi.fn()} />,
     );
     expect(container.querySelector('del')).toHaveTextContent('Old');
     expect(container.querySelector('ins')).toHaveTextContent('New');
@@ -122,7 +123,7 @@ describe('an earlier section version opened from the Log', () => {
   });
 
   test('a viewer or the current version gets no restore button', () => {
-    render(<SectionVersionView entry={entry({ current: true })} canRestore={false} onRestore={jest.fn()} onClose={jest.fn()} />);
+    render(<SectionVersionView entry={entry({ current: true })} canRestore={false} onRestore={vi.fn()} onClose={vi.fn()} />);
     expect(screen.queryByText(RESTORE)).not.toBeInTheDocument();
     expect(screen.getByText(/current version/)).toBeInTheDocument();
   });
@@ -130,7 +131,7 @@ describe('an earlier section version opened from the Log', () => {
 
 describe('section Log', () => {
   test('labels current, rejected, awaiting-review and restored rows; rows with text open', () => {
-    const onShow = jest.fn();
+    const onShow = vi.fn();
     render(
       <BriefSectionAudit
         title="Findings"
@@ -142,7 +143,7 @@ describe('section Log', () => {
         ]}
         pendingRunId="r3"
         onShowChanges={onShow}
-        onClose={jest.fn()}
+        onClose={vi.fn()}
       />,
     );
     expect(screen.getByText('Section History')).toBeInTheDocument();
@@ -209,8 +210,8 @@ describe('brief log (whole-brief versions)', () => {
   });
 
   test('lists versions, shows the newest with tracked changes, restores an older one', async () => {
-    const onRestore = jest.fn().mockResolvedValue(undefined);
-    const onClose = jest.fn();
+    const onRestore = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
     const { container } = render(<BriefVersionsModal briefId="b1" onRestore={onRestore} onClose={onClose} />);
     expect(await screen.findByText('Version 2')).toBeInTheDocument();
     expect(screen.getByText('Document History')).toBeInTheDocument();
@@ -227,7 +228,7 @@ describe('brief log (whole-brief versions)', () => {
   });
 
   test('an unsaved brief explains that its log starts with the first save', () => {
-    render(<BriefVersionsModal briefId={null} onRestore={jest.fn()} onClose={jest.fn()} />);
+    render(<BriefVersionsModal briefId={null} onRestore={vi.fn()} onClose={vi.fn()} />);
     expect(screen.getByText(/its log starts with the first save/)).toBeInTheDocument();
   });
 });

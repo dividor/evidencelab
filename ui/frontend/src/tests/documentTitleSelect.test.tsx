@@ -1,19 +1,20 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import DocumentTitleSelect from '../components/admin/testing/DocumentTitleSelect';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api' }));
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('../config', () => ({ __esModule: true, default: '/api' }));
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
 describe('DocumentTitleSelect', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
   });
 
   test('renders selected titles as chips and removes on click', () => {
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     render(
       <DocumentTitleSelect
         dataSource="uneg"
@@ -28,7 +29,7 @@ describe('DocumentTitleSelect', () => {
   });
 
   test('disables the input when no data source is set', () => {
-    render(<DocumentTitleSelect dataSource="" value={[]} onChange={jest.fn()} />);
+    render(<DocumentTitleSelect dataSource="" value={[]} onChange={vi.fn()} />);
     expect(screen.getByPlaceholderText(/no data source/i)).toBeDisabled();
   });
 
@@ -36,7 +37,7 @@ describe('DocumentTitleSelect', () => {
     mockedAxios.get.mockResolvedValue({
       data: { documents: [{ title: 'Report A' }, { title: 'Report C' }] },
     });
-    const onChange = jest.fn();
+    const onChange = vi.fn();
     render(
       <DocumentTitleSelect dataSource="uneg" value={['Report A']} onChange={onChange} />,
     );

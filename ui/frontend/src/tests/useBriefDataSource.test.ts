@@ -2,25 +2,26 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { RemoteBrief } from '../components/brief/briefTypes';
 import { useBrief } from '../components/brief/useBrief';
 
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
+  SEARCH_SEMANTIC_HIGHLIGHTS: false,
   API_KEY: undefined,
   USER_MODULE: true,
 }));
-jest.mock('../components/brief/briefCitationsApi', () =>
-  require('./helpers/fakeBriefCitations').fakeCitationsApi(),
+vi.mock('../components/brief/briefCitationsApi', async () =>
+  (await import('./helpers/fakeBriefCitations')).fakeCitationsApi(),
 );
 
-jest.mock('../utils/briefStream', () => ({
+vi.mock('../utils/briefStream', () => ({
   __esModule: true,
-  requestBriefOutline: jest.fn(),
-  researchBriefSection: jest.fn(),
-  runDeepResearch: jest.fn(),
+  requestBriefOutline: vi.fn(),
+  researchBriefSection: vi.fn(),
+  runDeepResearch: vi.fn(),
 }));
 
 // Saving a brief also mirrors it to the activity log over axios.
-jest.mock('axios', () => ({
+vi.mock('axios', () => ({
   __esModule: true,
   default: {
     get: () => Promise.resolve({ data: [] }),
@@ -30,15 +31,15 @@ jest.mock('axios', () => ({
   },
 }));
 
-const mockGetBrief = jest.fn();
-const mockCreateBrief = jest.fn();
-jest.mock('../components/brief/briefCentralApi', () => ({
+const mockGetBrief = vi.fn();
+const mockCreateBrief = vi.fn();
+vi.mock('../components/brief/briefCentralApi', () => ({
   __esModule: true,
   createBrief: (...args: unknown[]) => mockCreateBrief(...args),
-  deleteBriefRemote: jest.fn(),
+  deleteBriefRemote: vi.fn(),
   getBrief: (...args: unknown[]) => mockGetBrief(...args),
-  listMyBriefs: jest.fn(async () => []),
-  updateBrief: jest.fn(),
+  listMyBriefs: vi.fn(async () => []),
+  updateBrief: vi.fn(),
 }));
 
 const TITLE = 'School feeding';
@@ -73,7 +74,7 @@ const renderBrief = () =>
 
 describe('useBrief briefDataSource', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     localStorage.clear();
   });
 
@@ -115,7 +116,7 @@ describe('useBrief briefDataSource', () => {
 
 describe('useBrief brief prompt', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     localStorage.clear();
     mockCreateBrief.mockImplementation(async (args: { content: unknown }) => ({
       ...remoteBrief('uneg'),

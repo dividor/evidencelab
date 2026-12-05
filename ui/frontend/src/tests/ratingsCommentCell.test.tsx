@@ -52,7 +52,7 @@ describe('CommentCell', () => {
   });
 
   test('toggle clicks do not bubble up (so the row does not also expand)', () => {
-    const onRowClick = jest.fn();
+    const onRowClick = vi.fn();
     render(
       <table><tbody>
         <tr onClick={onRowClick}>

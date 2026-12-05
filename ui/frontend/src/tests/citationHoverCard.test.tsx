@@ -27,11 +27,14 @@ const claimSource: SourceReference = {
   ],
 };
 
+const AI_SUMMARY_CITATION = '.ai-summary-citation';
+const HIGHLIGHTING_RELEVANT_TEXT = 'Highlighting relevant text …';
+
 describe('inline citation hover card', () => {
   test('renders the excerpt with the same formatter Search uses', () => {
     const { container } = render(<CitedMarkdown content="A key finding [1]." sources={[source]} />);
 
-    const badge = container.querySelector('.ai-summary-citation') as HTMLElement;
+    const badge = container.querySelector(AI_SUMMARY_CITATION) as HTMLElement;
     expect(badge).not.toBeNull();
     fireEvent.mouseEnter(badge);
 
@@ -44,14 +47,14 @@ describe('inline citation hover card', () => {
     const excerpt = document.querySelector('.citation-hover-excerpt');
     expect(excerpt).not.toBeNull();
     expect(excerpt!.querySelector('.formatted-text-block')).not.toBeNull();
-    expect(screen.queryByText('Highlighting relevant text …')).toBeNull();
+    expect(screen.queryByText(HIGHLIGHTING_RELEVANT_TEXT)).toBeNull();
   });
 
   test('marks the span supporting the hovered claim and tidies the chunk', () => {
     const { container } = render(
       <CitedMarkdown content="A key finding [1]." sources={[claimSource]} />,
     );
-    fireEvent.mouseEnter(container.querySelector('.ai-summary-citation') as HTMLElement);
+    fireEvent.mouseEnter(container.querySelector(AI_SUMMARY_CITATION) as HTMLElement);
 
     const excerpt = document.querySelector('.citation-hover-excerpt') as HTMLElement;
     const mark = excerpt.querySelector('mark');
@@ -64,16 +67,16 @@ describe('inline citation hover card', () => {
 
   test('shows a spinner only while an actual highlight request is pending', async () => {
     let complete = () => { throw new Error('Highlight request did not start'); };
-    const request = jest.fn(() => new Promise<void>(resolve => { complete = resolve; }));
+    const request = vi.fn(() => new Promise<void>(resolve => { complete = resolve; }));
     const { container } = render(
       <CitedMarkdown content="A key finding [1]." sources={[source]} onRequestHighlight={request} />,
     );
-    fireEvent.mouseOver(container.querySelector('.ai-summary-citation') as HTMLElement);
-    expect(screen.getByText('Highlighting relevant text …')).toBeVisible();
+    fireEvent.mouseOver(container.querySelector(AI_SUMMARY_CITATION) as HTMLElement);
+    expect(screen.getByText(HIGHLIGHTING_RELEVANT_TEXT)).toBeVisible();
     expect(request).toHaveBeenCalledTimes(1);
 
     await act(async () => complete());
-    expect(screen.queryByText('Highlighting relevant text …')).toBeNull();
+    expect(screen.queryByText(HIGHLIGHTING_RELEVANT_TEXT)).toBeNull();
     expect(screen.getByText('Doc One')).toBeVisible();
   });
 });

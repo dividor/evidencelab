@@ -78,7 +78,7 @@ describe('researchBriefSection request', () => {
   });
 
   test('sends the heading as the question and a long draft as its own field', async () => {
-    const fetchMock = jest.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'x' });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'x' });
     global.fetch = fetchMock as unknown as typeof fetch;
     const draft = 'Attendance rose [1]. '.repeat(400);
     await researchBriefSection({
@@ -91,12 +91,12 @@ describe('researchBriefSection request', () => {
       existingContent: draft,
       voiceProfileId: 'voice-1',
       handlers: {
-        onActivity: jest.fn(),
-        onProgress: jest.fn(),
-        onToken: jest.fn(),
-        onSources: jest.fn(),
-        onDone: jest.fn(),
-        onError: jest.fn(),
+        onActivity: vi.fn(),
+        onProgress: vi.fn(),
+        onToken: vi.fn(),
+        onSources: vi.fn(),
+        onDone: vi.fn(),
+        onError: vi.fn(),
       },
     });
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
@@ -111,23 +111,23 @@ describe('researchBriefSection request', () => {
   });
 
   test('a completed stream with no verified section reports a failure without a draft', async () => {
-    const read = jest.fn()
+    const read = vi.fn()
       .mockResolvedValueOnce({
         done: false,
         value: new TextEncoder().encode('data: {"type":"done","section_written":false}\n\n'),
       })
       .mockResolvedValueOnce({ done: true });
-    global.fetch = jest.fn().mockResolvedValue({
+    global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       body: { getReader: () => ({ read }) },
     });
     const handlers = {
-      onActivity: jest.fn(),
-      onProgress: jest.fn(),
-      onToken: jest.fn(),
-      onSources: jest.fn(),
-      onDone: jest.fn(),
-      onError: jest.fn(),
+      onActivity: vi.fn(),
+      onProgress: vi.fn(),
+      onToken: vi.fn(),
+      onSources: vi.fn(),
+      onDone: vi.fn(),
+      onError: vi.fn(),
     };
     await researchBriefSection({
       apiBaseUrl: '/api',
@@ -147,23 +147,23 @@ describe('researchBriefSection request', () => {
     const reason = 'Nothing was written: the search found 78 passages, and none fit this '
       + "section's instructions. Check that the section's guidance matches the brief's topic and sources.";
     const done = { type: 'done', section_written: false, section_unwritten_reason: reason };
-    const read = jest.fn()
+    const read = vi.fn()
       .mockResolvedValueOnce({
         done: false,
         value: new TextEncoder().encode(`data: ${JSON.stringify(done)}\n\n`),
       })
       .mockResolvedValueOnce({ done: true });
-    global.fetch = jest.fn().mockResolvedValue({
+    global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       body: { getReader: () => ({ read }) },
     });
     const handlers = {
-      onActivity: jest.fn(),
-      onProgress: jest.fn(),
-      onToken: jest.fn(),
-      onSources: jest.fn(),
-      onDone: jest.fn(),
-      onError: jest.fn(),
+      onActivity: vi.fn(),
+      onProgress: vi.fn(),
+      onToken: vi.fn(),
+      onSources: vi.fn(),
+      onDone: vi.fn(),
+      onError: vi.fn(),
     };
     await researchBriefSection({
       apiBaseUrl: '/api',

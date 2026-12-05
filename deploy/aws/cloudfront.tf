@@ -110,8 +110,11 @@ resource "aws_cloudfront_distribution" "site" {
     compress = false
   }
 
+  # The web app's built scripts, stylesheets and fonts. Vite writes them to
+  # /assets/ with a hash of their contents in each name, so a new build has
+  # new names and a cached copy is never stale.
   ordered_cache_behavior {
-    path_pattern           = "/static/*"
+    path_pattern           = "/assets/*"
     target_origin_id       = "load-balancer"
     viewer_protocol_policy = "redirect-to-https"
     allowed_methods        = ["GET", "HEAD"]

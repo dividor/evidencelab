@@ -33,7 +33,7 @@ copy_if_present "$CUSTOMIZE/theme.css"     "$SRC/custom-theme.css"
 copy_if_present "$CUSTOMIZE/footer.md"     "$PUBLIC/footer.md"
 
 # Self-hosted fonts. They go under src/ so the bundler fingerprints them to
-# same-origin /static/media/ (CSP-safe: font-src 'self'). theme.css @font-face
+# same-origin /assets/ (CSP-safe: font-src 'self'). theme.css @font-face
 # rules reference them relatively, e.g. url('./fonts/<file>').
 if [ -d "$CUSTOMIZE/fonts" ]; then
     mkdir -p "$SRC/fonts"

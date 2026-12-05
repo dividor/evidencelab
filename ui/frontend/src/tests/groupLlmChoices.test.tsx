@@ -1,13 +1,14 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import GroupSettingsManager from '../components/admin/GroupSettingsManager';
 import { llmChoicePayload, readLlmChoices } from '../components/admin/LlmChoiceGroupSection';
 
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
-jest.mock('../../src/config', () => ({
+vi.mock('../../src/config', () => ({
   __esModule: true,
   default: '/api',
 }));
@@ -50,7 +51,7 @@ const openLlmsTab = async () => {
 describe('Group Settings > LLMs', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/admin');
-    jest.clearAllMocks();
+    vi.clearAllMocks();
   });
 
   test('lists the offered models after a default naming config.json\'s model', async () => {

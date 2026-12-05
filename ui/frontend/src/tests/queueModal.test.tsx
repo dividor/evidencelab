@@ -1,14 +1,15 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import axios from 'axios';
 
 import QueueModal from '../components/QueueModal';
 
-jest.mock('axios');
+vi.mock('axios');
 
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+const mockedAxios = axios as Mocked<typeof axios>;
 
-jest.setTimeout(20000);
+vi.setConfig({ testTimeout: 20000 });
 
 describe('QueueModal', () => {
   test('renders empty task sections', async () => {
@@ -17,7 +18,7 @@ describe('QueueModal', () => {
     };
     mockedAxios.get.mockResolvedValueOnce(emptyResponse).mockResolvedValue(emptyResponse);
 
-    render(<QueueModal isOpen={true} onClose={jest.fn()} />);
+    render(<QueueModal isOpen={true} onClose={vi.fn()} />);
 
     expect(await screen.findByText('Task Queue Status')).toBeInTheDocument();
     expect(await screen.findByText('No active tasks')).toBeInTheDocument();
@@ -45,7 +46,7 @@ describe('QueueModal', () => {
     };
     mockedAxios.get.mockResolvedValueOnce(taskResponse).mockResolvedValue(taskResponse);
 
-    render(<QueueModal isOpen={true} onClose={jest.fn()} />);
+    render(<QueueModal isOpen={true} onClose={vi.fn()} />);
 
     expect(await screen.findByText('Finished')).toBeInTheDocument();
   });

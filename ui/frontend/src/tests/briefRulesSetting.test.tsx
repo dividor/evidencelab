@@ -1,12 +1,13 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
 import GroupSettingsManager from '../components/admin/GroupSettingsManager';
 
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
-jest.mock('../../src/config', () => ({
+vi.mock('../../src/config', () => ({
   __esModule: true,
   default: '/api',
 }));
@@ -33,12 +34,14 @@ const rule = (key: string, group: string, name: string, extra: Record<string, un
   ...extra,
 });
 
+const CHECKS_BY_A_SECOND_MODEL = 'Checks by a second model call';
+
 const RULES = [
   rule('dropUncited', 'What each sentence must pass', 'Drop sentences that have no citation'),
-  rule('citationCheck', 'Checks by a second model call', 'Check each sentence against its passage', {
+  rule('citationCheck', CHECKS_BY_A_SECOND_MODEL, 'Check each sentence against its passage', {
     setting: 'briefCitationCheck',
   }),
-  rule('scopeReview', 'Checks by a second model call', 'Check that each finding belongs to this section', {
+  rule('scopeReview', CHECKS_BY_A_SECOND_MODEL, 'Check that each finding belongs to this section', {
     needs: 'citationCheck',
   }),
 ];
@@ -62,7 +65,7 @@ const openBriefTab = async () => {
 describe('Group Settings > Brief > Writing rules', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/admin');
-    jest.clearAllMocks();
+    vi.clearAllMocks();
   });
 
   test('shows every rule on until a group switches one off', async () => {
@@ -75,7 +78,7 @@ describe('Group Settings > Brief > Writing rules', () => {
     expect(screen.getByLabelText('Drop sentences that have no citation')).not.toBeChecked();
     expect(screen.getByText('Off: Drop sentences that have no citation is skipped.')).toBeInTheDocument();
     expect(screen.getByLabelText('Check each sentence against its passage')).toBeChecked();
-    const checks = screen.getByRole('group', { name: 'Checks by a second model call' });
+    const checks = screen.getByRole('group', { name: CHECKS_BY_A_SECOND_MODEL });
     expect(within(checks).getAllByRole('checkbox')).toHaveLength(2);
   });
 

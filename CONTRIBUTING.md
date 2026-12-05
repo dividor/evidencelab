@@ -152,8 +152,8 @@ source .venv/bin/activate
 # Install metrics-only dependencies
 pip install -r requirements.metrics.txt
 
-# JS/TS cognitive complexity requires Node.js + frontend deps
-cd ui/frontend && npm install && cd -
+# JS/TS cognitive complexity requires Node.js 22 + frontend deps
+cd ui/frontend && npm ci && cd -
 
 # Run the metrics script
 python scripts/quality/code_metrics.py --fail-on-bad
@@ -337,8 +337,8 @@ docker compose up -d
 # Run unit tests (fast)
 docker compose exec pipeline pytest tests/unit/ -v
 
-# Run frontend unit tests (React)
-docker compose exec -e CI=true ui npm test -- --watchAll=false
+# Run frontend unit tests (React, with Vitest)
+docker compose exec -e CI=true ui npm test
 
 # Run integration tests (requires API + UI containers)
 # The ingest a document, and run a webbrowser to test end-to-end behavior
@@ -453,11 +453,11 @@ The CI workflow in `.github/workflows/ci.yml` runs on every PR to `main` (or a
 `release-X.Y` patch branch) and on every push to those branches:
 
 - **code-quality**: Pre-commit hooks (formatting, linting, type checks, security scans).
-- **security-scan**: Dependency audits (pip-audit, npm audit), Bandit SAST, Hadolint, Gitleaks.
+- **security-scan**: Dependency audits (pip-audit, npm audit of the web app and the Heatmapper app, failing on high and critical), Bandit SAST, Hadolint, Gitleaks.
 - **container-scan**: Trivy vulnerability scanning on Docker images.
 - **tests**: Python unit tests (`pytest tests/unit/`).
 - **integration-tests**: Docker Compose stack + integration tests.
-- **ui-tests**: React unit tests (`npm test -- --watchAll=false`).
+- **ui-tests**: React unit tests (`npm test`, with Vitest), lint (`npm run lint`) and the production build (`npm run build`: type check, Vite build and the build's checks).
 
 Secrets and environment variables for integrations are configured in GitHub
 Actions (`HUGGINGFACE_API_KEY`, API URLs, etc.).

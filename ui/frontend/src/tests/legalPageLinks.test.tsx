@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 
 import { TabContent } from '../components/app/TabContent';
 
-jest.mock('../components/docs/DocsPage', () => () => <div>docs viewer</div>);
+vi.mock('../components/docs/DocsPage', () => ({ default: () => <div>docs viewer</div> }));
 
 const TERMS =
   '## Terms\n\n' +
@@ -29,7 +29,7 @@ const renderTab = (activeTab: 'terms' | 'privacy', basePath = '') =>
       privacyContent={TERMS}
       termsContent={TERMS}
       basePath={basePath}
-      onTabChange={jest.fn()}
+      onTabChange={vi.fn()}
     />
   );
 

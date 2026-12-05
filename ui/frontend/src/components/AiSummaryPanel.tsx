@@ -868,7 +868,8 @@ export const AiSummaryPanel = ({
 
   const displaySummary = translatedSummary || aiSummary;
   const selectedLang = translatedLang || 'en';
-  const isDrilldown = (drilldownStackDepth || 0) > 0;
+  const stackDepth = drilldownStackDepth || 0;
+  const isDrilldown = stackDepth > 0;
   const hasGraph = drilldownTree && drilldownTree.children.length > 0;
   const showGraphView = viewMode === 'tree' && hasGraph && onDrilldownNavigate;
   const showGlobalView = viewMode === 'global' && globalSummary;
@@ -902,7 +903,7 @@ export const AiSummaryPanel = ({
             viewMode={viewMode}
             hasGraph={!!hasGraph}
             globalSummaryLoading={globalSummaryLoading}
-            drilldownStackDepth={drilldownStackDepth || 0}
+            drilldownStackDepth={stackDepth}
             drilldownHighlight={drilldownHighlight}
             drilldownTree={drilldownTree}
             drilldownCurrentNodeId={drilldownCurrentNodeId}

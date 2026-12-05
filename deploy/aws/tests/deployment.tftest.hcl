@@ -874,6 +874,10 @@ run "with_cloudfront_the_site_is_https_on_its_cloudfront_address" {
     condition     = one(aws_cloudfront_distribution.site[0].default_cache_behavior).compress == false
     error_message = "Streamed answers should pass through uncompressed, as they are written."
   }
+  assert {
+    condition     = [for b in aws_cloudfront_distribution.site[0].ordered_cache_behavior : b.path_pattern] == ["/assets/*"] && one(aws_cloudfront_distribution.site[0].ordered_cache_behavior).compress == true && one(aws_cloudfront_distribution.site[0].ordered_cache_behavior).cache_policy_id == data.aws_cloudfront_cache_policy.optimized[0].id
+    error_message = "CloudFront should cache and compress the web app's built files, which Vite writes to /assets/."
+  }
 }
 
 run "with_cloudfront_and_a_domain_the_certificate_is_in_us_east_1" {

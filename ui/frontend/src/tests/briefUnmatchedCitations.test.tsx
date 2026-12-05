@@ -36,7 +36,7 @@ beforeAll(() => {
 });
 
 test('both red pills open the inspector and the warning has no original-output link', () => {
-  const inspect = jest.fn();
+  const inspect = vi.fn();
   render(<>
     <UnresolvedCitationsWarning unresolved={missing} onInspect={inspect} />
     <CitedMarkdown content={SECTION_TEXT} sources={[source]} onUnmatchedClick={inspect} />
@@ -50,7 +50,7 @@ test('both red pills open the inspector and the warning has no original-output l
 });
 
 test('the dialog shows each cited claim and searches all saved results by text or number', () => {
-  const close = jest.fn();
+  const close = vi.fn();
   render(<MissingCitationDialog number={143} content={SECTION_TEXT} detail={run} loadFailed={false} onClose={close} />);
   expect(screen.getByRole('dialog', { name: 'Citation 143' })).toBeVisible();
   expect(screen.getByText('Teachers were trained.', { selector: 'blockquote.claim-verbatim > q' })).toBeVisible();
@@ -76,7 +76,7 @@ test('the dialog shows each cited claim and searches all saved results by text o
 
 test('search opens matching passages, marks every literal hit and resets when cleared', () => {
   const detail = { ...run, sources: [{ ...source, title: 'Plan [A]', text: 'First [a], then [A].', headings: ['Appendix [A]'] }] };
-  render(<MissingCitationDialog number={143} content={SECTION_TEXT} detail={detail} loadFailed={false} onClose={jest.fn()} />);
+  render(<MissingCitationDialog number={143} content={SECTION_TEXT} detail={detail} loadFailed={false} onClose={vi.fn()} />);
   const search = screen.getByRole('searchbox');
   const result = screen.getByRole('article');
   expect(result.querySelector('details')).not.toHaveAttribute('open');
@@ -93,13 +93,13 @@ test('search opens matching passages, marks every literal hit and resets when cl
 
 test('shows the claim even when the saved results cannot be loaded', () => {
   render(<MissingCitationDialog number={143} content="* **Training improved.** [7][?143] Attendance fell."
-    detail={null} loadFailed onClose={jest.fn()} />);
+    detail={null} loadFailed onClose={vi.fn()} />);
   expect(screen.getByText('Training improved.')).toBeVisible();
   expect(screen.getByRole('alert')).toHaveTextContent('original results are unavailable');
 });
 
 test('no warning when all citations have sources, and standalone markdown still labels missing sources', () => {
-  const { container, rerender } = render(<UnresolvedCitationsWarning unresolved={[]} onInspect={jest.fn()} />);
+  const { container, rerender } = render(<UnresolvedCitationsWarning unresolved={[]} onInspect={vi.fn()} />);
   expect(container).toBeEmptyDOMElement();
   rerender(<CitedMarkdown content={SECTION_TEXT} sources={[source]} />);
   expect(container.querySelector('.citation-unmatched')).toHaveTextContent('143 (no source)');

@@ -1,6 +1,6 @@
 import { streamAssistantChat } from '../utils/assistantStream';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
+vi.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined }));
 
 describe('streamAssistantChat search_settings payload', () => {
   const originalFetch = global.fetch;
@@ -9,11 +9,11 @@ describe('streamAssistantChat search_settings payload', () => {
   });
 
   const captureBody = async (searchSettings: Record<string, unknown>) => {
-    const fetchMock = jest.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
     global.fetch = fetchMock as unknown as typeof fetch;
     const handlers = {
-      onPhase: jest.fn(), onPlan: jest.fn(), onSearchStatus: jest.fn(), onToken: jest.fn(),
-      onSources: jest.fn(), onDone: jest.fn(), onError: jest.fn(),
+      onPhase: vi.fn(), onPlan: vi.fn(), onSearchStatus: vi.fn(), onToken: vi.fn(),
+      onSources: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     };
     try {
       await streamAssistantChat({ apiBaseUrl: '/api', query: 'q', dataSource: 'wfp', searchSettings, handlers } as any);
@@ -52,11 +52,11 @@ describe('streamAssistantChat brief sources', () => {
   });
 
   const bodyOf = async (extra: Record<string, unknown>) => {
-    const fetchMock = jest.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'nope', text: async () => '' });
     global.fetch = fetchMock as unknown as typeof fetch;
     const handlers = {
-      onPhase: jest.fn(), onPlan: jest.fn(), onSearchStatus: jest.fn(), onToken: jest.fn(),
-      onSources: jest.fn(), onDone: jest.fn(), onError: jest.fn(),
+      onPhase: vi.fn(), onPlan: vi.fn(), onSearchStatus: vi.fn(), onToken: vi.fn(),
+      onSources: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
     };
     try {
       await streamAssistantChat({ apiBaseUrl: '/api', query: 'q', dataSource: 'wfp', handlers, ...extra } as any);
@@ -91,11 +91,11 @@ describe('streamAssistantChat brief sources', () => {
     const reader = {
       read: async () => (chunks.length ? { value: chunks.shift(), done: false } : { value: undefined, done: true }),
     };
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, body: { getReader: () => reader } }) as unknown as typeof fetch;
-    const onDone = jest.fn();
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, body: { getReader: () => reader } }) as unknown as typeof fetch;
+    const onDone = vi.fn();
     const handlers = {
-      onPhase: jest.fn(), onPlan: jest.fn(), onSearchStatus: jest.fn(), onToken: jest.fn(),
-      onSources: jest.fn(), onDone, onError: jest.fn(),
+      onPhase: vi.fn(), onPlan: vi.fn(), onSearchStatus: vi.fn(), onToken: vi.fn(),
+      onSources: vi.fn(), onDone, onError: vi.fn(),
     };
     await streamAssistantChat({ apiBaseUrl: '/api', query: 'q', dataSource: 'wfp', handlers } as any);
     expect(onDone).toHaveBeenCalledWith(

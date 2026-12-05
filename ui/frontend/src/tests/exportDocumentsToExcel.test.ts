@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { saveAs } from 'file-saver';
 import {
   exportDocumentsToExcel,
@@ -12,7 +13,7 @@ import {
   truncateCell,
 } from '../utils/exportDocumentsToExcel';
 
-jest.mock('file-saver', () => ({ saveAs: jest.fn() }));
+vi.mock('file-saver', () => ({ saveAs: vi.fn() }));
 
 const TAXONOMIES = [{ key: 'sdg', label: 'SDG' }];
 const FIXED_DATE = '2026-10-08T12:00:00Z';
@@ -183,13 +184,15 @@ describe('buildExportFilename', () => {
 });
 
 describe('exportDocumentsToExcel', () => {
-  beforeEach(() => (saveAs as unknown as jest.Mock).mockClear());
+  beforeEach(() => {
+    (saveAs as unknown as Mock).mockClear();
+  });
 
   it('hands the browser a non-empty workbook named for the data source', () => {
     exportDocumentsToExcel([doc()], TAXONOMIES, 'uneg');
 
     expect(saveAs).toHaveBeenCalledTimes(1);
-    const [blob, filename] = (saveAs as unknown as jest.Mock).mock.calls[0];
+    const [blob, filename] = (saveAs as unknown as Mock).mock.calls[0];
     expect(filename).toMatch(/^evidence-lab-documents-uneg-\d{4}-\d{2}-\d{2}\.xlsx$/);
     expect(blob.size).toBeGreaterThan(0);
   });

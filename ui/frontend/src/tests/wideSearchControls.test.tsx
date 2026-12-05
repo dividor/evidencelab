@@ -8,11 +8,11 @@ const DOCS_LABEL = 'Number of documents';
 const renderControls = (overrides: Partial<React.ComponentProps<typeof WideSearchControls>> = {}) => {
   const props = {
     wideSearch: false,
-    onWideSearchToggle: jest.fn(),
+    onWideSearchToggle: vi.fn(),
     wideGroupSize: 5,
-    onWideGroupSizeChange: jest.fn(),
+    onWideGroupSizeChange: vi.fn(),
     wideLimit: 20,
-    onWideLimitChange: jest.fn(),
+    onWideLimitChange: vi.fn(),
     ...overrides,
   };
   render(<WideSearchControls {...props} />);
