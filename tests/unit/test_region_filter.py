@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from pipeline.db.postgres_client_docs import PostgresDocMixin
+from tests.support.sql_render import render
 from ui.backend.services.filter_resolution import (
     NO_MATCH_DOC_ID,
     convert_language_to_doc_ids,
@@ -120,12 +121,13 @@ class TestFetchDocIdsByRegion:
         result = client.fetch_doc_ids_by_region(["Asia and the Pacific"])
         assert result == ["d1", "d2"]
 
-    def test_selection_then_names_bound_whole_and_lowercased(self):
+    def test_selection_then_names_bound_whole_and_lowercased(self, pg_render_conn):
         client, cursor = _make_docs_client([])
         client.fetch_doc_ids_by_region(
             ["Middle East, Northern Africa, and Eastern Europe", " Asia "]
         )
-        sql, params = cursor.execute.call_args[0]
+        query, params = cursor.execute.call_args[0]
+        sql = render(query, pg_render_conn)
         # The user selection must be a bound parameter, never interpolated.
         assert "Middle East" not in sql
         assert params[0] == [

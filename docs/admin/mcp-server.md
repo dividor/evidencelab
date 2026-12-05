@@ -30,6 +30,7 @@ Qdrant + PostgreSQL
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `MCP_HOST` | *required* | Network address the MCP server listens on. The server stops at start-up if it is not set. The Docker Compose files and the cloud templates set `0.0.0.0`, so other containers can reach it. Use `127.0.0.1` to listen on your own machine only |
 | `MCP_PORT` | `8001` | Port the MCP server listens on |
 | `API_SECRET_KEY` | *required* | Shared secret for API key authentication |
 | `AUTH_SECRET_KEY` | *required* | Secret for JWT token verification |

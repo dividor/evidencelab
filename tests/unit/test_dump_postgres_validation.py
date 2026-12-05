@@ -54,13 +54,13 @@ class TestValidateDumpArchive:
                 root_dir=tmp_path, use_prod=False, dump_path=dump
             )
         # First call is the docker compose cp; assert the IN-CONTAINER
-        # destination is the data dir, not /tmp/. The host source path
-        # may legitimately be /tmp/* (pytest's tmp_path), so we only
+        # destination is exactly the file in the data dir, not anywhere
+        # under the container's temp folder. The host source path may
+        # legitimately be in a temp folder (pytest's tmp_path), so we only
         # check the part after the ``postgres:`` container prefix.
         first_cmd = run.call_args_list[0].args[0]
-        assert "/var/lib/postgresql/data/_dump_validate_postgres.dump" in first_cmd
-        container_dest = first_cmd.split("postgres:", 1)[1]
-        assert not container_dest.startswith("/tmp/")
+        container_dest = first_cmd[-1].split("postgres:", 1)[1]
+        assert container_dest == "/var/lib/postgresql/data/_dump_validate_postgres.dump"
 
     def test_raises_when_copy_into_container_fails(self, tmp_path):
         dump = tmp_path / "postgres.dump"
@@ -90,8 +90,11 @@ class TestValidateDumpArchive:
         # Cleanup MUST run even on validation failure — three calls total.
         assert run.call_count == 3
         cleanup_cmd = run.call_args_list[2].args[0]
-        assert "rm -f" in cleanup_cmd
-        assert "_dump_validate_postgres.dump" in cleanup_cmd
+        assert cleanup_cmd[-3:] == [
+            "rm",
+            "-f",
+            "/var/lib/postgresql/data/_dump_validate_postgres.dump",
+        ]
 
     def test_cleanup_runs_even_when_pg_restore_raises(self, tmp_path):
         """An exception during the pg_restore subprocess (not a non-zero
@@ -115,4 +118,4 @@ class TestValidateDumpArchive:
                     root_dir=tmp_path, use_prod=False, dump_path=dump
                 )
         assert len(calls) == 3
-        assert "rm -f" in calls[2]
+        assert calls[2][-3:-1] == ["rm", "-f"]

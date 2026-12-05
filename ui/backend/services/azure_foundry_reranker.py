@@ -5,8 +5,8 @@ import logging
 import os
 import time
 from typing import Any, Dict, List, Optional
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+
+import requests
 
 from pipeline.utilities.llm_retry import delay_for_attempt, retry_after_from_headers
 
@@ -136,13 +136,12 @@ def rerank_with_azure_foundry(
     if not endpoint.startswith("https://"):
         raise ValueError(f"Azure Foundry endpoint must use HTTPS, got: {endpoint!r}")
     api_key = _get_azure_foundry_api_key()
-    request = Request(
+    response_text = _post_waiting_out_rate_limits(
         endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"api-key": api_key, "Content-Type": "application/json"},
-        method="POST",
+        json.dumps(payload).encode("utf-8"),
+        {"api-key": api_key, "Content-Type": "application/json"},
+        deployment,
     )
-    response_text = _post_waiting_out_rate_limits(request, deployment)
     return parse_azure_rerank_response(response_text, len(documents))
 
 
@@ -160,46 +159,56 @@ def max_wait_seconds() -> float:
     return value
 
 
-def _post_waiting_out_rate_limits(request: Request, deployment: str) -> str:
-    """POST REQUEST; on HTTP 429 wait as Azure asks and send it again.
+def _raise_unless_success(response: requests.Response) -> None:
+    """Raise ``requests.HTTPError`` for any answer outside 200-299."""
+    response.raise_for_status()
+    if not 200 <= response.status_code < 300:
+        raise requests.HTTPError(
+            f"Unexpected HTTP {response.status_code} from {response.url}",
+            response=response,
+        )
+
+
+def _post_waiting_out_rate_limits(
+    endpoint: str, body: bytes, headers: Dict[str, str], deployment: str
+) -> str:
+    """POST BODY to ENDPOINT; on HTTP 429 wait as Azure asks and send it again.
 
     Only a rate limit is waited out. Any other error, and a 429 once the total
-    wait would pass ``max_wait_seconds()``, is raised as before.
+    wait would pass ``max_wait_seconds()``, is raised as ``requests.HTTPError``.
     """
     budget = max_wait_seconds()
     waited = 0.0
     attempt = 0
     while True:
-        try:
-            with urlopen(request, timeout=10) as response:
-                return response.read().decode("utf-8")
-        except HTTPError as exc:
-            if exc.code != 429:
-                raise
-            attempt += 1
-            delay = delay_for_attempt(
-                attempt,
-                base=_FIRST_BACKOFF_SECONDS,
-                cap=max(budget, _FIRST_BACKOFF_SECONDS),
-                retry_after=retry_after_from_headers(exc.headers),
-            )
-            if waited + delay > budget:
-                logger.error(
-                    "Azure Foundry reranker %s still rate-limited (HTTP 429) after "
-                    "waiting %.1fs of the %.0fs allowed by %s; giving up",
-                    deployment,
-                    waited,
-                    budget,
-                    MAX_WAIT_SETTING,
-                )
-                raise
-            logger.warning(
-                "Azure Foundry reranker %s is rate-limited (HTTP 429); trying again "
-                "in %.1fs (waited %.1fs of %.0fs)",
+        response = requests.post(endpoint, data=body, headers=headers, timeout=10)
+        if response.status_code != 429:
+            _raise_unless_success(response)
+            return response.content.decode("utf-8")
+        attempt += 1
+        delay = delay_for_attempt(
+            attempt,
+            base=_FIRST_BACKOFF_SECONDS,
+            cap=max(budget, _FIRST_BACKOFF_SECONDS),
+            retry_after=retry_after_from_headers(response.headers),
+        )
+        if waited + delay > budget:
+            logger.error(
+                "Azure Foundry reranker %s still rate-limited (HTTP 429) after "
+                "waiting %.1fs of the %.0fs allowed by %s; giving up",
                 deployment,
-                delay,
                 waited,
                 budget,
+                MAX_WAIT_SETTING,
             )
-            time.sleep(delay)
-            waited += delay
+            _raise_unless_success(response)
+        logger.warning(
+            "Azure Foundry reranker %s is rate-limited (HTTP 429); trying again "
+            "in %.1fs (waited %.1fs of %.0fs)",
+            deployment,
+            delay,
+            waited,
+            budget,
+        )
+        time.sleep(delay)
+        waited += delay

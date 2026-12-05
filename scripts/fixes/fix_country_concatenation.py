@@ -29,6 +29,7 @@ import re
 import time
 
 from dotenv import load_dotenv
+from psycopg2 import sql
 from qdrant_client import QdrantClient, models
 
 logging.basicConfig(
@@ -175,17 +176,22 @@ def fix_postgres_table(conn, table_name, dry_run, file_id=None):
         return 0
 
     # Find all distinct concatenated country values
+    table = sql.Identifier(table_name)
     if file_id:
         cursor.execute(
-            f"SELECT DISTINCT map_country FROM {table_name} "
-            f"WHERE map_country IS NOT NULL AND map_country != '' "
-            f"AND doc_id = %s",
+            sql.SQL(
+                "SELECT DISTINCT map_country FROM {} "
+                "WHERE map_country IS NOT NULL AND map_country != '' "
+                "AND doc_id = %s"
+            ).format(table),
             (str(file_id),),
         )
     else:
         cursor.execute(
-            f"SELECT DISTINCT map_country FROM {table_name} "
-            f"WHERE map_country IS NOT NULL AND map_country != ''"
+            sql.SQL(
+                "SELECT DISTINCT map_country FROM {} "
+                "WHERE map_country IS NOT NULL AND map_country != ''"
+            ).format(table)
         )
     all_values = [row[0] for row in cursor.fetchall()]
 
@@ -214,13 +220,16 @@ def fix_postgres_table(conn, table_name, dry_run, file_id=None):
     for old_val, new_val in mapping.items():
         if file_id:
             cursor.execute(
-                f"UPDATE {table_name} SET map_country = %s "
-                f"WHERE map_country = %s AND doc_id = %s",
+                sql.SQL(
+                    "UPDATE {} SET map_country = %s WHERE map_country = %s AND doc_id = %s"
+                ).format(table),
                 (new_val, old_val, str(file_id)),
             )
         else:
             cursor.execute(
-                f"UPDATE {table_name} SET map_country = %s " f"WHERE map_country = %s",
+                sql.SQL("UPDATE {} SET map_country = %s WHERE map_country = %s").format(
+                    table
+                ),
                 (new_val, old_val),
             )
         logger.info(

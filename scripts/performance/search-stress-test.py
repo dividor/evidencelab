@@ -1,15 +1,15 @@
 import argparse
-import gzip
 import json
 import random
 import statistics
 import threading
 import time
 import urllib.parse
-import urllib.request
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+
+import requests
 
 DEFAULT_QUERY_WORDS = [
     "evaluation",
@@ -205,33 +205,40 @@ def generate_unique_queries(
     return queries
 
 
+def _count_results(body: str) -> int:
+    """How many results a search answer holds, or -1 if it can't tell."""
+    try:
+        data = json.loads(body)
+        if isinstance(data, dict) and "total" in data:
+            return data["total"]
+        if isinstance(data, dict) and "results" in data:
+            return len(data["results"])
+        if isinstance(data, list):
+            return len(data)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return -1
+    return -1
+
+
 def execute_request(
     url: str, timeout: float, api_key: str | None = None
 ) -> tuple[int, float, str | None, int]:
     start_time = time.perf_counter()
+    # Ask for an uncompressed answer, as the earlier urllib client did, so
+    # timings stay comparable. requests still unpacks a gzip answer itself.
+    headers = {"Accept-Encoding": "identity"}
+    if api_key:
+        headers["X-API-Key"] = api_key
     try:
-        req = urllib.request.Request(url)
-        if api_key:
-            req.add_header("X-API-Key", api_key)
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            raw = response.read()
-            if response.headers.get("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)
-            body = raw.decode("utf-8", errors="replace")
-            duration = time.perf_counter() - start_time
-            try:
-                data = json.loads(body)
-                if isinstance(data, dict) and "total" in data:
-                    num_results = data["total"]
-                elif isinstance(data, dict) and "results" in data:
-                    num_results = len(data["results"])
-                elif isinstance(data, list):
-                    num_results = len(data)
-                else:
-                    num_results = -1
-            except (json.JSONDecodeError, TypeError, ValueError):
-                num_results = -1
-            return response.status, duration, None, num_results
+        response = requests.get(url, headers=headers, timeout=timeout)
+        response.raise_for_status()
+        if not 200 <= response.status_code < 300:
+            raise requests.HTTPError(
+                f"Unexpected HTTP {response.status_code}", response=response
+            )
+        body = response.content.decode("utf-8", errors="replace")
+        duration = time.perf_counter() - start_time
+        return response.status_code, duration, None, _count_results(body)
     except Exception as exc:
         duration = time.perf_counter() - start_time
         return 0, duration, str(exc), 0

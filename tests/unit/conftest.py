@@ -13,6 +13,18 @@ sys.path.insert(0, str(project_root))
 
 
 @pytest.fixture
+def pg_render_conn():
+    """A psycopg2 connection that can render SQL objects but runs nothing.
+
+    See tests/support/sql_render.py for how it works without a database.
+    """
+    from tests.support.sql_render import unconnected_pg_connection
+
+    with unconnected_pg_connection() as conn:
+        yield conn
+
+
+@pytest.fixture
 def one_data_source(monkeypatch):
     """A deployment with one data source, so a request may name none."""
     from pipeline.db import config as db_config

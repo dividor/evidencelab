@@ -59,6 +59,7 @@ from collections import defaultdict, namedtuple
 from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
+from psycopg2 import sql
 
 logging.basicConfig(
     level=logging.INFO,
@@ -161,21 +162,31 @@ def _postgres_conn():
     return psycopg2.connect(dsn)
 
 
-def fetch_doc_values(conn, table: str, specs: List[FieldSpec]) -> List[Dict[str, Any]]:
-    """Fetch each doc's authoritative value for every spec'd field.
+def doc_values_query(
+    table: str, specs: List[FieldSpec]
+) -> Tuple[sql.Composed, List[str]]:
+    """The SELECT for ``fetch_doc_values`` and its parameters.
 
-    Column names are validated identifiers (interpolated); JSONB keys are passed
-    as bound parameters, so no user value is interpolated into the SQL string.
+    Column names go in as quoted identifiers; JSONB keys are passed as bound
+    parameters, so no value is written into the SQL text.
     """
-    select_parts = ["doc_id"]
+    select_parts: List[sql.Composable] = [sql.SQL("doc_id")]
     params: List[str] = []
     for spec in specs:
         if spec.kind == "column":
-            select_parts.append(spec.source_key)  # validated identifier
+            select_parts.append(sql.Identifier(spec.source_key))
         else:
-            select_parts.append("src_doc_raw_metadata->>%s")
+            select_parts.append(sql.SQL("src_doc_raw_metadata->>%s"))
             params.append(spec.source_key)
-    query = f"SELECT {', '.join(select_parts)} FROM {table}"  # nosec B608
+    query = sql.SQL("SELECT {} FROM {}").format(
+        sql.SQL(", ").join(select_parts), sql.Identifier(table)
+    )
+    return query, params
+
+
+def fetch_doc_values(conn, table: str, specs: List[FieldSpec]) -> List[Dict[str, Any]]:
+    """Fetch each doc's authoritative value for every spec'd field."""
+    query, params = doc_values_query(table, specs)
     with conn.cursor() as cur:
         cur.execute(query, params)
         rows = cur.fetchall()
@@ -319,7 +330,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     conn = _postgres_conn()
     try:
-        rows = fetch_doc_values(conn, f"docs_{subdir}", specs)
+        # Lowercased as Postgres did when the name was unquoted.
+        rows = fetch_doc_values(conn, f"docs_{subdir}".lower(), specs)
     finally:
         conn.close()
 

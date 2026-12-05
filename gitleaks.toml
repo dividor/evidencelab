@@ -1,8 +1,10 @@
-title = "Gitleaks config for EvidenceLab"
+# Gitleaks settings for Evidence Lab, read by CI's Gitleaks step.
+#
+# The default rules are switched on here. Until December 2026 this file held
+# only an allowlist, which made CI's Gitleaks run with no rules at all, so it
+# could never find anything. Known non-secrets are recorded one finding at a
+# time in .gitleaksignore, never by file or pattern.
+title = "Gitleaks config for Evidence Lab"
 
-[allowlist]
-  description = "Known false positives"
-  regexTarget = "line"
-  regexes = [
-    '''tokenizer=self\._tokenizer.*chunker=hybrid_chunker''',
-  ]
+[extend]
+useDefault = true

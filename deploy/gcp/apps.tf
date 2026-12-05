@@ -142,7 +142,7 @@ resource "google_cloud_run_v2_service" "web" {
     dynamic "containers" {
       for_each = {
         api = { args = ["uvicorn", "ui.backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"], port = 8000, size = var.web.api, env = { API_ROOT_PATH = "/api" } }
-        mcp = { args = ["python", "-m", "mcp_server.http_server"], port = 8001, size = var.web.mcp, env = {} }
+        mcp = { args = ["python", "-m", "mcp_server.http_server"], port = 8001, size = var.web.mcp, env = { MCP_HOST = "0.0.0.0" } }
       }
       content {
         name    = containers.key

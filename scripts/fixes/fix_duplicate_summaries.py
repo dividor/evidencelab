@@ -5,6 +5,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from psycopg2 import sql
+
 # Add repo root to path
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 
@@ -127,6 +129,15 @@ def process_doc_worker(doc_id, doc_data, data_source, wet_run):
         return False
 
 
+def summarized_docs_query(docs_table: str) -> sql.Composed:
+    """Documents in ``docs_table`` that have a stored full summary."""
+    return sql.SQL("""
+        SELECT doc_id, sys_data, map_title
+        FROM {}
+        WHERE sys_data ->> 'sys_full_summary' IS NOT NULL
+    """).format(sql.Identifier(docs_table))
+
+
 def fix_duplicate_summaries(
     data_source: str,
     dry_run: bool = True,
@@ -144,11 +155,7 @@ def fix_duplicate_summaries(
     # 1. Identify affected documents
     logger.info("Querying for affected documents...")
 
-    query = f"""
-        SELECT doc_id, sys_data, map_title
-        FROM docs_{data_source}
-        WHERE sys_data ->> 'sys_full_summary' IS NOT NULL
-    """
+    query = summarized_docs_query(db.pg.docs_table)
 
     all_docs = {}
     # Access protected member _get_conn from PostgresClient

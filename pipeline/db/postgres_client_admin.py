@@ -2,7 +2,56 @@
 
 from __future__ import annotations
 
-from typing import List
+from typing import Iterable, List, Tuple
+
+from psycopg2 import sql
+
+# Indexes on the docs table, for stats and filtering: name suffix and the
+# fixed column list each one covers. Search (pg_trgm) and JSONB indexes moved
+# to Alembic migration 0003.
+_DOCS_INDEXES: Tuple[Tuple[str, str], ...] = (
+    ("org", "map_organization"),
+    ("type", "map_document_type"),
+    ("year", "map_published_year"),
+    ("lang", "map_language"),
+    ("status", "sys_status"),
+    ("params", "map_organization, map_published_year, map_document_type"),
+    ("ts", "sys_status_timestamp DESC"),
+    # Composite indexes for stats aggregation
+    ("org_status", "map_organization, sys_status"),
+    ("type_status", "map_document_type, sys_status"),
+    ("year_status", "map_published_year, sys_status"),
+    ("lang_status", "map_language, sys_status"),
+    ("format_status", "sys_file_format, sys_status"),
+)
+
+
+def _infer_column_type(key: str, value: object) -> sql.SQL:
+    """The Postgres column type for a sys_* field, from its name and value."""
+    if key.endswith("_timestamp"):
+        return sql.SQL("TIMESTAMPTZ")
+    if isinstance(value, bool):
+        return sql.SQL("BOOLEAN")
+    if isinstance(value, int):
+        return sql.SQL("BIGINT")
+    if isinstance(value, float):
+        return sql.SQL("DOUBLE PRECISION")
+    if isinstance(value, (dict, list)):
+        return sql.SQL("JSONB")
+    return sql.SQL("TEXT")
+
+
+def _alter_add_columns(table: str, additions: Iterable[sql.Composable]) -> sql.Composed:
+    """``ALTER TABLE <table> ADD COLUMN IF NOT EXISTS ..., ...``."""
+    return sql.SQL("ALTER TABLE {} {}").format(
+        sql.Identifier(table), sql.SQL(", ").join(additions)
+    )
+
+
+def _add_column(name: str, column_type: sql.SQL) -> sql.Composed:
+    return sql.SQL("ADD COLUMN IF NOT EXISTS {} {}").format(
+        sql.Identifier(name), column_type
+    )
 
 
 class PostgresAdminMixin:
@@ -17,30 +66,49 @@ class PostgresAdminMixin:
     def _get_conn(self):
         raise NotImplementedError
 
+    def _execute_and_commit(self, query: sql.Composable) -> None:
+        with self._get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query)
+            conn.commit()
+
     def fetch_existing_doc_ids(self) -> List[str]:
-        query = f"SELECT doc_id FROM {self.docs_table}"
+        query = sql.SQL("SELECT doc_id FROM {}").format(sql.Identifier(self.docs_table))
         with self._get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(query)
                 return [str(row[0]) for row in cur.fetchall()]
 
     def fetch_existing_chunk_ids(self) -> List[str]:
-        query = f"SELECT chunk_id FROM {self.chunks_table}"
+        query = sql.SQL("SELECT chunk_id FROM {}").format(
+            sql.Identifier(self.chunks_table)
+        )
         with self._get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(query)
                 return [str(row[0]) for row in cur.fetchall()]
 
     def truncate_tables(self) -> None:
-        query = f"TRUNCATE TABLE {self.docs_table}, {self.chunks_table}"
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        query = sql.SQL("TRUNCATE TABLE {}, {}").format(
+            sql.Identifier(self.docs_table), sql.Identifier(self.chunks_table)
+        )
+        self._execute_and_commit(query)
+
+    def _docs_index_statements(self) -> List[sql.Composed]:
+        return [
+            sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}({})").format(
+                sql.Identifier(f"ix_{self.docs_table}_{suffix}"),
+                sql.Identifier(self.docs_table),
+                sql.SQL(columns),
+            )
+            for suffix, columns in _DOCS_INDEXES
+        ]
 
     def ensure_sidecar_tables(self) -> None:
-        create_docs = f"""
-            CREATE TABLE IF NOT EXISTS {self.docs_table} (
+        docs = sql.Identifier(self.docs_table)
+        chunks = sql.Identifier(self.chunks_table)
+        create_docs = sql.SQL("""
+            CREATE TABLE IF NOT EXISTS {docs} (
                 doc_id TEXT PRIMARY KEY,
                 src_doc_raw_metadata JSONB,
                 map_title TEXT,
@@ -62,11 +130,11 @@ class PostgresAdminMixin:
                 sys_data JSONB,
                 sys_qdrant_legacy JSONB
             )
-        """
-        create_chunks = f"""
-            CREATE TABLE IF NOT EXISTS {self.chunks_table} (
+        """).format(docs=docs)
+        create_chunks = sql.SQL("""
+            CREATE TABLE IF NOT EXISTS {chunks} (
                 chunk_id TEXT PRIMARY KEY,
-                doc_id TEXT REFERENCES {self.docs_table}(doc_id) ON DELETE CASCADE,
+                doc_id TEXT REFERENCES {docs}(doc_id) ON DELETE CASCADE,
                 sys_text TEXT,
                 sys_page_num INTEGER,
                 sys_headings JSONB,
@@ -75,43 +143,13 @@ class PostgresAdminMixin:
                 sys_data JSONB,
                 sys_qdrant_legacy JSONB
             )
-        """
-        create_index = f"""
-            CREATE INDEX IF NOT EXISTS ix_{self.chunks_table}_doc_id
-            ON {self.chunks_table}(doc_id)
-        """
-        # Indexes for stats and filtering
-        create_docs_indexes = [
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_org "
-            f"ON {self.docs_table}(map_organization)",
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_type "
-            f"ON {self.docs_table}(map_document_type)",
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_year "
-            f"ON {self.docs_table}(map_published_year)",
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_lang "
-            f"ON {self.docs_table}(map_language)",
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_status "
-            f"ON {self.docs_table}(sys_status)",
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_params "
-            f"ON {self.docs_table}(map_organization, map_published_year, map_document_type)",
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_ts "
-            f"ON {self.docs_table}(sys_status_timestamp DESC)",
-            # Composite indexes for stats aggregation
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_org_status "
-            f"ON {self.docs_table}(map_organization, sys_status)",
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_type_status "
-            f"ON {self.docs_table}(map_document_type, sys_status)",
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_year_status "
-            f"ON {self.docs_table}(map_published_year, sys_status)",
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_lang_status "
-            f"ON {self.docs_table}(map_language, sys_status)",
-            f"CREATE INDEX IF NOT EXISTS ix_{self.docs_table}_format_status "
-            f"ON {self.docs_table}(sys_file_format, sys_status)",
-            # Search optimization (requires pg_trgm)
-            # MOVED TO ALEMBIC MIGRATION 0003
-            # JSONB optimization
-            # MOVED TO ALEMBIC MIGRATION 0003
-        ]
+        """).format(chunks=chunks, docs=docs)
+        create_index = sql.SQL("""
+            CREATE INDEX IF NOT EXISTS {index}
+            ON {chunks}(doc_id)
+        """).format(
+            index=sql.Identifier(f"ix_{self.chunks_table}_doc_id"), chunks=chunks
+        )
 
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -134,110 +172,73 @@ class PostgresAdminMixin:
         # Create indexes after columns exist
         with self._get_conn() as conn:
             with conn.cursor() as cur:
-                for idx_sql in create_docs_indexes:
+                for idx_sql in self._docs_index_statements():
                     cur.execute(idx_sql)
             conn.commit()
 
     def ensure_sys_status_columns(self) -> None:
-        query = f"""
-            ALTER TABLE {self.docs_table}
+        query = sql.SQL("""
+            ALTER TABLE {}
                 ADD COLUMN IF NOT EXISTS sys_status TEXT,
                 ADD COLUMN IF NOT EXISTS sys_status_timestamp TIMESTAMPTZ
-        """
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        """).format(sql.Identifier(self.docs_table))
+        self._execute_and_commit(query)
 
     def ensure_chunk_tag_section_type(self) -> None:
-        query = f"""
-            ALTER TABLE {self.chunks_table}
+        query = sql.SQL("""
+            ALTER TABLE {}
                 ADD COLUMN IF NOT EXISTS tag_section_type TEXT
-        """
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        """).format(sql.Identifier(self.chunks_table))
+        self._execute_and_commit(query)
 
     def ensure_ocr_columns(self) -> None:
         """Add OCR-fallback columns if missing (tables created before migration 0020)."""
-        query = f"""
-            ALTER TABLE {self.docs_table}
+        query = sql.SQL("""
+            ALTER TABLE {}
                 ADD COLUMN IF NOT EXISTS sys_parsed_folder TEXT,
                 ADD COLUMN IF NOT EXISTS sys_ocr_applied BOOLEAN DEFAULT FALSE
-        """
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        """).format(sql.Identifier(self.docs_table))
+        self._execute_and_commit(query)
 
     def ensure_sys_file_format_column(self) -> None:
         """Add sys_file_format column if missing (for tables created before this column)."""
-        query = f"""
-            ALTER TABLE {self.docs_table}
+        query = sql.SQL("""
+            ALTER TABLE {}
                 ADD COLUMN IF NOT EXISTS sys_file_format TEXT
-        """
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        """).format(sql.Identifier(self.docs_table))
+        self._execute_and_commit(query)
 
     def ensure_sys_full_summary_column(self) -> None:
-        query = f"""
-            ALTER TABLE {self.docs_table}
+        query = sql.SQL("""
+            ALTER TABLE {}
                 ADD COLUMN IF NOT EXISTS sys_full_summary TEXT
-        """
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        """).format(sql.Identifier(self.docs_table))
+        self._execute_and_commit(query)
 
     def ensure_doc_raw_metadata_column(self) -> None:
-        query = f"""
-            ALTER TABLE {self.docs_table}
+        query = sql.SQL("""
+            ALTER TABLE {}
                 ADD COLUMN IF NOT EXISTS src_doc_raw_metadata JSONB
-        """
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        """).format(sql.Identifier(self.docs_table))
+        self._execute_and_commit(query)
 
     def ensure_sys_doc_taxonomies_column(self) -> None:
-        query = f"""
-            ALTER TABLE {self.docs_table}
+        query = sql.SQL("""
+            ALTER TABLE {}
                 ADD COLUMN IF NOT EXISTS sys_taxonomies JSONB
-        """
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        """).format(sql.Identifier(self.docs_table))
+        self._execute_and_commit(query)
 
     def ensure_sys_chunk_taxonomies_column(self) -> None:
-        query = f"""
-            ALTER TABLE {self.chunks_table}
+        query = sql.SQL("""
+            ALTER TABLE {}
                 ADD COLUMN IF NOT EXISTS sys_taxonomies JSONB
-        """
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        """).format(sql.Identifier(self.chunks_table))
+        self._execute_and_commit(query)
 
     def ensure_sys_doc_columns(self, sys_fields: dict) -> None:
         if not sys_fields:
             return
-
-        def _infer_type(key: str, value: object) -> str:
-            if key.endswith("_timestamp"):
-                return "TIMESTAMPTZ"
-            if isinstance(value, bool):
-                return "BOOLEAN"
-            if isinstance(value, int):
-                return "BIGINT"
-            if isinstance(value, float):
-                return "DOUBLE PRECISION"
-            if isinstance(value, (dict, list)):
-                return "JSONB"
-            return "TEXT"
 
         additions = []
         for key, value in sys_fields.items():
@@ -247,19 +248,13 @@ class PostgresAdminMixin:
                 continue
             if key in self._ensured_doc_sys_columns:
                 continue
-            additions.append(
-                f"ADD COLUMN IF NOT EXISTS {key} {_infer_type(key, value)}"
-            )
+            additions.append(_add_column(key, _infer_column_type(key, value)))
             self._ensured_doc_sys_columns.add(key)
 
         if not additions:
             return
 
-        query = f"ALTER TABLE {self.docs_table} {', '.join(additions)}"
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        self._execute_and_commit(_alter_add_columns(self.docs_table, additions))
 
     def ensure_map_doc_columns(self, map_fields: dict) -> None:
         """Auto-create missing map_* columns derived from config field_mapping."""
@@ -272,34 +267,17 @@ class PostgresAdminMixin:
                 continue
             if key in self._ensured_doc_map_columns:
                 continue
-            additions.append(f"ADD COLUMN IF NOT EXISTS {key} TEXT")
+            additions.append(_add_column(key, sql.SQL("TEXT")))
             self._ensured_doc_map_columns.add(key)
 
         if not additions:
             return
 
-        query = f"ALTER TABLE {self.docs_table} {', '.join(additions)}"
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        self._execute_and_commit(_alter_add_columns(self.docs_table, additions))
 
     def ensure_sys_chunk_columns(self, sys_fields: dict) -> None:
         if not sys_fields:
             return
-
-        def _infer_type(key: str, value: object) -> str:
-            if key.endswith("_timestamp"):
-                return "TIMESTAMPTZ"
-            if isinstance(value, bool):
-                return "BOOLEAN"
-            if isinstance(value, int):
-                return "BIGINT"
-            if isinstance(value, float):
-                return "DOUBLE PRECISION"
-            if isinstance(value, (dict, list)):
-                return "JSONB"
-            return "TEXT"
 
         additions = []
         for key, value in sys_fields.items():
@@ -309,35 +287,18 @@ class PostgresAdminMixin:
                 continue
             if key in self._ensured_chunk_sys_columns:
                 continue
-            additions.append(
-                f"ADD COLUMN IF NOT EXISTS {key} {_infer_type(key, value)}"
-            )
+            additions.append(_add_column(key, _infer_column_type(key, value)))
             self._ensured_chunk_sys_columns.add(key)
 
         if not additions:
             return
 
-        query = f"ALTER TABLE {self.chunks_table} {', '.join(additions)}"
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        self._execute_and_commit(_alter_add_columns(self.chunks_table, additions))
 
     def ensure_qdrant_legacy_columns(self) -> None:
-        query = f"""
-            ALTER TABLE {self.docs_table}
-                ADD COLUMN IF NOT EXISTS sys_qdrant_legacy JSONB
-        """
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
-
-        query = f"""
-            ALTER TABLE {self.chunks_table}
-                ADD COLUMN IF NOT EXISTS sys_qdrant_legacy JSONB
-        """
-        with self._get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query)
-            conn.commit()
+        for table in (self.docs_table, self.chunks_table):
+            query = sql.SQL("""
+                ALTER TABLE {}
+                    ADD COLUMN IF NOT EXISTS sys_qdrant_legacy JSONB
+            """).format(sql.Identifier(table))
+            self._execute_and_commit(query)

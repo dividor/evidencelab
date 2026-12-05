@@ -629,7 +629,7 @@ def main():
         f"  (identical PDF, updated metadata)"
     )
     print(f"  Re-ingest (PDF changed):   {pdf_different:>6d}")
-    print(f"  Delete from DB:            {len(only_old):>6d}" f"  (nodes only in old)")
+    print(f"  Remove from DB:            {len(only_old):>6d}" f"  (nodes only in old)")
     print(
         f"  Regressions (had PDF, now error): {pdf_old_only:>4d}"
         f"  (keep old PDF, update metadata)"

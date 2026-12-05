@@ -174,3 +174,21 @@ def test_passages_without_findings_do_not_invalidate_selected_evidence():
     )
     assert selected == {2: ["Clinic schedule", "Weekday hours are 08:00 to 16:00."]}
     assert issues == []
+
+
+def test_check_selection_when_finding_line_missing_then_names_valid_range():
+    from ui.backend.services.brief_evidence_selection import (
+        BriefEvidenceSelection,
+        _check_selection,
+    )
+
+    selection = BriefEvidenceSelection.model_validate(
+        {
+            "section_subject": "Clinic opening hours",
+            "passages": [{"citation": 4, "subject_line": 0, "finding_lines": [1, 9]}],
+        }
+    )
+    _, issues = _check_selection(
+        selection, {4: ["Clinic schedule", "Weekday hours", "Weekend hours"]}
+    )
+    assert issues == ["Select finding lines from 1 to 2 in [4]."]

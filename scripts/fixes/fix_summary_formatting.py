@@ -33,6 +33,8 @@ import sys
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 
+from psycopg2 import sql  # noqa: E402
+
 from pipeline.db import get_db  # noqa: E402
 
 logging.basicConfig(
@@ -139,6 +141,23 @@ def classify_and_fix(text: str) -> tuple[str, str]:
     return "unknown", text
 
 
+def broken_summaries_query(docs_table: str) -> sql.Composed:
+    """Summaries that don't start with the "## Summary" heading."""
+    return sql.SQL(
+        "SELECT doc_id, sys_full_summary FROM {} "
+        "WHERE sys_full_summary IS NOT NULL "
+        "AND sys_full_summary != '' "
+        "AND sys_full_summary !~ '^## Summary'"
+    ).format(sql.Identifier(docs_table))
+
+
+def update_summary_query(docs_table: str) -> sql.Composed:
+    """Set one document's summary; parameters are (summary, doc_id)."""
+    return sql.SQL("UPDATE {} SET sys_full_summary = %s WHERE doc_id = %s").format(
+        sql.Identifier(docs_table)
+    )
+
+
 def fix_summaries(data_source: str, dry_run: bool = True, limit: int = 0):
     db = get_db(data_source)
     docs_table = db.pg.docs_table
@@ -147,12 +166,7 @@ def fix_summaries(data_source: str, dry_run: bool = True, limit: int = 0):
 
     with db.pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                f"SELECT doc_id, sys_full_summary FROM {docs_table} "
-                f"WHERE sys_full_summary IS NOT NULL "
-                f"AND sys_full_summary != '' "
-                f"AND sys_full_summary !~ '^## Summary'"
-            )
+            cur.execute(broken_summaries_query(docs_table))
             rows = cur.fetchall()
 
     logger.info("Found %d summaries with broken formatting", len(rows))
@@ -200,10 +214,7 @@ def fix_summaries(data_source: str, dry_run: bool = True, limit: int = 0):
             for doc_id, fixed_summary in fixed_rows:
                 try:
                     cur.execute(
-                        f"UPDATE {docs_table} "
-                        f"SET sys_full_summary = %s "
-                        f"WHERE doc_id = %s",
-                        (fixed_summary, doc_id),
+                        update_summary_query(docs_table), (fixed_summary, doc_id)
                     )
                     updated += 1
                 except Exception as e:

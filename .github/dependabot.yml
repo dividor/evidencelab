@@ -3,6 +3,9 @@ updates:
   # Every update targets the default branch, main. Updates run weekly so that
   # fixes arrive while they are small; CI's dependency and image scans fail a
   # pull request on any known advisory, so a missed update shows up at once.
+  # Every dependency file in the repository has an entry here
+  # (tests/unit/test_ci_scanners_block.py checks), and Dependabot security
+  # updates are on, so a new advisory gets a fix pull request within hours.
   # Python dependencies
   - package-ecosystem: "pip"
     directory: "/"
@@ -19,12 +22,45 @@ updates:
       # Pin onnxruntime - v1.24+ has compatibility issues
       - dependency-name: "onnxruntime"
 
+  # The API's own requirements file, installed into the same image
+  - package-ecosystem: "pip"
+    directory: "/ui/backend"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "python"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # The analysis notebooks' requirements
+  - package-ecosystem: "pip"
+    directory: "/notebooks"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "python"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
   # NPM dependencies for frontend
   - package-ecosystem: "npm"
     directory: "/ui/frontend"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "javascript"
+
+  # The Heatmapper app the MCP server serves (mcp_server/resources/heatmap)
+  - package-ecosystem: "npm"
+    directory: "/mcp_server/resources/heatmap"
+    schedule:
+      interval: "weekly"
     labels:
       - "dependencies"
       - "javascript"

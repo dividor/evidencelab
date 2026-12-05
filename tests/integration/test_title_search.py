@@ -28,6 +28,7 @@ def test_title_search_keyword_matches_existing_doc():
             "limit": 50,
             "data_source": DATA_SOURCE,
         },
+        timeout=120,
     )
     assert (
         response.status_code == 200

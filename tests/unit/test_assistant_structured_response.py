@@ -47,11 +47,15 @@ def _model(*responses):
     return model, invoke
 
 
+# The user request every test sends.
+_REQUEST_TEXT = "Select from excerpts 1 and 2."
+
+
 async def _request(model, force_tool_choice=True):
     return await request_structured_response(
         model,
         "Select relevant excerpts.",
-        "Select from excerpts 1 and 2.",
+        _REQUEST_TEXT,
         [],
         {},
         TypeAdapter(list[int]),
@@ -91,9 +95,7 @@ async def test_request_when_model_refuses_forced_tool_choice_then_none_is_sent()
     # The model is told to call the tool, before and after the request.
     system, request = invoke.await_args.args[0]
     assert system.content.endswith(_UNFORCED_INSTRUCTION)
-    assert request.content == (
-        "Select from excerpts 1 and 2.\n\n" + _UNFORCED_INSTRUCTION
-    )
+    assert request.content == _REQUEST_TEXT + "\n\n" + _UNFORCED_INSTRUCTION
 
 
 @pytest.mark.asyncio
@@ -105,7 +107,7 @@ async def test_request_when_model_can_be_forced_then_request_is_left_as_written(
     assert system.content.endswith(
         "Call submit_result once. Put the requested JSON value in its result argument."
     )
-    assert request.content == "Select from excerpts 1 and 2."
+    assert request.content == _REQUEST_TEXT
 
 
 @pytest.mark.asyncio

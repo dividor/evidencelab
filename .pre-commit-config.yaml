@@ -61,27 +61,19 @@ repos:
         exclude: ^(tests/|scripts/|alembic/)
 
   # Python security scanning with Bandit
-  # Fails on MEDIUM and HIGH severity issues (-ll).
-  # Fails on MEDIUM and HIGH severity issues (-ll).
-  # Skipped checks (confirmed false positives — each is documented here):
-  # - B310: urlopen() calls in azure_foundry_reranker.py and search_models.py;
-  #         both validate that the URL scheme is http/https before calling urlopen,
-  #         but bandit cannot follow that control flow statically.
-  # - B608: SQL built with f-strings for table/column names derived from config,
-  #         never from user input; all user-supplied values use %s parameterisation.
-  # - B104: Binding to 0.0.0.0 is intentional for the MCP/A2A HTTP server.
+  # Any medium or high severity finding in any Python file fails the hook,
+  # tests and migrations included. Every check is on, and --ignore-nosec
+  # means a `# nosec` comment can't hide a finding: fix the code instead.
   - repo: https://github.com/PyCQA/bandit
     rev: 1.9.4
     hooks:
       - id: bandit
-        args: ['-r', '-ll', '--skip', 'B310,B608,B104,B615', '--exclude', 'tests,node_modules,.venv']
-        exclude: ^(tests/|alembic/|analysis/prototypes/|pipeline/integration/)
+        args: ['-ll', '--ignore-nosec']
 
   # Dockerfile linting with Hadolint
-  # The same three ignored rules as CI's Hadolint steps (.github/workflows/ci.yml):
-  # - DL3008/DL3013: Pin versions in apt/pip (pip versions are pinned in
-  #   requirements.txt; apt takes Debian's current security fixes)
-  # - DL3042: Avoid cache dir (handled differently)
+  # The one rule CI's Hadolint step for the Python image also leaves off
+  # (.github/workflows/ci.yml explains why): DL3008, pin every Debian
+  # package version. Pinned versions would block Debian's security fixes.
   - repo: https://github.com/hadolint/hadolint
     rev: v2.15.1
     hooks:
@@ -91,7 +83,7 @@ repos:
         # Keep this the version CI's hadolint-action runs, so a commit that
         # passes here passes CI (tests/unit/test_ci_scanners_block.py).
         entry: ghcr.io/hadolint/hadolint:v2.15.1 hadolint
-        args: ['--ignore', 'DL3008', '--ignore', 'DL3013', '--ignore', 'DL3042']
+        args: ['--ignore', 'DL3008']
 
   # Secret scanning with detect-secrets
   - repo: https://github.com/Yelp/detect-secrets

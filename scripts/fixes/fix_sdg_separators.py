@@ -21,6 +21,8 @@ import sys
 # Add repo root to path
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 
+from psycopg2 import sql  # noqa: E402
+
 from pipeline.db import get_db  # noqa: E402
 
 # Configure logging
@@ -30,6 +32,30 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)],
 )
 logger = logging.getLogger(__name__)
+
+
+def unseparated_sdgs_query(docs_table: str) -> sql.Composed:
+    """Documents whose sdgs metadata has no "; " separator yet."""
+    return sql.SQL("""
+        SELECT doc_id, src_doc_raw_metadata->>'sdgs' as sdgs
+        FROM {}
+        WHERE src_doc_raw_metadata->>'sdgs' IS NOT NULL
+          AND src_doc_raw_metadata->>'sdgs' != ''
+          AND src_doc_raw_metadata->>'sdgs' NOT LIKE '%; %'
+    """).format(sql.Identifier(docs_table))
+
+
+def update_sdgs_query(docs_table: str) -> sql.Composed:
+    """Set one document's sdgs metadata; parameters are (sdgs, doc_id)."""
+    return sql.SQL("""
+        UPDATE {}
+        SET src_doc_raw_metadata = jsonb_set(
+            src_doc_raw_metadata,
+            '{{sdgs}}',
+            to_jsonb(%s::text)
+        )
+        WHERE doc_id = %s
+    """).format(sql.Identifier(docs_table))
 
 
 def fix_sdg_separators(data_source: str, dry_run: bool = False):
@@ -44,13 +70,7 @@ def fix_sdg_separators(data_source: str, dry_run: bool = False):
     # Fetch all documents with sdgs field in metadata that need fixing
     with db.pg._get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"""
-                SELECT doc_id, src_doc_raw_metadata->>'sdgs' as sdgs
-                FROM {docs_table}
-                WHERE src_doc_raw_metadata->>'sdgs' IS NOT NULL
-                  AND src_doc_raw_metadata->>'sdgs' != ''
-                  AND src_doc_raw_metadata->>'sdgs' NOT LIKE '%; %'
-            """)
+            cur.execute(unseparated_sdgs_query(docs_table))
             rows = cur.fetchall()
 
     logger.info(f"Found {len(rows)} documents with SDG data needing fixes")
@@ -84,18 +104,7 @@ def fix_sdg_separators(data_source: str, dry_run: bool = False):
                 fixed_sdg = re.sub(r"(SDG\d+[^S]*?)(?=SDG)", r"\1; ", sdgs)
 
                 # Update the sdgs field in the JSONB column
-                cur.execute(
-                    f"""
-                    UPDATE {docs_table}
-                    SET src_doc_raw_metadata = jsonb_set(
-                        src_doc_raw_metadata,
-                        '{{sdgs}}',
-                        to_jsonb(%s::text)
-                    )
-                    WHERE doc_id = %s
-                    """,
-                    (fixed_sdg, doc_id),
-                )
+                cur.execute(update_sdgs_query(docs_table), (fixed_sdg, doc_id))
                 updated += 1
 
                 if updated % 1000 == 0:

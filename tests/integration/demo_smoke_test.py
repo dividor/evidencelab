@@ -15,9 +15,9 @@ import os
 import re
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
+
+import requests
 
 API_URL = os.environ.get("API_URL", "http://localhost:8000")
 MCP_URL = os.environ.get("MCP_URL", "http://localhost:8001")
@@ -35,31 +35,30 @@ _failures = []
 
 
 def _get(url, headers=None):
-    req = urllib.request.Request(url, headers=headers or {})
     try:
-        resp = urllib.request.urlopen(req, timeout=15)
-        return resp.status, resp.read().decode()
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode()
-    except Exception as e:
+        resp = requests.get(url, headers=headers or {}, timeout=15)
+    except requests.RequestException as e:
         return 0, str(e)
+    return resp.status_code, resp.content.decode()
 
 
 def _post_json(url, data, headers=None):
-    body = json.dumps(data).encode()
     hdrs = {"Content-Type": "application/json", **(headers or {})}
-    req = urllib.request.Request(url, data=body, headers=hdrs, method="POST")
     try:
-        resp = urllib.request.urlopen(req, timeout=A2A_REQUEST_TIMEOUT_SECONDS)
-        return resp.status, json.loads(resp.read().decode())
-    except urllib.error.HTTPError as e:
-        try:
-            body = json.loads(e.read().decode())
-        except Exception:
-            body = {}
-        return e.code, body
-    except Exception as e:
+        resp = requests.post(
+            url,
+            data=json.dumps(data).encode(),
+            headers=hdrs,
+            timeout=A2A_REQUEST_TIMEOUT_SECONDS,
+        )
+    except requests.RequestException as e:
         return 0, {"error": str(e)}
+    try:
+        return resp.status_code, resp.json()
+    except ValueError as e:
+        if resp.ok:
+            return 0, {"error": str(e)}
+        return resp.status_code, {}
 
 
 def check(label, passed, detail=""):
@@ -83,17 +82,21 @@ def _research_events(combo, auth, **request_fields):
         "reranker_model": combo.get("reranker_model"),
         **request_fields,
     }
-    request = urllib.request.Request(
-        f"{API_URL}/assistant/chat/stream",
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", **auth},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(
-            request, timeout=RESEARCH_REQUEST_TIMEOUT_SECONDS
+        with requests.post(
+            f"{API_URL}/assistant/chat/stream",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json", **auth},
+            timeout=RESEARCH_REQUEST_TIMEOUT_SECONDS,
+            stream=True,
         ) as resp:
-            return [json.loads(line[6:]) for line in resp if line.startswith(b"data: ")]
+            resp.raise_for_status()
+            return [
+                json.loads(line[6:])
+                for line in resp.iter_lines()
+                if line.startswith(b"data: ")
+            ]
+    # requests' errors are OSErrors, as urllib's were.
     except (OSError, ValueError) as exc:
         check("Research stream completed", False, str(exc))
         return []

@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import text
+from sqlalchemy import Select, TextClause, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ui.backend.auth.db import get_async_session
@@ -163,29 +163,35 @@ def _resolve_date_range(
 
 
 # ---------------------------------------------------------------------------
-# SQL construction — values are parameterised; only whitelisted identifiers
-# are interpolated.
+# SQL construction. SQLAlchemy assembles each query from fixed SQL pieces
+# written in this module; every value arrives as a bound parameter.
 # ---------------------------------------------------------------------------
 
+# The rows inside the chosen date range.
+_IN_RANGE = "ua.created_at >= :from_dt AND ua.created_at < :to_dt"
 
-def _activity_type_clause(activity_type: Optional[str]) -> str:
-    """Inline JSONB filter; activity_type is validated against a whitelist.
+# Mirrors the ActivityManager frontend semantics: a row's effective type is
+# ``filters.type`` if set, otherwise ``filters.mode``, otherwise the default
+# ``'search'``. Plain search rows are logged with no ``type`` key at all, so a
+# literal ``filters->>'type' = 'search'`` filter would return nothing; COALESCE
+# matches the default-to-'search' behaviour the admin sees in the Activity tab.
+_ACTIVITY_TYPE_FILTER = (
+    "COALESCE(ua.filters->>'type', ua.filters->>'mode', 'search') = :activity_type"
+)
 
-    Mirrors the ActivityManager frontend semantics: a row's effective type
-    is ``filters.type`` if set, otherwise ``filters.mode``, otherwise the
-    default ``'search'``. Plain search rows are logged with no ``type``
-    key at all, so a literal ``filters->>'type' = 'search'`` filter would
-    return nothing — we use COALESCE to match the default-to-'search'
-    behaviour the admin sees in the Activity tab.
 
-    Value is bound via :activity_type; only structurally inlined here.
+def _activity_type_filters(activity_type: Optional[str]) -> List[TextClause]:
+    """The activity-type condition, when a type was chosen.
+
+    The value is bound via ``:activity_type``; the caller has already checked
+    it against ``_VALID_ACTIVITY_TYPES``.
     """
-    if not activity_type:
-        return ""
-    return (
-        " AND COALESCE(ua.filters->>'type', ua.filters->>'mode', 'search')"
-        " = :activity_type"
-    )
+    return [text(_ACTIVITY_TYPE_FILTER)] if activity_type else []
+
+
+def _columns(*expressions: str) -> List[TextClause]:
+    """One SELECT-list entry per fixed SQL expression."""
+    return [text(expression) for expression in expressions]
 
 
 # Estimated footprint columns (migration 0042). SUM leaves them NULL when no
@@ -200,7 +206,7 @@ _FOOTPRINT_COLUMNS = (
 )
 
 
-def _footprint_sums(alias: str, *, include_basis: bool = True) -> str:
+def _footprint_sums(alias: str, *, include_basis: bool = True) -> List[str]:
     """SUMs of the footprint columns, plus the output tokens with no estimate.
 
     A row with no estimate at all (from before 0042, or whose calls were all to
@@ -221,119 +227,171 @@ def _footprint_sums(alias: str, *, include_basis: bool = True) -> str:
             f"jsonb_agg({prefix}footprint_basis) "
             f"FILTER (WHERE {prefix}footprint_basis IS NOT NULL) AS footprint_bases"
         )
-    return ",\n            ".join(sums)
+    return sums
 
 
-_FOOTPRINT_SELECT = ", ".join(
-    f"ua.{c}"
-    for c in (*_FOOTPRINT_COLUMNS, "footprint_unestimated_tokens", "footprint_basis")
+def _usage_sums(prefix: str) -> List[str]:
+    """Request count, token totals and cost for one group of rows."""
+    return [
+        "COUNT(*) AS request_count",
+        f"COALESCE(SUM({prefix}prompt_tokens), 0) AS prompt_tokens",
+        f"COALESCE(SUM({prefix}completion_tokens), 0) AS completion_tokens",
+        f"COALESCE(SUM(COALESCE({prefix}prompt_tokens, 0)"
+        f" + COALESCE({prefix}completion_tokens, 0)), 0) AS total_tokens",
+        f"COALESCE(SUM({prefix}cost_usd), 0) AS cost_usd",
+    ]
+
+
+# The per-row figures each branch of the group query passes on.
+_ACTIVITY_FIGURES = (
+    "ua.created_at",
+    "ua.prompt_tokens",
+    "ua.completion_tokens",
+    "ua.cost_usd",
+    *(
+        f"ua.{c}"
+        for c in (
+            *_FOOTPRINT_COLUMNS,
+            "footprint_unestimated_tokens",
+            "footprint_basis",
+        )
+    ),
+)
+
+# Document ingestion has no user: it gets its own line, before "(anonymous)".
+_PIPELINE_OR_ANONYMOUS = (
+    f"CASE WHEN {_IS_PIPELINE} THEN '{_PIPELINE_LABEL}' ELSE '{_ANONYMOUS_LABEL}' END"
+)
+_USER_KEY = (
+    f"CASE WHEN ua.user_id IS NULL AND {_IS_PIPELINE} THEN '{_PIPELINE_LABEL}'"
+    f" ELSE COALESCE(u.email, '{_ANONYMOUS_LABEL}') END AS group_key"
+)
+_USER_LABEL = (
+    f"CASE WHEN ua.user_id IS NULL AND {_IS_PIPELINE} THEN '{_PIPELINE_LABEL}'"
+    " ELSE COALESCE(NULLIF(TRIM("
+    "COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')"
+    f"), ''), u.email, '{_ANONYMOUS_LABEL}') END AS group_label"
 )
 
 
-def _build_user_grouped_sql(bucket: str, activity_type: Optional[str]) -> str:
-    """Aggregation SQL for ``group_by=user``.
+def _build_user_grouped_sql(bucket: str, activity_type: Optional[str]) -> Select:
+    """Aggregation query for ``group_by=user``.
 
-    ``bucket`` is whitelisted to {day, week, month} — safe to interpolate.
-    All user input flows in via bound parameters.
+    ``bucket`` is bound as ``:bucket`` at execute time; it is in the signature
+    so both builders take the same arguments.
     """
-    extra_filter = _activity_type_clause(activity_type)
-    return f"""
-        SELECT
-            date_trunc(:bucket, ua.created_at) AS bucket_start,
-            CASE WHEN ua.user_id IS NULL AND {_IS_PIPELINE}
-                 THEN '{_PIPELINE_LABEL}'
-                 ELSE COALESCE(u.email, '{_ANONYMOUS_LABEL}')
-            END AS group_key,
-            CASE WHEN ua.user_id IS NULL AND {_IS_PIPELINE}
-                 THEN '{_PIPELINE_LABEL}'
-                 ELSE COALESCE(
-                    NULLIF(TRIM(
-                        COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')
-                    ), ''),
-                    u.email,
-                    '{_ANONYMOUS_LABEL}'
-                 )
-            END AS group_label,
-            COUNT(*) AS request_count,
-            COALESCE(SUM(ua.prompt_tokens), 0) AS prompt_tokens,
-            COALESCE(SUM(ua.completion_tokens), 0) AS completion_tokens,
-            COALESCE(
-                SUM(COALESCE(ua.prompt_tokens, 0)
-                    + COALESCE(ua.completion_tokens, 0)),
-                0
-            ) AS total_tokens,
-            COALESCE(SUM(ua.cost_usd), 0) AS cost_usd,
-            {_footprint_sums("ua")}
-        FROM user_activity ua
-        LEFT JOIN users u ON u.id = ua.user_id
-        WHERE ua.created_at >= :from_dt AND ua.created_at < :to_dt
-              {extra_filter}
-        GROUP BY 1, 2, 3
-    """
+    return (
+        select(
+            *_columns(
+                "date_trunc(:bucket, ua.created_at) AS bucket_start",
+                _USER_KEY,
+                _USER_LABEL,
+                *_usage_sums("ua."),
+                *_footprint_sums("ua"),
+            )
+        )
+        .select_from(text("user_activity ua LEFT JOIN users u ON u.id = ua.user_id"))
+        .where(text(_IN_RANGE), *_activity_type_filters(activity_type))
+        .group_by(text("1, 2, 3"))
+    )
 
 
-def _build_group_grouped_sql(bucket: str, activity_type: Optional[str]) -> str:
-    """Aggregation SQL for ``group_by=user_group``.
+def _members_branch(filters: List[TextClause]) -> Select:
+    """Rows for each (activity, group) pair the user belongs to."""
+    return (
+        select(
+            *_columns(
+                *_ACTIVITY_FIGURES, "ug.id::text AS group_key", "ug.name AS group_label"
+            )
+        )
+        .select_from(
+            text(
+                "user_activity ua"
+                " JOIN user_group_members ugm ON ugm.user_id = ua.user_id"
+                " JOIN user_groups ug ON ug.id = ugm.group_id"
+            )
+        )
+        .where(text("ua.user_id IS NOT NULL"), text(_IN_RANGE), *filters)
+    )
+
+
+def _anonymous_branch(filters: List[TextClause]) -> Select:
+    """The anonymous bucket; document ingestion gets its own line."""
+    return (
+        select(
+            *_columns(
+                *_ACTIVITY_FIGURES,
+                f"{_PIPELINE_OR_ANONYMOUS} AS group_key",
+                f"{_PIPELINE_OR_ANONYMOUS} AS group_label",
+            )
+        )
+        .select_from(text("user_activity ua"))
+        .where(text("ua.user_id IS NULL"), text(_IN_RANGE), *filters)
+    )
+
+
+def _no_group_branch(filters: List[TextClause]) -> Select:
+    """Signed-in users with no group memberships."""
+    return (
+        select(
+            *_columns(
+                *_ACTIVITY_FIGURES,
+                f"'{_NO_GROUP_LABEL}' AS group_key",
+                f"'{_NO_GROUP_LABEL}' AS group_label",
+            )
+        )
+        .select_from(text("user_activity ua"))
+        .where(
+            text("ua.user_id IS NOT NULL"),
+            text(
+                "NOT EXISTS (SELECT 1 FROM user_group_members ugm"
+                " WHERE ugm.user_id = ua.user_id)"
+            ),
+            text(_IN_RANGE),
+            *filters,
+        )
+    )
+
+
+def _build_group_grouped_sql(bucket: str, activity_type: Optional[str]) -> Select:
+    """Aggregation query for ``group_by=user_group``.
 
     A row is emitted once per (bucket, group) pair. A user belonging to
     N groups contributes their tokens to all N groups.
     """
-    extra_filter = _activity_type_clause(activity_type)
-    return f"""
-        WITH expanded AS (
-            -- Rows for each (activity, group) pair the user belongs to
-            SELECT ua.created_at, ua.prompt_tokens, ua.completion_tokens,
-                   ua.cost_usd, {_FOOTPRINT_SELECT},
-                   ug.id::text AS group_key, ug.name AS group_label
-            FROM user_activity ua
-            JOIN user_group_members ugm ON ugm.user_id = ua.user_id
-            JOIN user_groups ug ON ug.id = ugm.group_id
-            WHERE ua.user_id IS NOT NULL
-              AND ua.created_at >= :from_dt AND ua.created_at < :to_dt
-                  {extra_filter}
-            UNION ALL
-            -- Anonymous bucket; document ingestion gets its own line
-            SELECT ua.created_at, ua.prompt_tokens, ua.completion_tokens,
-                   ua.cost_usd, {_FOOTPRINT_SELECT},
-                   CASE WHEN {_IS_PIPELINE} THEN '{_PIPELINE_LABEL}'
-                        ELSE '{_ANONYMOUS_LABEL}' END AS group_key,
-                   CASE WHEN {_IS_PIPELINE} THEN '{_PIPELINE_LABEL}'
-                        ELSE '{_ANONYMOUS_LABEL}' END AS group_label
-            FROM user_activity ua
-            WHERE ua.user_id IS NULL
-              AND ua.created_at >= :from_dt AND ua.created_at < :to_dt
-                  {extra_filter}
-            UNION ALL
-            -- Users with no group memberships
-            SELECT ua.created_at, ua.prompt_tokens, ua.completion_tokens,
-                   ua.cost_usd, {_FOOTPRINT_SELECT},
-                   '{_NO_GROUP_LABEL}' AS group_key,
-                   '{_NO_GROUP_LABEL}' AS group_label
-            FROM user_activity ua
-            WHERE ua.user_id IS NOT NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM user_group_members ugm
-                  WHERE ugm.user_id = ua.user_id
-              )
-              AND ua.created_at >= :from_dt AND ua.created_at < :to_dt
-                  {extra_filter}
+    filters = _activity_type_filters(activity_type)
+    expanded = union_all(
+        _members_branch(filters),
+        _anonymous_branch(filters),
+        _no_group_branch(filters),
+    ).cte("expanded")
+    return (
+        select(
+            *_columns(
+                "date_trunc(:bucket, created_at) AS bucket_start",
+                "group_key",
+                "group_label",
+                *_usage_sums(""),
+                *_footprint_sums(""),
+            )
         )
-        SELECT
-            date_trunc(:bucket, created_at) AS bucket_start,
-            group_key,
-            group_label,
-            COUNT(*) AS request_count,
-            COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-            COALESCE(
-                SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)),
-                0
-            ) AS total_tokens,
-            COALESCE(SUM(cost_usd), 0) AS cost_usd,
-            {_footprint_sums("")}
-        FROM expanded
-        GROUP BY 1, 2, 3
-    """
+        .select_from(expanded)
+        .group_by(text("1, 2, 3"))
+    )
+
+
+def _build_personal_footprint_sql() -> Select:
+    """One account's output tokens and footprint over a date range."""
+    return (
+        select(
+            *_columns(
+                "COALESCE(SUM(ua.completion_tokens), 0) AS completion_tokens",
+                *_footprint_sums("ua", include_basis=False),
+            )
+        )
+        .select_from(text("user_activity ua"))
+        .where(text("ua.user_id = :user_id"), text(_IN_RANGE))
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -462,9 +520,9 @@ async def _fetch_usage_rows(
 ) -> List[Dict[str, Any]]:
     """Run the appropriate SQL and return shaped row dicts."""
     if group_by == "user_group":
-        sql = _build_group_grouped_sql(bucket, activity_type)
+        query = _build_group_grouped_sql(bucket, activity_type)
     else:
-        sql = _build_user_grouped_sql(bucket, activity_type)
+        query = _build_user_grouped_sql(bucket, activity_type)
     params: Dict[str, Any] = {
         "bucket": bucket,
         "from_dt": from_dt,
@@ -472,7 +530,7 @@ async def _fetch_usage_rows(
     }
     if activity_type:
         params["activity_type"] = activity_type
-    result = await session.execute(text(sql), params)
+    result = await session.execute(query, params)
     return [_row_to_dict(r) for r in result.mappings()]
 
 
@@ -519,13 +577,7 @@ async def personal_impact_summary(
     )
     from_dt, to_dt = _resolve_date_range(start, today)
     result = await session.execute(
-        text(f"""
-            SELECT COALESCE(SUM(ua.completion_tokens), 0) AS completion_tokens,
-                   {_footprint_sums("ua", include_basis=False)}
-            FROM user_activity ua
-            WHERE ua.user_id = :user_id
-              AND ua.created_at >= :from_dt AND ua.created_at < :to_dt
-            """),
+        _build_personal_footprint_sql(),
         {"user_id": user.id, "from_dt": from_dt, "to_dt": to_dt},
     )
     response.headers["Cache-Control"] = "private, no-store"

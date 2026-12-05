@@ -848,9 +848,12 @@ async def test_queue_status(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_reprocess_document_enqueues(monkeypatch):
+async def test_reprocess_document_enqueues(monkeypatch, tmp_path):
     db = _make_db_mock()
-    db.get_document = lambda doc_id: {"id": doc_id, "filepath": "/tmp/doc.pdf"}
+    db.get_document = lambda doc_id: {
+        "id": doc_id,
+        "filepath": str(tmp_path / "doc.pdf"),
+    }
     db.update_document = lambda doc_id, payload: None
     monkeypatch.setattr(main_module, "get_db_for_source", lambda _: db)
 

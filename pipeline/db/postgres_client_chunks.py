@@ -4,7 +4,35 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional
 
+from psycopg2 import sql
 from psycopg2.extras import Json
+
+
+def _column_list(names: List[str]) -> sql.Composed:
+    """``a, b, c`` with each column name quoted as an identifier."""
+    return sql.SQL(", ").join(sql.Identifier(name) for name in names)
+
+
+def _param_assignments(names: List[str]) -> sql.Composed:
+    """``a = %s, b = %s``: each column set from a query parameter."""
+    return sql.SQL(", ").join(
+        sql.SQL("{} = %s").format(sql.Identifier(name)) for name in names
+    )
+
+
+def _excluded_assignments(names: List[str]) -> sql.Composed:
+    """``a = EXCLUDED.a, ...``: each column takes the row an upsert tried to insert."""
+    return sql.SQL(", ").join(
+        sql.SQL("{col} = EXCLUDED.{col}").format(col=sql.Identifier(name))
+        for name in names
+    )
+
+
+_CHUNK_COLUMNS_SELECT = sql.SQL(
+    """chunk_id, doc_id, sys_text, sys_page_num, sys_headings,
+                   tag_section_type, sys_taxonomies,
+                   sys_data"""
+)
 
 
 class PostgresChunkMixin:
@@ -84,23 +112,18 @@ class PostgresChunkMixin:
                 values.append(value)
         if sys_qdrant_legacy is not None:
             values.append(Json(sys_qdrant_legacy))
-        assignments = [
-            "doc_id = EXCLUDED.doc_id",
-            "sys_text = EXCLUDED.sys_text",
-            "sys_page_num = EXCLUDED.sys_page_num",
-            "sys_headings = EXCLUDED.sys_headings",
-            "tag_section_type = EXCLUDED.tag_section_type",
-            "sys_taxonomies = EXCLUDED.sys_taxonomies",
-            "sys_data = EXCLUDED.sys_data",
-        ] + [f"{key} = EXCLUDED.{key}" for key in sorted(extra_sys_columns)]
-        if sys_qdrant_legacy is not None:
-            assignments.append("sys_qdrant_legacy = EXCLUDED.sys_qdrant_legacy")
-        query = f"""
-            INSERT INTO {self.chunks_table} ({", ".join(columns)})
-            VALUES ({", ".join(["%s"] * len(columns))})
+        # Every column but the conflict key (chunk_id) takes the new value.
+        query = sql.SQL("""
+            INSERT INTO {table} ({columns})
+            VALUES ({values})
             ON CONFLICT (chunk_id) DO UPDATE
-            SET {", ".join(assignments)}
-        """
+            SET {assignments}
+        """).format(
+            table=sql.Identifier(self.chunks_table),
+            columns=_column_list(columns),
+            values=sql.SQL(", ").join(sql.Placeholder() * len(columns)),
+            assignments=_excluded_assignments(columns[1:]),
+        )
         with self._get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(query, values)
@@ -121,14 +144,14 @@ class PostgresChunkMixin:
         if tag_section_type is not None:
             self.ensure_chunk_tag_section_type()
 
-        assignments = ["sys_data = sys_data || %s"]
         values: List[Any] = [Json(sys_fields)]
+        set_columns: List[str] = []
 
         if tag_section_type is not None:
-            assignments.append("tag_section_type = %s")
+            set_columns.append("tag_section_type")
             values.append(tag_section_type)
         if sys_taxonomies is not None:
-            assignments.append("sys_taxonomies = %s")
+            set_columns.append("sys_taxonomies")
             values.append(Json(sys_taxonomies))
 
         extra_sys_columns = [
@@ -138,7 +161,7 @@ class PostgresChunkMixin:
         ]
 
         for key in extra_sys_columns:
-            assignments.append(f"{key} = %s")
+            set_columns.append(key)
             val = sys_fields[key]
             if isinstance(val, (dict, list)):
                 values.append(Json(val))
@@ -147,11 +170,17 @@ class PostgresChunkMixin:
 
         values.append(chunk_id)
 
-        query = f"""
-            UPDATE {self.chunks_table}
-            SET {", ".join(assignments)}
+        assignments: List[sql.Composable] = [sql.SQL("sys_data = sys_data || %s")]
+        if set_columns:
+            assignments.append(_param_assignments(set_columns))
+        query = sql.SQL("""
+            UPDATE {table}
+            SET {assignments}
             WHERE chunk_id = %s
-        """
+        """).format(
+            table=sql.Identifier(self.chunks_table),
+            assignments=sql.SQL(", ").join(assignments),
+        )
 
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -193,14 +222,15 @@ class PostgresChunkMixin:
         ids = [str(chunk_id) for chunk_id in chunk_ids if chunk_id is not None]
         if not ids:
             return {}
-        placeholders = ", ".join(["%s"] * len(ids))
-        query = f"""
-            SELECT chunk_id, doc_id, sys_text, sys_page_num, sys_headings,
-                   tag_section_type, sys_taxonomies,
-                   sys_data
-            FROM {self.chunks_table}
+        query = sql.SQL("""
+            SELECT {columns}
+            FROM {table}
             WHERE chunk_id IN ({placeholders})
-        """
+        """).format(
+            columns=_CHUNK_COLUMNS_SELECT,
+            table=sql.Identifier(self.chunks_table),
+            placeholders=sql.SQL(", ").join(sql.Placeholder() * len(ids)),
+        )
         rows: List[tuple] = []
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -238,13 +268,13 @@ class PostgresChunkMixin:
         return results
 
     def fetch_chunks_for_doc(self, doc_id: str) -> List[Dict[str, Any]]:
-        query = f"""
-            SELECT chunk_id, doc_id, sys_text, sys_page_num, sys_headings,
-                   tag_section_type, sys_taxonomies,
-                   sys_data
-            FROM {self.chunks_table}
+        query = sql.SQL("""
+            SELECT {columns}
+            FROM {table}
             WHERE doc_id = %s
-        """
+        """).format(
+            columns=_CHUNK_COLUMNS_SELECT, table=sql.Identifier(self.chunks_table)
+        )
         rows: List[tuple] = []
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -291,10 +321,10 @@ class PostgresChunkMixin:
         Returns:
             Number of deleted chunks
         """
-        query = f"""
-            DELETE FROM {self.chunks_table}
+        query = sql.SQL("""
+            DELETE FROM {}
             WHERE doc_id = %s
-        """
+        """).format(sql.Identifier(self.chunks_table))
         with self._get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(query, (doc_id,))

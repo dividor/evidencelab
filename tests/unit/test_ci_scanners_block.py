@@ -4,10 +4,17 @@ From the first commit until December 2026, pip-audit, the Dockerfile linter
 and the API image scan only reported: `|| true`, `continue-on-error` or an exit
 code of 0 kept every finding from failing a run, and nobody read the logs. The
 web app's npm audit only reported until the app moved from Create React App to
-Vite. These tests fail if one of them goes back to reporting only.
+Vite. In December 2026 more turned up: a Bandit report that could not fail,
+translation tests that failed on every pull request for weeks without anyone
+seeing, the container scan and integration tests skipped on every Dependabot
+pull request, and dependency files no scanner or Dependabot read. These tests
+fail if any of that comes back.
 """
 
+import fnmatch
+import os
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -15,7 +22,9 @@ import yaml
 
 pytestmark = pytest.mark.unit
 
-CI = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+ROOT = Path(__file__).resolve().parents[2]
+CI = ROOT / ".github" / "workflows" / "ci.yml"
+WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 JOBS = yaml.safe_load(CI.read_text())["jobs"]
 STEPS = {
     step["name"]: step
@@ -27,14 +36,16 @@ STEPS = {
 PIP_AUDIT = "Run pip-audit"
 WEB_APP_AUDIT = "Audit the web app dependencies"
 HEATMAPPER_AUDIT = "Audit the Heatmapper app dependencies"
+UX_TOOL_AUDIT = "Audit the UX review tool's dependencies"
 HADOLINT_STEPS = {
     "Run Hadolint on the Python image's Dockerfile": "Dockerfile",
     "Run Hadolint on the web image's Dockerfile": "ui/frontend/Dockerfile.prod",
     "Run Hadolint on the development web Dockerfile": "ui/frontend/Dockerfile",
 }
+# The one rule left off, for the Python image only (ci.yml explains why:
+# pinned Debian package versions would block Debian's security fixes).
+HADOLINT_IGNORED = {"Dockerfile": "DL3008"}
 TRIVY_STEPS = ["Run Trivy on API image", "Run Trivy on UI image"]
-# The rules CI's linter skips, the same as the pre-commit hook's.
-HADOLINT_IGNORED = "DL3008,DL3013,DL3042"
 # The Hadolint version each hadolint-action release runs (its Dockerfile's
 # FROM line). The pre-commit hook must run the same version: in December 2026
 # the hook ran 2.12.0 and CI 2.15.1, whose new rule DL3064 failed a pull
@@ -49,11 +60,31 @@ def _assert_step_can_fail(step: dict) -> None:
     assert "--exit-zero" not in step.get("run", ""), step["name"]
 
 
+SKIPPED_DIRS = {".git", "node_modules", ".venv", "venv", "data", "__pycache__"}
+
+
+def _tracked(pattern: str) -> list[str]:
+    """Repository files matching ``pattern``, without git (the images have none)."""
+    found = []
+    for folder, dirs, files in os.walk(ROOT):
+        # Leave out tool folders and separate repositories cloned inside this
+        # one (pipeline/integration holds one in some checkouts).
+        dirs[:] = [
+            d
+            for d in dirs
+            if d not in SKIPPED_DIRS and not (Path(folder) / d / ".git").exists()
+        ]
+        for name in fnmatch.filter(files, pattern):
+            found.append(str((Path(folder) / name).relative_to(ROOT)))
+    return found
+
+
 def test_pip_audit_when_read_then_fails_the_build_on_an_advisory():
     step = STEPS[PIP_AUDIT]
     _assert_step_can_fail(step)
-    for requirements in ("requirements.txt", "ui/backend/requirements.txt"):
-        assert f"-r {requirements}" in step["run"]
+    audited = set(re.findall(r"-r (\S+)", step["run"]))
+    # Every requirements file in the repository, not a chosen few.
+    assert audited == set(_tracked("*requirements*.txt"))
 
 
 def test_npm_audit_when_read_then_web_app_audit_fails_on_high_or_critical():
@@ -81,15 +112,65 @@ def test_npm_audit_when_read_then_no_other_step_audits_only_to_report():
     audits = [
         name for name, step in STEPS.items() if "npm audit" in step.get("run", "")
     ]
-    assert sorted(audits) == sorted([WEB_APP_AUDIT, HEATMAPPER_AUDIT])
+    assert sorted(audits) == sorted([WEB_APP_AUDIT, HEATMAPPER_AUDIT, UX_TOOL_AUDIT])
+
+
+def test_npm_audit_when_read_then_every_npm_app_is_audited():
+    audited = {"ui/frontend"}
+    for name in (HEATMAPPER_AUDIT, UX_TOOL_AUDIT):
+        step = STEPS[name]
+        _assert_step_can_fail(step)
+        args = step["run"].split()
+        assert args[-1] == "--audit-level=high"
+        audited.add(args[args.index("--prefix") + 1])
+    apps = {str(Path(lock).parent) for lock in _tracked("*package-lock.json")}
+    assert audited == apps
+
+
+def _dependabot_dirs(ecosystem: str) -> set[str]:
+    config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())
+    return {
+        update["directory"].strip("/") or "."
+        for update in config["updates"]
+        if update["package-ecosystem"] == ecosystem
+    }
+
+
+def test_dependabot_when_read_then_watches_every_dependency_file():
+    pip_dirs = {str(Path(f).parent) for f in _tracked("*requirements*.txt")}
+    npm_dirs = {str(Path(f).parent) for f in _tracked("*package-lock.json")}
+    docker_dirs = {str(Path(f).parent) for f in _tracked("*Dockerfile*")}
+    assert pip_dirs <= _dependabot_dirs("pip")
+    assert npm_dirs == _dependabot_dirs("npm")
+    assert docker_dirs == _dependabot_dirs("docker")
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
+def test_workflows_when_read_then_no_step_hides_a_failure(workflow):
+    text = workflow.read_text()
+    for hiding in ("--exit-zero", "|| true", "soft_fail"):
+        assert hiding not in text, f"{workflow.name}: {hiding}"
+
+
+def test_ci_when_read_then_no_job_skips_dependabot():
+    for name, job in JOBS.items():
+        assert "dependabot" not in str(job.get("if", "")), name
+
+
+def test_ci_when_read_then_failed_weekly_scan_opens_an_issue():
+    job = JOBS["scan-issue"]
+    assert set(job["needs"]) == {"code-quality", "security-scan", "container-scan"}
+    assert job["if"].startswith("always()")
+    assert "scripts/ci/scan_issue.py failed" in job["steps"][-1]["run"]
 
 
 @pytest.mark.parametrize("name", sorted(HADOLINT_STEPS))
 def test_hadolint_when_read_then_lints_each_dockerfile_and_fails_on_findings(name):
     step = STEPS[name]
     _assert_step_can_fail(step)
-    assert step["with"]["dockerfile"] == HADOLINT_STEPS[name]
-    assert step["with"]["ignore"] == HADOLINT_IGNORED
+    dockerfile = step["with"]["dockerfile"]
+    assert dockerfile == HADOLINT_STEPS[name]
+    assert step["with"].get("ignore") == HADOLINT_IGNORED.get(dockerfile)
     # The action's default threshold fails on every level, down to info.
     assert "failure-threshold" not in step["with"]
 
@@ -107,7 +188,7 @@ def _pre_commit_hadolint() -> tuple[dict, dict]:
 def test_hadolint_when_read_then_pre_commit_skips_the_same_rules():
     _repo, hook = _pre_commit_hadolint()
     ignored = [arg for arg in hook["args"] if arg != "--ignore"]
-    assert ignored == HADOLINT_IGNORED.split(",")
+    assert ignored == [HADOLINT_IGNORED["Dockerfile"]]
 
 
 def test_hadolint_when_read_then_pre_commit_runs_the_version_ci_runs():
@@ -140,3 +221,73 @@ def test_trivy_when_read_then_fails_the_build_on_high_or_critical(name):
     _assert_step_can_fail(step)
     assert step["with"]["exit-code"] == "1"
     assert step["with"]["severity"] == "CRITICAL,HIGH"
+
+
+def test_trivy_when_read_then_only_the_api_image_passes_over_unfixed_findings():
+    # The Debian base image alone carries high findings Debian has not fixed
+    # (47 on 5 December 2026), so no Debian-based image passes a scan that
+    # counts them. The web image is Alpine-based and has none: it counts all.
+    assert STEPS["Run Trivy on API image"]["with"]["ignore-unfixed"] is True
+    assert "ignore-unfixed" not in STEPS["Run Trivy on UI image"]["with"]
+
+
+BANDIT = "Run Bandit (fails on medium and high severity)"
+# Every Python folder of the app. Until December 2026 CI scanned only the
+# first two, at high severity, and kept the medium findings as a report.
+BANDIT_FOLDERS = ["pipeline/", "ui/backend/", "mcp_server/", "a2a_server/", "scripts/"]
+
+
+def _pre_commit_bandit() -> dict:
+    config = yaml.safe_load((CI.parents[2] / ".pre-commit-config.yaml").read_text())
+    return next(
+        hook
+        for repo in config["repos"]
+        for hook in repo.get("hooks", [])
+        if hook["id"] == "bandit"
+    )
+
+
+def test_bandit_when_read_then_ci_fails_on_medium_with_every_check_on():
+    step = STEPS[BANDIT]
+    _assert_step_can_fail(step)
+    assert step["run"].split() == ["bandit", "-r", *BANDIT_FOLDERS, "-ll"]
+
+
+def test_bandit_when_read_then_no_step_runs_it_only_to_report():
+    scans = [name for name, step in STEPS.items() if "bandit" in step.get("run", "")]
+    assert scans == [BANDIT]
+
+
+def test_bandit_when_read_then_pre_commit_skips_no_check_or_file():
+    hook = _pre_commit_bandit()
+    assert hook["args"] == ["-ll", "--ignore-nosec"]
+    assert "exclude" not in hook
+    assert "files" not in hook
+
+
+def test_gitleaks_when_read_then_ci_runs_the_default_rules_with_no_allowlist():
+    # Until December 2026 gitleaks.toml held only an allowlist, so CI's
+    # Gitleaks step loaded no rules and could never fail.
+    step = STEPS["Run Gitleaks"]
+    _assert_step_can_fail(step)
+    config_file = ROOT / step["env"]["GITLEAKS_CONFIG"]
+    config = tomllib.loads(config_file.read_text())
+    assert config["extend"]["useDefault"] is True
+    assert "allowlist" not in config and "allowlists" not in config
+    assert "rules" not in config
+
+
+def test_gitleaks_when_read_then_ignored_findings_are_single_fingerprints():
+    # Known non-secrets are recorded one finding at a time: file:rule:line,
+    # or commit:file:rule:line for a past commit. Never a folder or pattern.
+    entries = [
+        line
+        for line in (ROOT / ".gitleaksignore").read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    assert entries
+    for entry in entries:
+        parts = entry.split(":")
+        assert len(parts) in (3, 4), entry
+        assert parts[-1].isdigit(), entry
+        assert "*" not in entry, entry

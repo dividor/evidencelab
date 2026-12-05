@@ -26,6 +26,10 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 
 # LibreOffice converts Word and spreadsheet files. The font packages stay
 # here because LibreOffice uses installed fonts when it renders documents.
+# There is no Tesseract and no git: Docling's OCR picks ocrmac, RapidOCR or
+# EasyOCR (never Tesseract), and nothing in the image runs git. Removing them
+# took the image's high and critical findings that Debian has not fixed from
+# 104 to 86 (measured 5 December 2026).
 # postgresql-client gives psql and pg_restore to the cloud restore task
 # (scripts/sync/db/restore_from_s3.py), which loads a database export from
 # inside the deployment's network.
@@ -40,10 +44,8 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
     poppler-utils \
     poppler-data \
-    tesseract-ocr \
     libgl1 \
     libglib2.0-0 \
-    git \
     libreoffice-writer \
     libreoffice-calc \
     fonts-liberation \

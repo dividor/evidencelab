@@ -6,6 +6,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
+from psycopg2 import sql
+
 # Add repo root to path
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 
@@ -162,6 +164,15 @@ def process_doc_worker(doc_id, doc_data, data_source, wet_run):
             )
 
 
+def summarised_docs_query(docs_table: str) -> sql.Composed:
+    """SELECT of every document in ``docs_table`` that has a full summary."""
+    return sql.SQL("""
+        SELECT doc_id, sys_data, map_title
+        FROM {}
+        WHERE sys_data ->> 'sys_full_summary' IS NOT NULL
+    """).format(sql.Identifier(docs_table))
+
+
 def fix_long_summaries(
     data_source: str,
     dry_run: bool = True,
@@ -174,11 +185,7 @@ def fix_long_summaries(
     logger.info("Querying for affected documents...")
 
     # Same query logic
-    query = f"""
-        SELECT doc_id, sys_data, map_title
-        FROM docs_{data_source}
-        WHERE sys_data ->> 'sys_full_summary' IS NOT NULL
-    """
+    query = summarised_docs_query(db.pg.docs_table)
 
     all_docs = {}
     with db.pg._get_conn() as conn:

@@ -28,6 +28,7 @@ from pipeline.db.moderation import (
     set_document_hidden,
 )
 from pipeline.db.postgres_client_docs import PostgresDocMixin
+from tests.support.sql_render import render
 from ui.backend.services import search as search_service
 from ui.backend.utils import facet_helpers
 from ui.backend.utils.document_utils import normalize_document_payload
@@ -246,7 +247,7 @@ class TestQueryPaths:
         sent = db.client.facet.call_args.kwargs["facet_filter"]
         assert _must_not_keys(sent) == [HIDDEN_FIELD]
 
-    def test_pg_facet_sql_excludes_hidden(self):
+    def test_pg_facet_sql_excludes_hidden(self, pg_render_conn):
         pg = MagicMock()
         pg.docs_table = "docs_test"
         cur = MagicMock()
@@ -255,10 +256,14 @@ class TestQueryPaths:
         conn.cursor.return_value.__enter__.return_value = cur
 
         facet_helpers.build_facets_from_pg(pg, "sys_language")
-        assert HIDDEN_SQL_CLAUSE in cur.execute.call_args.args[0]
+        assert HIDDEN_SQL_CLAUSE in render(
+            cur.execute.call_args.args[0], pg_render_conn
+        )
 
         facet_helpers.build_facets_from_pg_jsonb(pg, "Evaluation category")
-        assert HIDDEN_SQL_CLAUSE in cur.execute.call_args.args[0]
+        assert HIDDEN_SQL_CLAUSE in render(
+            cur.execute.call_args.args[0], pg_render_conn
+        )
 
 
 # ---------------------------------------------------------------------------

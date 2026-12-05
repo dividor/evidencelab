@@ -1,11 +1,10 @@
 """Tests for the Cohere-compatible reranker provider."""
 
-import io
 import json
-from unittest.mock import MagicMock, patch
-from urllib.error import HTTPError, URLError
+from unittest.mock import patch
 
 import pytest
+import requests
 
 from pipeline.db import config as db_config
 from ui.backend.services import cohere_compatible_reranker as mod
@@ -14,15 +13,21 @@ from ui.backend.services.google_vertex_reranker import RerankerUnavailableError
 MODULE = "ui.backend.services.cohere_compatible_reranker"
 
 
+def _answer(status, body):
+    """A real requests.Response with this status and body text."""
+    response = requests.Response()
+    response.status_code = status
+    response._content = body.encode("utf-8")
+    response.url = "https://api.example.com/v2/rerank"
+    return response
+
+
 def _response(payload):
-    resp = MagicMock()
-    resp.read.return_value = json.dumps(payload).encode("utf-8")
-    resp.__enter__.return_value = resp
-    return resp
+    return _answer(200, json.dumps(payload))
 
 
 def _http_error(code, body="boom"):
-    return HTTPError("https://x", code, "err", {}, io.BytesIO(body.encode()))
+    return _answer(code, body)
 
 
 @pytest.fixture(autouse=True)
@@ -118,13 +123,15 @@ class TestParse:
 class TestRerank:
     def test_success_and_request_shape(self):
         payload = {"results": [{"index": 0, "relevance_score": 0.3}]}
-        with patch(f"{MODULE}.urlopen", return_value=_response(payload)) as urlopen:
+        with patch(f"{MODULE}.requests.post", return_value=_response(payload)) as post:
             scores = mod.rerank_with_cohere_compatible("q", ["d"], "model-x", {})
         assert scores == [0.3]
-        request = urlopen.call_args.args[0]
-        assert request.full_url == "https://api.example.com/v2/rerank"
-        assert request.get_header("Authorization") == "Bearer secret"
-        body = json.loads(request.data)
+        assert post.call_args.args == ("https://api.example.com/v2/rerank",)
+        assert post.call_args.kwargs["headers"] == {
+            "Authorization": "Bearer secret",
+            "Content-Type": "application/json",
+        }
+        body = json.loads(post.call_args.kwargs["data"])
         assert body == {
             "model": "model-x",
             "query": "q",
@@ -134,27 +141,57 @@ class TestRerank:
 
     def test_timeout_from_config(self):
         payload = {"results": [{"index": 0, "relevance_score": 0.3}]}
-        with patch(f"{MODULE}.urlopen", return_value=_response(payload)) as urlopen:
+        with patch(f"{MODULE}.requests.post", return_value=_response(payload)) as post:
             mod.rerank_with_cohere_compatible("q", ["d"], "m", {"timeout": 7})
-        assert urlopen.call_args.kwargs["timeout"] == 7
+        assert post.call_args.kwargs["timeout"] == 7
+
+    def test_timeout_when_not_configured_then_default(self):
+        payload = {"results": [{"index": 0, "relevance_score": 0.3}]}
+        with patch(f"{MODULE}.requests.post", return_value=_response(payload)) as post:
+            mod.rerank_with_cohere_compatible("q", ["d"], "m", {})
+        assert post.call_args.kwargs["timeout"] == mod.DEFAULT_TIMEOUT_SECONDS
 
     @pytest.mark.parametrize("code", [429, 500, 503])
     def test_transient_http_errors(self, code):
-        with patch(f"{MODULE}.urlopen", side_effect=_http_error(code)):
-            with pytest.raises(RerankerUnavailableError):
+        with patch(f"{MODULE}.requests.post", return_value=_http_error(code, "busy")):
+            with pytest.raises(RerankerUnavailableError, match=f"HTTP {code}\\): busy"):
                 mod.rerank_with_cohere_compatible("q", ["d"], "m", {})
 
-    @pytest.mark.parametrize("code", [400, 401, 404])
+    @pytest.mark.parametrize("code", [304, 400, 401, 404])
     def test_client_errors_are_value_errors(self, code):
-        with patch(f"{MODULE}.urlopen", side_effect=_http_error(code)):
-            with pytest.raises(ValueError, match=str(code)):
+        with patch(f"{MODULE}.requests.post", return_value=_http_error(code)):
+            with pytest.raises(
+                ValueError, match=f"Rerank failed \\(HTTP {code}\\): boom"
+            ):
                 mod.rerank_with_cohere_compatible("q", ["d"], "m", {})
 
-    @pytest.mark.parametrize("exc", [URLError("down"), TimeoutError("slow")])
-    def test_network_errors_are_transient(self, exc):
-        with patch(f"{MODULE}.urlopen", side_effect=exc):
-            with pytest.raises(RerankerUnavailableError):
+    def test_error_body_when_long_then_cut_to_300_characters(self):
+        with patch(
+            f"{MODULE}.requests.post", return_value=_http_error(400, "x" * 1000)
+        ):
+            with pytest.raises(ValueError) as raised:
                 mod.rerank_with_cohere_compatible("q", ["d"], "m", {})
+        assert str(raised.value) == "Rerank failed (HTTP 400): " + "x" * 300
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            requests.ConnectionError("down"),
+            requests.ConnectTimeout("slow to connect"),
+            requests.ReadTimeout("slow to answer"),
+        ],
+    )
+    def test_network_errors_are_transient(self, exc):
+        with patch(f"{MODULE}.requests.post", side_effect=exc):
+            with pytest.raises(RerankerUnavailableError, match="Rerank unreachable"):
+                mod.rerank_with_cohere_compatible("q", ["d"], "m", {})
+
+    def test_endpoint_when_not_https_then_refused_before_sending(self, monkeypatch):
+        monkeypatch.setenv("COHERE_BASE_URL", "http://api.example.com/v2")
+        with patch(f"{MODULE}.requests.post") as post:
+            with pytest.raises(ValueError, match="must use HTTPS"):
+                mod.rerank_with_cohere_compatible("q", ["d"], "m", {})
+        post.assert_not_called()
 
 
 # The name of the second service's key variable (a name, not a key).

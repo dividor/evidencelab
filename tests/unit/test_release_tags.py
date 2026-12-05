@@ -205,9 +205,19 @@ class TestReleaseTitle:
 
 
 def _run(
-    name, event="push", conclusion="success", status="completed", number=1, sha=SHA
+    name,
+    event="push",
+    conclusion="success",
+    status="completed",
+    number=1,
+    sha=SHA,
+    branch="v1.6.6-rc.1",
 ):
-    """One workflow run, shaped as GitHub's ``actions/runs`` listing returns it."""
+    """One workflow run, shaped as GitHub's ``actions/runs`` listing returns it.
+
+    By default a run started by pushing a release candidate tag: GitHub gives
+    the tag's name as the run's head_branch.
+    """
     return {
         "name": name,
         "event": event,
@@ -215,7 +225,7 @@ def _run(
         "conclusion": conclusion if status == "completed" else None,
         "run_number": number,
         "head_sha": sha,
-        "head_branch": "main",
+        "head_branch": branch,
         "html_url": f"https://github.com/dividor/evidencelab/actions/runs/{number}",
     }
 
@@ -247,7 +257,7 @@ class TestCheckTested:
 
     def test_check_tested_when_publish_passed_then_it_does_not_stand_in_for_ci(self):
         runs = [_run("Publish images", number=205), _run("Demo E2E", number=312)]
-        with pytest.raises(ValueError, match="CI has no run for 3db0bba"):
+        with pytest.raises(ValueError, match="CI has no release run for 3db0bba"):
             rt.check_tested(runs, SHA)
 
     def test_check_tested_when_only_the_pull_request_run_passed_then_refused(self):
@@ -256,16 +266,50 @@ class TestCheckTested:
             _run("CI", event="pull_request", number=2100),
             _run("Demo E2E", number=312),
         ]
-        with pytest.raises(ValueError, match="CI has no run for 3db0bba"):
+        with pytest.raises(ValueError, match="CI has no release run for 3db0bba"):
             rt.check_tested(runs, SHA)
 
-    def test_check_tested_when_still_running_then_refused(self):
+    def test_check_tested_when_still_running_then_not_finished(self):
         runs = [
             _run("CI", status="in_progress", number=2130),
             _run("Demo E2E", number=320),
         ]
-        with pytest.raises(ValueError, match="CI for 3db0bba hasn't finished"):
+        with pytest.raises(rt.NotFinished, match="CI for 3db0bba hasn't finished"):
             rt.check_tested(runs, SHA)
+
+    def test_check_tested_when_one_failed_and_one_running_then_refused_now(self):
+        runs = [
+            _run("CI", status="in_progress", number=2130),
+            _run("Demo E2E", conclusion="failure", number=320),
+        ]
+        with pytest.raises(ValueError) as caught:
+            rt.check_tested(runs, SHA)
+        assert not isinstance(caught.value, rt.NotFinished)
+
+    def test_check_tested_when_main_runs_passed_then_they_do_not_count(self):
+        # A merge to main runs only the quick checks, not the release tests.
+        runs = [
+            _run("CI", number=2130, branch="main"),
+            _run("Demo E2E", event="workflow_dispatch", number=320, branch="main"),
+        ]
+        with pytest.raises(ValueError, match="CI has no release run for 3db0bba"):
+            rt.check_tested(runs, SHA)
+
+    def test_check_tested_when_release_branch_runs_passed_then_accepted(self):
+        runs = [
+            _run("CI", number=2130, branch="release-1.6"),
+            _run("Demo E2E", number=320, branch="release-1.6"),
+        ]
+        assert rt.check_tested(runs, SHA) == "CI and Demo E2E passed for 3db0bba"
+
+    def test_check_tested_when_candidate_runs_not_started_then_pending_if_asked(self):
+        with pytest.raises(rt.NotFinished, match="CI has no release run"):
+            rt.check_tested([], SHA, missing_is_pending=True)
+
+    def test_check_tested_when_no_release_runs_for_final_tag_then_refused(self):
+        with pytest.raises(ValueError, match="push a release candidate tag") as caught:
+            rt.check_tested([], SHA)
+        assert not isinstance(caught.value, rt.NotFinished)
 
     def test_check_tested_when_cancelled_then_refused(self):
         runs = [
@@ -301,7 +345,7 @@ class TestCheckTested:
 
     def test_check_tested_when_no_demo_run_then_says_how_to_start_one(self):
         with pytest.raises(
-            ValueError, match="Demo E2E has no run for 3db0bba .*Run workflow"
+            ValueError, match="Demo E2E has no release run for 3db0bba .*rc.N"
         ):
             rt.check_tested([_run("CI", number=2130)], SHA)
 
@@ -311,7 +355,7 @@ class TestCheckTested:
             _run("Demo E2E", number=320, sha=OLDER_SHA),
         ]
         with pytest.raises(
-            ValueError, match="CI has no run for 3db0bba; Demo E2E has no run"
+            ValueError, match="CI has no release run for 3db0bba.*Demo E2E has no"
         ):
             rt.check_tested(runs, SHA)
 
@@ -387,6 +431,14 @@ class TestMain:
         )
         assert rt.main(["check-tested", "--sha", SHA, "--runs", str(listing)]) == 1
         assert "error: CI for 3db0bba ended 'failure'" in capsys.readouterr().err
+
+    def test_main_when_release_runs_still_going_then_exit_three(self, tmp_path, capsys):
+        listing = tmp_path / "runs.json"
+        listing.write_text(json.dumps({"total_count": 0, "workflow_runs": []}))
+        args = ["check-tested", "--sha", SHA, "--runs", str(listing)]
+        assert rt.main([*args, "--missing-is-pending"]) == 3
+        assert "waiting: CI has no release run" in capsys.readouterr().err
+        assert rt.main(args) == 1
 
     def test_main_when_source_tag_then_prints_fixed_name(self, capsys):
         assert rt.main(["source-tag", "--sha", SHA]) == 0

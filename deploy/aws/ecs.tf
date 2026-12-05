@@ -92,10 +92,12 @@ locals {
       task_role_arn        = aws_iam_role.task.arn
     }
     mcp = {
-      command              = ["python", "-m", "mcp_server.http_server"]
-      port                 = 8001
-      size                 = var.mcp
-      env                  = {}
+      command = ["python", "-m", "mcp_server.http_server"]
+      port    = 8001
+      size    = var.mcp
+      # The MCP server has no default address; listen on all of them so the
+      # ui reaches it.
+      env                  = { MCP_HOST = "0.0.0.0" }
       fetch_pipeline_files = false
       task_role_arn        = aws_iam_role.task.arn
     }

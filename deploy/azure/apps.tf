@@ -113,7 +113,9 @@ locals {
       command = ["python", "-m", "mcp_server.http_server"]
       port    = 8001
       size    = var.mcp
-      env     = {}
+      # The MCP server has no default address; listen on all of them so the
+      # ui app reaches it.
+      env = { MCP_HOST = "0.0.0.0" }
     }
   }
 

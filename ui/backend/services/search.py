@@ -1338,78 +1338,40 @@ def search_facet_values(
 
     query_value = (query or "").strip()
 
-    if target_field.startswith(("map_", "sys_", "src_")):
-        db = db or get_db(data_source)
-        try:
-            result = db.client.facet(
-                collection_name=db.documents_collection,
-                key=target_field,
-                facet_filter=exclude_hidden(None),
-                limit=limit,
-                exact=False,
-            )
-        except Exception:
-            return []
-
-        if isinstance(result, dict):
-            hits = result.get("hits", [])
-        else:
-            hits = result.hits
-
-        # Split '; '-joined multi-value payloads (e.g. multi-country docs) so
-        # each constituent value becomes its own facet option, instead of a
-        # single combined "A; B; C" bucket.
-        from ui.backend.utils.facet_helpers import (  # noqa: PLC0415
-            _accumulate_raw_value,
-        )
-
-        counter: Counter = Counter()
-        for hit in hits:
-            if hit.value in (None, ""):
-                continue
-            _accumulate_raw_value(counter, hit.value, hit.count)
-        facets_list = [
-            {"value": value, "count": count} for value, count in counter.most_common()
-        ]
-        if not query_value:
-            return facets_list
-
-        lowered_query = query_value.lower()
-        return [
-            facet
-            for facet in facets_list
-            if lowered_query in str(facet["value"]).lower()
-        ]
-
     db = db or get_db(data_source)
-    pg = getattr(db, "pg", None)
-    if not pg:
+    try:
+        result = db.client.facet(
+            collection_name=db.documents_collection,
+            key=target_field,
+            facet_filter=exclude_hidden(None),
+            limit=limit,
+            exact=False,
+        )
+    except Exception:
         return []
 
-    params: List[object] = []
-    where_clause = ""
-    if query_value:
-        where_clause = f"WHERE {target_field} ILIKE %s"
-        params.append(f"%{query_value}%")
-    params.append(limit)
+    if isinstance(result, dict):
+        hits = result.get("hits", [])
+    else:
+        hits = result.hits
 
-    sql = f"""
-        SELECT {target_field}, COUNT(*)
-        FROM {pg.docs_table}
-        {where_clause}
-        GROUP BY {target_field}
-        ORDER BY COUNT(*) DESC
-        LIMIT %s
-    """
+    # Split '; '-joined multi-value payloads (e.g. multi-country docs) so
+    # each constituent value becomes its own facet option, instead of a
+    # single combined "A; B; C" bucket.
+    from ui.backend.utils.facet_helpers import _accumulate_raw_value  # noqa: PLC0415
 
-    rows: List[tuple] = []
-    with pg._get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(sql, params)
-            rows = cur.fetchall()
+    counter: Counter = Counter()
+    for hit in hits:
+        if hit.value in (None, ""):
+            continue
+        _accumulate_raw_value(counter, hit.value, hit.count)
+    facets_list = [
+        {"value": value, "count": count} for value, count in counter.most_common()
+    ]
+    if not query_value:
+        return facets_list
 
+    lowered_query = query_value.lower()
     return [
-        {"value": str(value), "count": count}
-        for value, count in rows
-        if value not in (None, "")
+        facet for facet in facets_list if lowered_query in str(facet["value"]).lower()
     ]

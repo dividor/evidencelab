@@ -15,9 +15,12 @@ tested place:
   commit, because the release is tagged on the candidate's own commit. The
   ``## [Unreleased]`` section at the top must list nothing by then: everything
   merged at the tagged commit is in the release, so its notes must say so.
-- Both kinds of tag also need the commit to have passed CI (unit, UI and
-  integration tests, the security and image scans, the Terraform tests) and
-  Demo E2E: building the image doesn't wait for them, so a tag mustn't either.
+- The big tests run only for a release, and block it. Pushing a ``vX.Y.Z-rc.N``
+  tag (or pushing to a ``release-X.Y`` branch) runs CI with its release jobs
+  (integration tests, the full API image scan, the SBOM) and Demo E2E on that
+  commit. A candidate's name is added only once those runs pass, and a
+  ``vX.Y.Z`` tag only names a commit whose candidate (or release branch) runs
+  passed. Pull requests and merges to ``main`` run only the quick checks.
 - A ``vX.Y.Z`` tag becomes a GitHub release titled from the tag's message, with
   the version's ``CHANGELOG.md`` entry as its notes.
 
@@ -29,9 +32,11 @@ Usage:
   release_tags.py release-notes --tag vX.Y.Z --changelog CHANGELOG.md
   release_tags.py release-title --tag vX.Y.Z --tag-type tag --subject "<headline>"
   release_tags.py check-tested --sha <full commit> --runs <workflow runs JSON>
+                  [--missing-is-pending]
 
 Each command prints its result, one item per line, and exits non-zero with a
-message on anything it cannot accept.
+message on anything it cannot accept. ``check-tested`` exits 3 when the release
+runs have not finished yet, so the workflow can wait for them.
 """
 
 from __future__ import annotations
@@ -233,66 +238,96 @@ def release_title(tag: str, tag_type: str, subject: str) -> str:
 
 
 # The workflows a commit must have passed before a version tag names its image,
-# and the kinds of run that count. CI's push run tests the commit itself (a pull
-# request's run tests a preview merge instead). Demo E2E runs on every push to
-# main; on a release-X.Y branch, which it doesn't run on by itself, it is
-# started by hand.
+# and the kinds of run that count. Only a run for a release counts: one started
+# by pushing a release candidate tag or a release-X.Y branch, the only runs
+# that include the integration tests, the full image scan and Demo E2E. (A pull
+# request's run tests a preview merge, and a merge to main runs only the quick
+# checks.) Demo E2E may also be started by hand on the tag or branch.
 _REQUIRED_RUNS = {
     "CI": ("push",),
-    "Demo E2E": ("push", "workflow_dispatch", "schedule"),
+    "Demo E2E": ("push", "workflow_dispatch"),
 }
+_RELEASE_REF = re.compile(r"v\d+\.\d+\.\d+-rc\.\d+|release-\d+\.\d+")
 
 
-def _run_problem(name: str, runs: List[dict], short: str) -> Optional[str]:
-    """Why the newest of a workflow's runs doesn't count as passed, or None."""
+class NotFinished(ValueError):
+    """The release runs exist (or are about to) but have not all finished."""
+
+
+def _run_problem(name: str, runs: List[dict], short: str) -> Optional[tuple]:
+    """Why the newest of a workflow's release runs doesn't count as passed.
+
+    Returns None when it passed, else ``(kind, message)`` where kind is
+    ``missing``, ``running`` or ``failed``.
+    """
     if not runs:
-        hint = (
-            " (on a release-X.Y branch, start it by hand: Actions, Demo E2E, Run workflow)"
-            if name == "Demo E2E"
-            else ""
+        return (
+            "missing",
+            f"{name} has no release run for {short} (push a release candidate tag, "
+            "vX.Y.Z-rc.N, on this commit: its runs are the release's tests)",
         )
-        return f"{name} has no run for {short}{hint}"
     newest = max(runs, key=lambda run: run["run_number"])
     if newest.get("status") != "completed":
-        return f"{name} for {short} hasn't finished ({newest.get('html_url')})"
+        return (
+            "running",
+            f"{name} for {short} hasn't finished ({newest.get('html_url')})",
+        )
     if newest.get("conclusion") != "success":
         return (
+            "failed",
             f"{name} for {short} ended '{newest.get('conclusion')}' "
-            f"({newest.get('html_url')}): fix it, or re-run it if the failure was outside the code"
+            f"({newest.get('html_url')}): fix it, or re-run it if the failure was "
+            "outside the code",
         )
     return None
 
 
-def check_tested(runs: Iterable[dict], sha: str) -> str:
-    """Refuse a commit whose newest CI or Demo E2E run hasn't passed.
+def _release_runs(runs: List[dict], name: str, events: tuple, sha: str) -> List[dict]:
+    return [
+        run
+        for run in runs
+        if run.get("name") == name
+        and run.get("head_sha") == sha
+        and run.get("event") in events
+        and _RELEASE_REF.fullmatch(run.get("head_branch") or "")
+    ]
+
+
+def check_tested(
+    runs: Iterable[dict], sha: str, missing_is_pending: bool = False
+) -> str:
+    """Refuse a commit whose newest release CI or Demo E2E run hasn't passed.
 
     ``runs`` are GitHub's workflow runs for the commit (``workflow_runs`` from
     ``GET /repos/{owner}/{repo}/actions/runs?head_sha=<sha>``). For each
-    required workflow the newest run of a kind that counts decides; a re-run
-    counts, because GitHub reports a run's latest attempt.
+    required workflow the newest release run decides; a re-run counts, because
+    GitHub reports a run's latest attempt.
+
+    Raises :class:`NotFinished` when nothing has failed but a run is still
+    going, or (with ``missing_is_pending``, for a candidate tag whose runs are
+    just starting) has not appeared yet. Raises ValueError for anything else.
     """
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError(f"Expected a full 40-character commit hash, not {sha!r}")
     short = sha[:_SHORT_SHA]
     runs = list(runs)
-    problems = []
-    for name, events in _REQUIRED_RUNS.items():
-        mine = [
-            run
-            for run in runs
-            if run.get("name") == name
-            and run.get("head_sha") == sha
-            and run.get("event") in events
-        ]
-        problem = _run_problem(name, mine, short)
-        if problem:
-            problems.append(problem)
-    if problems:
-        raise ValueError(
-            "; ".join(problems)
-            + ". A version tag names only a commit whose CI and Demo E2E passed"
+    problems = [
+        problem
+        for name, events in _REQUIRED_RUNS.items()
+        if (
+            problem := _run_problem(name, _release_runs(runs, name, events, sha), short)
         )
-    return f"CI and Demo E2E passed for {short}"
+    ]
+    if not problems:
+        return f"CI and Demo E2E passed for {short}"
+    pending = {"running", "missing"} if missing_is_pending else {"running"}
+    message = (
+        "; ".join(text for _kind, text in problems)
+        + ". A version tag names only a commit whose release CI and Demo E2E passed"
+    )
+    if all(kind in pending for kind, _text in problems):
+        raise NotFinished(message)
+    raise ValueError(message)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -342,6 +377,11 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="GitHub's workflow runs for the commit, as JSON",
     )
+    tested.add_argument(
+        "--missing-is-pending",
+        action="store_true",
+        help="a release run that has not appeared yet is still to come (exit 3)",
+    )
     return parser
 
 
@@ -361,9 +401,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             output = release_notes(args.changelog.read_text(), args.tag).rstrip("\n")
         elif args.command == "check-tested":
             listing = json.loads(args.runs.read_text())
-            output = check_tested(listing["workflow_runs"], args.sha)
+            output = check_tested(
+                listing["workflow_runs"], args.sha, args.missing_is_pending
+            )
         else:
             output = release_title(args.tag, args.tag_type, args.subject)
+    except NotFinished as exc:
+        print(f"waiting: {exc}", file=sys.stderr)
+        return 3
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

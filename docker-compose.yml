@@ -250,6 +250,7 @@ services:
       - .env
     environment:
       - MCP_BRANDING_DIR=/app/mcp-branding
+      - MCP_HOST=0.0.0.0
       - QDRANT_HOST=${QDRANT_HOST:-http://qdrant:6333}
       - QDRANT_API_KEY=${QDRANT_API_KEY:-}
       - POSTGRES_HOST=${POSTGRES_HOST:-postgres}

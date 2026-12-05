@@ -32,6 +32,7 @@ import os
 import time
 
 from dotenv import load_dotenv
+from psycopg2 import sql
 
 from pipeline.utilities.text_cleaning import _MACROMAN_MARKERS, fix_macroman_mojibake
 
@@ -111,7 +112,10 @@ def scan_and_fix(
 
     conn = get_pg_connection()
     cur = conn.cursor()
-    chunks_table = f"chunks_{data_source}"
+    # Lowercased because Postgres folded the name while the SQL left it
+    # unquoted; it is now quoted, which keeps the case as written.
+    chunks_table = f"chunks_{data_source}".lower()
+    table = sql.Identifier(chunks_table)
 
     logger.info("Scanning %s for MacRoman mojibake...", chunks_table)
     t0 = time.time()
@@ -119,13 +123,17 @@ def scan_and_fix(
     # Pre-filter in SQL: only fetch rows containing at least one marker char.
     # This avoids loading the entire (potentially huge) chunks table.
     marker_chars = list(_MACROMAN_MARKERS)
-    like_clauses = " OR ".join(["sys_text LIKE %s"] * len(marker_chars))
+    like_clauses = sql.SQL(" OR ").join(
+        [sql.SQL("sys_text LIKE %s")] * len(marker_chars)
+    )
     like_params = tuple(f"%{ch}%" for ch in marker_chars)
 
     cur.execute(
-        f"SELECT chunk_id, doc_id, sys_text, sys_data "  # noqa: S608
-        f"FROM {chunks_table} WHERE sys_text IS NOT NULL "
-        f"AND ({like_clauses})",
+        sql.SQL(
+            "SELECT chunk_id, doc_id, sys_text, sys_data "
+            "FROM {} WHERE sys_text IS NOT NULL "
+            "AND ({})"
+        ).format(table, like_clauses),
         like_params,
     )
     rows = cur.fetchall()
@@ -192,15 +200,18 @@ def scan_and_fix(
         for chunk_id, new_text, new_data_json in batch:
             if new_data_json is not None:
                 cur.execute(
-                    f"UPDATE {chunks_table} "  # noqa: S608
-                    "SET sys_text = %s, sys_data = %s::jsonb "
-                    "WHERE chunk_id = %s",
+                    sql.SQL(
+                        "UPDATE {} "
+                        "SET sys_text = %s, sys_data = %s::jsonb "
+                        "WHERE chunk_id = %s"
+                    ).format(table),
                     (new_text, new_data_json, chunk_id),
                 )
             else:
                 cur.execute(
-                    f"UPDATE {chunks_table} "  # noqa: S608
-                    "SET sys_text = %s WHERE chunk_id = %s",
+                    sql.SQL("UPDATE {} SET sys_text = %s WHERE chunk_id = %s").format(
+                        table
+                    ),
                     (new_text, chunk_id),
                 )
         conn.commit()

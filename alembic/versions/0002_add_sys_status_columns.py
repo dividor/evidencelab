@@ -13,26 +13,43 @@ branch_labels = None
 depends_on = None
 
 
-def _add_column_if_not_exists(table: str, column: str, col_type: str) -> None:
-    op.execute(f"""
+# Each statement adds one column to docs_uneg unless it is already there.
+# The SQL is fixed text: the table and column names are part of this
+# migration, not values passed in.
+_ADD_SYS_STATUS = """
         DO $$
         BEGIN
             IF NOT EXISTS (
                 SELECT 1 FROM information_schema.columns
                 WHERE table_schema = 'public'
-                  AND table_name = '{table}'
-                  AND column_name = '{column}'
+                  AND table_name = 'docs_uneg'
+                  AND column_name = 'sys_status'
             ) THEN
-                ALTER TABLE {table} ADD COLUMN {column} {col_type};
+                ALTER TABLE docs_uneg ADD COLUMN sys_status TEXT;
             END IF;
         END
         $$;
-        """)
+        """
+
+_ADD_SYS_STATUS_TIMESTAMP = """
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'docs_uneg'
+                  AND column_name = 'sys_status_timestamp'
+            ) THEN
+                ALTER TABLE docs_uneg ADD COLUMN sys_status_timestamp TIMESTAMPTZ;
+            END IF;
+        END
+        $$;
+        """
 
 
 def upgrade() -> None:
-    _add_column_if_not_exists("docs_uneg", "sys_status", "TEXT")
-    _add_column_if_not_exists("docs_uneg", "sys_status_timestamp", "TIMESTAMPTZ")
+    op.execute(_ADD_SYS_STATUS)
+    op.execute(_ADD_SYS_STATUS_TIMESTAMP)
 
 
 def downgrade() -> None:

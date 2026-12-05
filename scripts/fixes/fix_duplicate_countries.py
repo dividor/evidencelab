@@ -73,6 +73,7 @@ from collections import Counter
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from dotenv import load_dotenv
+from psycopg2 import sql
 from qdrant_client import QdrantClient
 
 # Defensive logging setup — matches fix_duplicate_summaries.py.
@@ -311,7 +312,9 @@ def _pg_scan_tokens(conn, table: str) -> Counter:
     counts: Counter = Counter()
     with conn.cursor() as cur:
         cur.execute(
-            f"SELECT map_country, src_doc_raw_metadata->>'Country' " f"FROM {table}"
+            sql.SQL(
+                "SELECT map_country, src_doc_raw_metadata->>'Country' FROM {}"
+            ).format(sql.Identifier(table))
         )
         for col_val, jsonb_val in cur.fetchall():
             for raw in (col_val, jsonb_val):
@@ -330,8 +333,10 @@ def _update_pg_column(
     changes: List[Tuple[str, str, str]] = []
     with conn.cursor() as cur:
         cur.execute(
-            f"SELECT doc_id, map_country FROM {table} "
-            f"WHERE map_country IS NOT NULL AND map_country <> ''"
+            sql.SQL(
+                "SELECT doc_id, map_country FROM {} "
+                "WHERE map_country IS NOT NULL AND map_country <> ''"
+            ).format(sql.Identifier(table))
         )
         for doc_id, val in cur.fetchall():
             new = rewrite_country_value(val, rewrite)
@@ -344,8 +349,9 @@ def _update_pg_column(
         with conn.cursor() as cur:
             for doc_id, old, new in changes:
                 cur.execute(
-                    f"UPDATE {table} SET map_country = %s "
-                    f"WHERE doc_id = %s AND map_country = %s",
+                    sql.SQL(
+                        "UPDATE {} SET map_country = %s WHERE doc_id = %s AND map_country = %s"
+                    ).format(sql.Identifier(table)),
                     (new, doc_id, old),
                 )
                 if cur.rowcount != 1:
@@ -366,10 +372,12 @@ def _update_pg_jsonb(
     changes: List[Tuple[str, str, str]] = []
     with conn.cursor() as cur:
         cur.execute(
-            f"SELECT doc_id, src_doc_raw_metadata->>'Country' "
-            f"FROM {table} "
-            f"WHERE src_doc_raw_metadata->>'Country' IS NOT NULL "
-            f"AND src_doc_raw_metadata->>'Country' <> ''"
+            sql.SQL(
+                "SELECT doc_id, src_doc_raw_metadata->>'Country' "
+                "FROM {} "
+                "WHERE src_doc_raw_metadata->>'Country' IS NOT NULL "
+                "AND src_doc_raw_metadata->>'Country' <> ''"
+            ).format(sql.Identifier(table))
         )
         for doc_id, val in cur.fetchall():
             new = rewrite_country_value(val, rewrite)
@@ -382,11 +390,13 @@ def _update_pg_jsonb(
         with conn.cursor() as cur:
             for doc_id, old, new in changes:
                 cur.execute(
-                    f"UPDATE {table} "
-                    f"SET src_doc_raw_metadata = jsonb_set("
-                    f"  src_doc_raw_metadata, '{{Country}}', %s::jsonb) "
-                    f"WHERE doc_id = %s "
-                    f"AND src_doc_raw_metadata->>'Country' = %s",
+                    sql.SQL(
+                        "UPDATE {} "
+                        "SET src_doc_raw_metadata = jsonb_set("
+                        "  src_doc_raw_metadata, '{{Country}}', %s::jsonb) "
+                        "WHERE doc_id = %s "
+                        "AND src_doc_raw_metadata->>'Country' = %s"
+                    ).format(sql.Identifier(table)),
                     (json.dumps(new), doc_id, old),
                 )
                 if cur.rowcount != 1:
@@ -411,7 +421,8 @@ def fix_postgres(
     rewrite: Mapping[str, str],
     apply: bool,
 ) -> Dict[str, int]:
-    table = f"docs_{data_source}"
+    # Lowercased as Postgres folded the unquoted name before it was quoted.
+    table = f"docs_{data_source}".lower()
     stats = {
         "map_country_rows": _update_pg_column(conn, table, rewrite, apply),
         "raw_metadata_rows": _update_pg_jsonb(conn, table, rewrite, apply),

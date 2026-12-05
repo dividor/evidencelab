@@ -41,6 +41,7 @@ import time
 from typing import Dict, List, Tuple
 
 from dotenv import load_dotenv
+from psycopg2 import sql
 from qdrant_client import QdrantClient
 
 logging.basicConfig(
@@ -91,21 +92,61 @@ def needs_rewrite(value) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def docs_table_name(data_source: str) -> str:
+    """The docs table for a data source.
+
+    Lowercased because the table name is quoted in the SQL now, and Postgres
+    folded the old unquoted name to lowercase.
+    """
+    return f"docs_{data_source.lower()}"
+
+
+def map_country_rows_query(table: str) -> sql.Composed:
+    """Rows whose map_country matches a LIKE pattern (the one parameter)."""
+    return sql.SQL(
+        "SELECT doc_id, map_country FROM {} "
+        "WHERE map_country IS NOT NULL AND map_country LIKE %s"
+    ).format(sql.Identifier(table))
+
+
+def update_map_country_query(table: str) -> sql.Composed:
+    """Set map_country; parameters are (new, doc_id, old)."""
+    return sql.SQL(
+        "UPDATE {} SET map_country = %s WHERE doc_id = %s AND map_country = %s"
+    ).format(sql.Identifier(table))
+
+
+def raw_country_rows_query(table: str) -> sql.Composed:
+    """Rows whose raw metadata Country matches a LIKE pattern (the one parameter)."""
+    return sql.SQL(
+        "SELECT doc_id, src_doc_raw_metadata->>'Country' "
+        "FROM {} "
+        "WHERE src_doc_raw_metadata->>'Country' LIKE %s"
+    ).format(sql.Identifier(table))
+
+
+def update_raw_country_query(table: str) -> sql.Composed:
+    """Set the raw metadata Country; parameters are (json_value, doc_id, old)."""
+    return sql.SQL(
+        "UPDATE {} "
+        "SET src_doc_raw_metadata = "
+        "  jsonb_set(src_doc_raw_metadata, '{{Country}}', %s::jsonb) "
+        "WHERE doc_id = %s "
+        "AND src_doc_raw_metadata->>'Country' = %s"
+    ).format(sql.Identifier(table))
+
+
 def fix_postgres(conn, data_source: str, apply: bool) -> Dict[str, int]:
     """Fix docs_<source>.map_country and src_doc_raw_metadata->>'Country'.
 
     Returns a dict of {phase: count_of_rows_changed}.
     """
-    table = f"docs_{data_source}"
+    table = docs_table_name(data_source)
     stats = {"map_country_rows": 0, "raw_metadata_rows": 0}
 
     with conn.cursor() as cur:
         # Pass 1: map_country column
-        cur.execute(
-            f"SELECT doc_id, map_country FROM {table} "
-            f"WHERE map_country IS NOT NULL AND map_country LIKE %s",
-            (f"%{OLD_TOKEN}%",),
-        )
+        cur.execute(map_country_rows_query(table), (f"%{OLD_TOKEN}%",))
         rows = cur.fetchall()
         column_changes: List[Tuple[str, str, str]] = []
         for doc_id, val in rows:
@@ -123,11 +164,7 @@ def fix_postgres(conn, data_source: str, apply: bool) -> Dict[str, int]:
         stats["map_country_rows"] = len(column_changes)
         if apply and column_changes:
             for doc_id, old, new in column_changes:
-                cur.execute(
-                    f"UPDATE {table} SET map_country = %s "
-                    f"WHERE doc_id = %s AND map_country = %s",
-                    (new, doc_id, old),
-                )
+                cur.execute(update_map_country_query(table), (new, doc_id, old))
                 if cur.rowcount != 1:
                     raise RuntimeError(
                         f"Expected to update exactly 1 row for doc_id={doc_id}, "
@@ -135,12 +172,7 @@ def fix_postgres(conn, data_source: str, apply: bool) -> Dict[str, int]:
                     )
 
         # Pass 2: src_doc_raw_metadata->>'Country' JSONB
-        cur.execute(
-            f"SELECT doc_id, src_doc_raw_metadata->>'Country' "
-            f"FROM {table} "
-            f"WHERE src_doc_raw_metadata->>'Country' LIKE %s",
-            (f"%{OLD_TOKEN}%",),
-        )
+        cur.execute(raw_country_rows_query(table), (f"%{OLD_TOKEN}%",))
         rows = cur.fetchall()
         jsonb_changes: List[Tuple[str, str, str]] = []
         for doc_id, val in rows:
@@ -161,12 +193,7 @@ def fix_postgres(conn, data_source: str, apply: bool) -> Dict[str, int]:
                 # both doc_id and the current value to avoid stomping on
                 # anything that changed in the meantime.
                 cur.execute(
-                    f"UPDATE {table} "
-                    f"SET src_doc_raw_metadata = "
-                    f"  jsonb_set(src_doc_raw_metadata, '{{Country}}', %s::jsonb) "
-                    f"WHERE doc_id = %s "
-                    f"AND src_doc_raw_metadata->>'Country' = %s",
-                    (json.dumps(new), doc_id, old),
+                    update_raw_country_query(table), (json.dumps(new), doc_id, old)
                 )
                 if cur.rowcount != 1:
                     raise RuntimeError(

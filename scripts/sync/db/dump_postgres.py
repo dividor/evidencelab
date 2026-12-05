@@ -2,7 +2,6 @@ import argparse
 import json
 import logging
 import os
-import shlex
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -20,11 +19,12 @@ def _load_env() -> Path:
     return root_dir
 
 
-def _compose_base_command(use_prod: bool) -> str:
+def _compose_base_command(use_prod: bool) -> List[str]:
+    """The ``docker compose -f <file>`` words every command starts with."""
     if use_prod:
         compose_file = os.getenv("COMPOSE_FILE", "docker-compose.prod.yml")
-        return f"docker compose -f {compose_file}"
-    return "docker compose -f docker-compose.yml"
+        return ["docker", "compose", "-f", compose_file]
+    return ["docker", "compose", "-f", "docker-compose.yml"]
 
 
 def _resolve_output_dir(output_dir: Path, root_dir: Path) -> Path:
@@ -65,37 +65,38 @@ def _validate_dump_archive(
     write would otherwise produce a file that ``pg_dump`` exited cleanly
     on but ``pg_restore`` can't read). The validation copies the dump
     into the postgres container at a scratch path under the data dir
-    (writable by the postgres user, and not under ``/tmp`` so bandit's
-    insecure-tmp check doesn't trip without resorting to ``# nosec``),
-    runs ``pg_restore -l`` against it, and removes the scratch copy on
-    the way out — even if validation fails.
+    (writable by the postgres user, and not under ``/tmp``, which bandit
+    flags as an insecure temporary path), runs ``pg_restore -l`` against
+    it, and removes the scratch copy on the way out — even if validation
+    fails. Every command is an argument list run without a shell.
     """
     compose_cmd = _compose_base_command(use_prod)
     dump_name = dump_path.name
     container_dump_path = f"/var/lib/postgresql/data/_dump_validate_{dump_name}"
 
-    copy_cmd = (
-        f"{compose_cmd} cp {shlex.quote(str(dump_path))} "
-        f"postgres:{shlex.quote(container_dump_path)}"
-    )
-    copy_result = subprocess.run(copy_cmd, shell=True, cwd=root_dir)  # nosec B602
+    copy_cmd = [*compose_cmd, "cp", str(dump_path), f"postgres:{container_dump_path}"]
+    copy_result = subprocess.run(copy_cmd, cwd=root_dir)
     if copy_result.returncode != 0:
         raise RuntimeError(
             "Postgres dump validation failed: could not copy dump into container."
         )
 
     try:
-        validate_cmd = (
-            f"{compose_cmd} exec -T postgres "
-            f"pg_restore -l {shlex.quote(container_dump_path)}"
-        )
+        validate_cmd = [
+            *compose_cmd,
+            "exec",
+            "-T",
+            "postgres",
+            "pg_restore",
+            "-l",
+            container_dump_path,
+        ]
         validate_result = subprocess.run(
             validate_cmd,
-            shell=True,
             cwd=root_dir,
             capture_output=True,
             text=True,
-        )  # nosec B602
+        )
         if validate_result.returncode != 0:
             stderr = (validate_result.stderr or "").strip()
             raise RuntimeError(
@@ -103,11 +104,46 @@ def _validate_dump_archive(
                 f"archive. {stderr}"
             )
     finally:
-        cleanup_cmd = (
-            f"{compose_cmd} exec -T postgres "
-            f"rm -f {shlex.quote(container_dump_path)}"
-        )
-        subprocess.run(cleanup_cmd, shell=True, cwd=root_dir)  # nosec B602
+        cleanup_cmd = [
+            *compose_cmd,
+            "exec",
+            "-T",
+            "postgres",
+            "rm",
+            "-f",
+            container_dump_path,
+        ]
+        subprocess.run(cleanup_cmd, cwd=root_dir)
+
+
+def _pg_dump_command(
+    *,
+    use_prod: bool,
+    db_name: str,
+    db_user: str,
+    db_password: str,
+    data_source: Optional[str],
+) -> List[str]:
+    """The pg_dump command, run inside the postgres container, as a list."""
+    table_flags: List[str] = []
+    if data_source:
+        table_flags = ["-t", f"docs_{data_source}", "-t", f"chunks_{data_source}"]
+    return [
+        *_compose_base_command(use_prod),
+        "exec",
+        "-T",
+        "-e",
+        f"PGPASSWORD={db_password}",
+        "postgres",
+        "pg_dump",
+        "-U",
+        db_user,
+        "-d",
+        db_name,
+        "-F",
+        "c",
+        *table_flags,
+    ]
 
 
 def dump_postgres(
@@ -135,21 +171,19 @@ def dump_postgres(
     dump_path = backup_dir / "postgres.dump"
 
     if data_source:
-        table_flags = f"-t docs_{data_source} -t chunks_{data_source}"
         logger.info("Dumping tables for data source '%s'...", data_source)
     else:
-        table_flags = ""
         logger.info("Dumping full Postgres database...")
 
-    cmd = (
-        f"{_compose_base_command(use_prod)} exec -T "
-        f"-e PGPASSWORD={db_password} postgres "
-        f"pg_dump -U {db_user} -d {db_name} -F c {table_flags}"
-    ).rstrip()
+    cmd = _pg_dump_command(
+        use_prod=use_prod,
+        db_name=db_name,
+        db_user=db_user,
+        db_password=db_password,
+        data_source=data_source,
+    )
     with open(dump_path, "wb") as handle:
-        result = subprocess.run(
-            cmd, shell=True, cwd=root_dir, stdout=handle
-        )  # nosec B602
+        result = subprocess.run(cmd, cwd=root_dir, stdout=handle)
     if result.returncode != 0:
         raise RuntimeError("Postgres dump failed.")
 
@@ -230,7 +264,9 @@ def main() -> int:
             prefix=args.prefix,
             data_source=args.data_source,
         )
-    except RuntimeError as exc:
+    except (RuntimeError, OSError) as exc:
+        # OSError: docker itself could not be started (for example not
+        # installed). With a shell this showed up as exit code 127.
         logger.error(str(exc))
         return 1
     return 0

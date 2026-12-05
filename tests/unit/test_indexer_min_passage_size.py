@@ -14,6 +14,7 @@ from pipeline.processors.indexing.indexer import IndexProcessor
 pytestmark = pytest.mark.unit
 
 TOKENIZER = "intfloat/multilingual-e5-large"
+REVISION = "test-revision"
 
 
 def _chunker_for(chunk_config):
@@ -22,21 +23,28 @@ def _chunker_for(chunk_config):
     ):
         processor = IndexProcessor(chunk_config=chunk_config)
     with patch("pipeline.processors.indexing.indexer.AutoTokenizer"), patch(
-        "pipeline.processors.indexing.indexer.HybridChunker"
-    ):
+        "pipeline.processors.indexing.indexer.HuggingFaceTokenizer"
+    ), patch("pipeline.processors.indexing.indexer.HybridChunker"):
         processor._init_tokenizer_and_chunker()
     return processor._chunker_instance
 
 
 def test_init_chunker_when_config_sets_min_substantive_size_then_chunker_uses_it():
     chunker = _chunker_for(
-        {"tokenizer": TOKENIZER, "max_tokens": 450, "min_substantive_size": 50}
+        {
+            "tokenizer": TOKENIZER,
+            "tokenizer_revision": REVISION,
+            "max_tokens": 450,
+            "min_substantive_size": 50,
+        }
     )
 
     assert chunker.min_substantive_size == 50
 
 
 def test_init_chunker_when_config_omits_min_substantive_size_then_100_applies():
-    chunker = _chunker_for({"tokenizer": TOKENIZER, "max_tokens": 450})
+    chunker = _chunker_for(
+        {"tokenizer": TOKENIZER, "tokenizer_revision": REVISION, "max_tokens": 450}
+    )
 
     assert chunker.min_substantive_size == 100

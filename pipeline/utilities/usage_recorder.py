@@ -22,6 +22,8 @@ import threading
 import uuid
 from typing import Any, Dict, List, Optional
 
+from psycopg2 import sql
+
 from ui.backend.utils.llm_costs import compute_cost
 from ui.backend.utils.llm_footprint import FOOTPRINT_ROW_COLUMNS, add_footprint
 
@@ -133,13 +135,18 @@ def _connect():
     return psycopg2.connect(build_postgres_dsn())
 
 
-_INSERT_SQL = f"""
+_INSERT_SQL = sql.SQL("""
     INSERT INTO user_activity
         (search_id, query, filters, llm_model,
          prompt_tokens, completion_tokens, cost_usd,
-         {", ".join(FOOTPRINT_ROW_COLUMNS)})
-    VALUES (%s, %s, %s, %s, %s, %s, %s, {", ".join(["%s"] * len(FOOTPRINT_ROW_COLUMNS))})
-"""
+         {footprint_columns})
+    VALUES (%s, %s, %s, %s, %s, %s, %s, {footprint_values})
+""").format(
+    footprint_columns=sql.SQL(", ").join(
+        sql.Identifier(column) for column in FOOTPRINT_ROW_COLUMNS
+    ),
+    footprint_values=sql.SQL(", ").join(sql.Placeholder() * len(FOOTPRINT_ROW_COLUMNS)),
+)
 
 
 def record_pipeline_usage(

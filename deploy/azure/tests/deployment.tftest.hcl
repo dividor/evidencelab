@@ -122,6 +122,10 @@ run "the_ui_reaches_the_backend_apps_over_tcp" {
     )
     error_message = "nginx and the api should take the visitor's address from the environment's proxies."
   }
+  assert {
+    condition     = anytrue([for e in azurerm_container_app.backend["mcp"].template[0].container[0].env : e.name == "MCP_HOST" && e.value == "0.0.0.0"])
+    error_message = "The mcp server has no default address, so the app must listen on all of them for the ui to reach it."
+  }
 }
 
 run "the_site_is_served_over_https_on_the_environment_domain" {

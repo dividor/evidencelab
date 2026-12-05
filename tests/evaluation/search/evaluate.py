@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Tuple
 
 import httpx
 from dotenv import load_dotenv
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, select_autoescape
 from langchain_core.messages import HumanMessage
 from tabulate import tabulate
 
@@ -26,7 +26,14 @@ logger = logging.getLogger("search_eval")
 
 # Setup Jinja2
 PROMPTS_DIR = Path(__file__).parent.parent.parent.parent / "prompts"
-jinja_env = Environment(loader=FileSystemLoader(str(PROMPTS_DIR)))
+# The prompts are plain text, not HTML, so nothing is HTML-escaped; only
+# .html and .xml templates would be.
+jinja_env = Environment(
+    loader=FileSystemLoader(str(PROMPTS_DIR)),
+    autoescape=select_autoescape(
+        enabled_extensions=("html", "xml"), default_for_string=False, default=False
+    ),
+)
 tmpl_judge = jinja_env.get_template("search_evals_judge_relevance_user.j2")
 
 

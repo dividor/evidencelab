@@ -18,11 +18,102 @@ def _load_env() -> Path:
     return root_dir
 
 
-def _compose_base_command(use_dev: bool) -> str:
+def _compose_base_command(use_dev: bool) -> list[str]:
     if use_dev:
-        return "docker compose -f docker-compose.yml"
+        return ["docker", "compose", "-f", "docker-compose.yml"]
     compose_file = os.getenv("COMPOSE_FILE", "docker-compose.prod.yml")
-    return f"docker compose -f {compose_file}"
+    return ["docker", "compose", "-f", compose_file]
+
+
+def _postgres_exec(use_dev: bool, db_password: str) -> list[str]:
+    """``docker compose exec`` into the postgres service, with the password set."""
+    return _compose_base_command(use_dev) + [
+        "exec",
+        "-T",
+        "-e",
+        f"PGPASSWORD={db_password}",
+        "postgres",
+    ]
+
+
+# Statements run by psql, which reads them from stdin. The names they use are
+# psql variables passed with -v: :'name' puts the value in as a quoted string
+# and :"name" as a quoted identifier, so a name is never pasted into the SQL.
+TERMINATE_CONNECTIONS_SQL = (
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+    "WHERE datname = :'db_name' AND pid <> pg_backend_pid();\n"
+)
+DROP_DATABASE_SQL = 'DROP DATABASE IF EXISTS :"db_name";\n'
+CREATE_DATABASE_SQL = 'CREATE DATABASE :"db_name" OWNER :"db_user";\n'
+CREATE_EXTENSIONS_SQL = (
+    "CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS pg_trgm"
+)
+
+
+def _run_psql_script(
+    *,
+    script: str,
+    db_name: str,
+    db_user: str,
+    db_password: str,
+    use_dev: bool,
+    cwd: Path,
+) -> subprocess.CompletedProcess:
+    """Run ``script`` in psql on the maintenance database ``postgres``.
+
+    ON_ERROR_STOP makes psql exit non-zero when a statement fails, as it does
+    for a single ``-c`` command.
+    """
+    cmd = _postgres_exec(use_dev, db_password) + [
+        "psql",
+        "-U",
+        db_user,
+        "-d",
+        "postgres",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-v",
+        f"db_name={db_name}",
+        "-v",
+        f"db_user={db_user}",
+    ]
+    return subprocess.run(cmd, cwd=cwd, input=script, text=True)
+
+
+def _recreate_database(
+    *, db_name: str, db_user: str, db_password: str, use_dev: bool, cwd: Path
+) -> None:
+    """Drop ``db_name``, create it again empty, and add the extensions it needs."""
+    psql_args = {
+        "db_name": db_name,
+        "db_user": db_user,
+        "db_password": db_password,
+        "use_dev": use_dev,
+        "cwd": cwd,
+    }
+    logger.info("Dropping and recreating database %s...", db_name)
+
+    # Terminate active connections first
+    logger.info("Terminating active connections to %s...", db_name)
+    _run_psql_script(script=TERMINATE_CONNECTIONS_SQL, **psql_args)
+
+    if _run_psql_script(script=DROP_DATABASE_SQL, **psql_args).returncode != 0:
+        raise RuntimeError("Failed to drop database.")
+
+    if _run_psql_script(script=CREATE_DATABASE_SQL, **psql_args).returncode != 0:
+        raise RuntimeError("Failed to create database.")
+
+    # Enable pgvector extension
+    ext_cmd = _postgres_exec(use_dev, db_password) + [
+        "psql",
+        "-U",
+        db_user,
+        "-d",
+        db_name,
+        "-c",
+        CREATE_EXTENSIONS_SQL,
+    ]
+    subprocess.run(ext_cmd, cwd=cwd)
 
 
 def _require_value(value: str | None, name: str) -> str:
@@ -73,58 +164,24 @@ def restore_postgres(
 
     # If clean flag is set, drop and recreate the database
     if clean:
-        logger.info("Dropping and recreating database %s...", db_name)
-
-        # Terminate active connections first
-        logger.info("Terminating active connections to %s...", db_name)
-        terminate_cmd = (
-            f"{_compose_base_command(use_dev)} exec -T "
-            f"-e PGPASSWORD={db_password} postgres "
-            f"psql -U {db_user} -d postgres -c "
-            f'"SELECT pg_terminate_backend(pid) FROM pg_stat_activity '
-            f"WHERE datname = '{db_name}' AND pid <> pg_backend_pid()\""
+        _recreate_database(
+            db_name=db_name,
+            db_user=db_user,
+            db_password=db_password,
+            use_dev=use_dev,
+            cwd=root_dir,
         )
-        subprocess.run(terminate_cmd, shell=True, cwd=root_dir)  # nosec B602
-
-        drop_cmd = (
-            f"{_compose_base_command(use_dev)} exec -T "
-            f"-e PGPASSWORD={db_password} postgres "
-            f"psql -U {db_user} -d postgres -c "
-            f"'DROP DATABASE IF EXISTS {db_name}'"
-        )
-        result = subprocess.run(drop_cmd, shell=True, cwd=root_dir)  # nosec B602
-        if result.returncode != 0:
-            raise RuntimeError("Failed to drop database.")
-
-        create_cmd = (
-            f"{_compose_base_command(use_dev)} exec -T "
-            f"-e PGPASSWORD={db_password} postgres "
-            f"psql -U {db_user} -d postgres -c "
-            f"'CREATE DATABASE {db_name} OWNER {db_user}'"
-        )
-        result = subprocess.run(create_cmd, shell=True, cwd=root_dir)  # nosec B602
-        if result.returncode != 0:
-            raise RuntimeError("Failed to create database.")
-
-        # Enable pgvector extension
-        ext_cmd = (
-            f"{_compose_base_command(use_dev)} exec -T "
-            f"-e PGPASSWORD={db_password} postgres "
-            f"psql -U {db_user} -d {db_name} -c "
-            f"'CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS pg_trgm'"
-        )
-        subprocess.run(ext_cmd, shell=True, cwd=root_dir)  # nosec B602
 
     logger.info("Restoring Postgres database from %s...", dump_path)
-    cmd = (
-        f"{_compose_base_command(use_dev)} exec -T "
-        f"-e PGPASSWORD={db_password} postgres "
-        f"pg_restore -U {db_user} -d {db_name}"
-    )
+    cmd = _postgres_exec(use_dev, db_password) + [
+        "pg_restore",
+        "-U",
+        db_user,
+        "-d",
+        db_name,
+    ]
     with open(dump_path, "rb") as handle:
-        result = subprocess.run(
-            cmd, shell=True, cwd=root_dir, stdin=handle
-        )  # nosec B602
+        result = subprocess.run(cmd, cwd=root_dir, stdin=handle)
     if result.returncode != 0:
         raise RuntimeError("Postgres restore failed.")
 
