@@ -95,6 +95,18 @@ describe('brief sources: saved shape', () => {
     expect(url).toContain('data_source=wfp');
     expect(url).toContain('count_documents=true');
   });
+
+  test('fetchSourceFacets when a ticked value has a comma then sends it whole', async () => {
+    serveFacets();
+    await fetchSourceFacets('wfp', {
+      selected: { country: ['Congo, Dem. Rep.', 'Benin'] },
+      ranges: {},
+    });
+    const url = mockedAxios.get.mock.calls[0][0] as string;
+    const params = new URL(url, 'http://localhost').searchParams;
+    // The comma inside the name is escaped as \, so the API reads two countries.
+    expect(params.get('country')).toBe('Congo\\, Dem. Rep.,Benin');
+  });
 });
 
 // Settings as a WFP group starts them: the reranker off, wide search on.

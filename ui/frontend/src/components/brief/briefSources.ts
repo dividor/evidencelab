@@ -1,6 +1,7 @@
 import axios from 'axios';
 import API_BASE_URL from '../../config';
 import { Facets } from '../../types/api';
+import { joinFilterValues } from '../../utils/filterValues';
 import { BriefSearchSettings, BriefSearchSettingsValues, BriefSourceFilters } from './briefTypes';
 
 /** The filter panel's own state: ticked values, and from–to text per range field. */
@@ -88,7 +89,7 @@ export const fetchSourceFacets = async (
 ): Promise<Facets> => {
   const params = new URLSearchParams();
   for (const [field, values] of Object.entries(selection.selected)) {
-    if (values.length) params.append(field, values.join(','));
+    if (values.length) params.append(field, joinFilterValues(values));
   }
   for (const [field, range] of Object.entries(selection.ranges)) {
     if (range.min.trim()) params.append(`${field}_min`, range.min.trim());
