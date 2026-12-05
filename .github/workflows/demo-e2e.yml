@@ -1,12 +1,16 @@
 name: Demo E2E
 
+# Demo E2E is one of the release tests: it runs for a release and blocks it,
+# not on every merge. A release candidate tag (vX.Y.Z-rc.N) or a push to a
+# release-X.Y patch branch starts it, and Publish images adds the release's
+# names only once it has passed on that commit. It can also be started by hand
+# (Actions, Demo E2E, Run workflow), and it runs on feature/demo-** branches
+# while the demo itself is being changed.
 on:
   workflow_dispatch:
-  schedule:
-    # Weekly on Monday at 06:00 UTC
-    - cron: '0 6 * * 1'
   push:
-    branches: [ main, feature/demo-** ]
+    branches: [ 'release-*', feature/demo-** ]
+    tags: [ 'v*-rc.*' ]
 
 jobs:
   demo-e2e:

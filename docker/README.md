@@ -18,7 +18,9 @@ This image runs the API, the MCP server and the document pipeline. One image run
 | `X.Y.Z` | An exact release. Use this in production. |
 | `X.Y` | The newest patch of a minor release. |
 | `latest` | The newest release. |
-| `rc-vX.Y.Z` | The release candidate in progress, for testing only. It changes as work is merged. |
+| `X.Y.Z-rc.N` | A release candidate, for testing before release. It appears once the release's tests have passed. The release is the same image. |
+| `main` | The newest development version. It changes with every change merged and is for testing only. |
+| `sha-<commit>` | The image of one commit of the source code (the first 7 characters of its git commit). It never changes. |
 
 Every tag covers `linux/amd64` and `linux/arm64`.
 

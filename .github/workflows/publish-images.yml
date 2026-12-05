@@ -11,15 +11,17 @@
 #   merge to main          -> builds it: sha-<7 characters of the commit>, and
 #                             main (moves to the newest commit on main)
 #   push to release-X.Y    -> the same for a patch branch: sha-<...>, release-X.Y
-#   tag vX.Y.Z-rc.N        -> adds X.Y.Z-rc.N to that commit's image
+#   tag vX.Y.Z-rc.N        -> starts the release tests (CI's release jobs and
+#                             Demo E2E) and, once they pass, adds X.Y.Z-rc.N
+#                             to that commit's image
 #   tag vX.Y.Z             -> adds X.Y.Z, plus X.Y and latest when it is the
 #                             newest release of its line and overall, and
 #                             publishes the GitHub release (title from the
 #                             annotated tag's message, notes from CHANGELOG.md)
 # Both kinds of tag need CHANGELOG.md's X.Y.Z entry at the tagged commit,
 # because the release is tagged on the tested candidate's own commit, and the
-# commit's newest CI and Demo E2E runs must have passed: building the image
-# doesn't wait for them, so the tag does.
+# commit's release tests must have passed: the newest CI and Demo E2E runs
+# started by a candidate tag (or a release-X.Y push) on that commit.
 # Adding a name copies the image's index as it is, so every name of a commit's
 # image has the same digest. A tag on a commit with no published image (not
 # merged to main, or its build failed) fails with nothing published.
@@ -294,11 +296,13 @@ jobs:
     name: release
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
+    # A candidate's job waits for its release tests (about an hour).
+    timeout-minutes: 180
     environment: dockerhub
     permissions:
       contents: write
       packages: write
-      # To read the tagged commit's CI and Demo E2E runs.
+      # To read the tagged commit's release CI and Demo E2E runs.
       actions: read
     env:
       TAG: ${{ github.ref_name }}
@@ -347,20 +351,36 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Commit ${commit}: image ${source} gets ${names}"
 
-      # Building the image doesn't wait for CI or Demo E2E, so a version tag
-      # does: it names only a commit whose newest CI run (unit, UI and
-      # integration tests, the security and image scans, the Terraform tests)
-      # and Demo E2E run both passed.
-      - name: Check the commit passed CI and Demo E2E
+      # The big tests run only for a release, and block it. Pushing a
+      # vX.Y.Z-rc.N tag starts CI's release jobs (integration tests, the full
+      # API image scan, the SBOM) and Demo E2E on the tagged commit; this step
+      # waits for them and adds the candidate's name only if both passed. A
+      # vX.Y.Z tag on the same commit needs those runs (or a release-X.Y
+      # branch's) to have passed: it starts no tests of its own. A failed run
+      # stops this at once; re-run it (Actions), then re-run this job.
+      - name: Wait for the release tests and check they passed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COMMIT: ${{ steps.tag.outputs.commit }}
+          IS_RELEASE: ${{ steps.tag.outputs.is_release }}
         run: |
-          set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${COMMIT}&per_page=100" \
-            > "${RUNNER_TEMP}/commit-runs.json"
-          python3 scripts/release/release_tags.py check-tested \
-            --sha "$COMMIT" --runs "${RUNNER_TEMP}/commit-runs.json"
+          set -uo pipefail
+          pending_flag=""
+          if [ "$IS_RELEASE" != "true" ]; then pending_flag="--missing-is-pending"; fi
+          deadline=$(( $(date +%s) + 150 * 60 ))
+          while true; do
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${COMMIT}&per_page=100" \
+              > "${RUNNER_TEMP}/commit-runs.json" || exit 1
+            python3 scripts/release/release_tags.py check-tested \
+              --sha "$COMMIT" --runs "${RUNNER_TEMP}/commit-runs.json" $pending_flag
+            code=$?
+            if [ "$code" -ne 3 ]; then exit "$code"; fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::The release tests had not finished after 150 minutes"
+              exit 1
+            fi
+            sleep 60
+          done
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

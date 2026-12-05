@@ -1,16 +1,26 @@
 name: CI
 
+# What runs where:
+# - Every pull request and every push: the quick checks. code-quality,
+#   security-scan (dependency audits, Bandit, Hadolint, Gitleaks), the unit
+#   and web tests, Terraform, and container-scan (the web image always; the
+#   API image only when the pull request changes what goes into it). About
+#   ten minutes. A merge to main skips container-scan: its pull request ran it.
+# - A release: pushing a vX.Y.Z-rc.N tag, or pushing to a release-X.Y patch
+#   branch, runs everything above plus the release jobs: integration-tests,
+#   the full container-scan and sbom. Demo E2E (demo-e2e.yml) runs then too.
+#   Publish images adds the release's names only once these have passed.
+# - Every Monday, and by hand (Actions, CI, Run workflow): code-quality,
+#   security-scan and the full container-scan on main, with the same rules
+#   that block a pull request. A new advisory against code that hasn't changed
+#   then fails a run, and the scan-issue job opens an issue assigned to the
+#   repository's owner; the next passing scan closes it.
 on:
   push:
     branches: [ main, 'release-*', copilot/** ]
+    tags: [ 'v*-rc.*' ]
   pull_request:
     branches: [ main, 'release-*' ]
-  # Every Monday, and by hand (Actions, CI, Run workflow), the security jobs
-  # scan main again: code-quality, security-scan, sbom and container-scan, with
-  # the same rules that block a pull request. A new advisory against code that
-  # hasn't changed then fails a run, and the scan-issue job opens an issue
-  # assigned to the repository's owner; the next passing scan closes it. The
-  # tests run only on pushes and pull requests.
   schedule:
     - cron: '0 5 * * 1'
   workflow_dispatch:
@@ -144,7 +154,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: gitleaks.toml
 
+  # The list of everything in the images, made for each release.
   sbom:
+    if: github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release-')
     runs-on: ubuntu-latest
     needs: security-scan
     permissions:
@@ -191,13 +203,36 @@ jobs:
             sbom-javascript.json
         if: always()
 
-  # Runs on every pull request, Dependabot's included: a dependency update
-  # changes what goes into the images, so it is scanned like any other change.
+  # Builds and scans the production images. On a pull request (Dependabot's
+  # included) the web image always, and the API image only when the pull
+  # request changes what goes into it (scripts/ci/image_inputs.py); building
+  # the API image is most of this job's 13 minutes. A release, the weekly scan
+  # of main and a run by hand scan both. A merge to main skips the job: its
+  # pull request ran it.
   container-scan:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: security-scan
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Decide whether to scan the API image
+        id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            api=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate \
+              --jq '.[].filename' | python3 scripts/ci/image_inputs.py)
+          else
+            api=true
+          fi
+          echo "Scan the API image: $api"
+          echo "api=$api" >> "$GITHUB_OUTPUT"
 
       - name: Free disk space
         run: |
@@ -224,6 +259,7 @@ jobs:
       # Scan the images production runs and publish-images.yml publishes:
       # the Python runtime target and the nginx UI build.
       - name: Build API image for scanning
+        if: steps.inputs.outputs.api == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -249,6 +285,7 @@ jobs:
       # log but cannot be acted on, so they do not fail it; the weekly run
       # picks them up as soon as a fix is published.
       - name: Run Trivy on API image
+        if: steps.inputs.outputs.api == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: 'v0.76.2'
@@ -273,7 +310,7 @@ jobs:
   # to the one already open), and a pass closes it. scripts/ci/scan_issue.py.
   scan-issue:
     if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    needs: [code-quality, security-scan, sbom, container-scan]
+    needs: [code-quality, security-scan, container-scan]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -345,12 +382,11 @@ jobs:
           path: coverage.xml
 
   integration-tests:
-    # Fork pull requests receive no secrets, so the stack's AI models cannot
-    # be reached; maintainers run this suite on a same-repo branch. Dependabot
-    # pull requests run it like any other: their model keys come from the
-    # repository's Dependabot secrets (Settings, Secrets and variables,
-    # Dependabot), and the first step fails if those are missing.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    # A release test: the whole Docker stack with real AI calls, about half
+    # an hour. It runs for a release candidate tag (vX.Y.Z-rc.N) or a push to
+    # a release-X.Y patch branch, not on pull requests or merges to main, and
+    # Publish images adds the release's names only once it has passed.
+    if: github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release-')
     runs-on: ubuntu-latest
     needs: [tests, ui-tests]
     environment: ENV1
@@ -392,7 +428,7 @@ jobs:
           [ -n "$AZURE_FOUNDRY_KEY" ] || missing="$missing AZURE_FOUNDRY_KEY"
           [ -n "$HUGGINGFACE_API_KEY" ] || missing="$missing HUGGINGFACE_API_KEY"
           if [ -n "$missing" ]; then
-            echo "::error::These secrets are empty for this run:$missing. Add them under Settings, Secrets and variables, Actions (and Dependabot, for Dependabot's pull requests)."
+            echo "::error::These secrets are empty for this run:$missing. Add them under Settings, Secrets and variables, Actions."
             exit 1
           fi
 
@@ -560,6 +596,10 @@ jobs:
       # Chrome through Playwright MCP. scripts/ci/review_comment.py posts its
       # findings on the pull request and reports them as a separate "UX review"
       # check; none of these steps can fail this job.
+      # Paused while the review service has no API credits. This job now runs
+      # only for releases, which have no pull request, so these steps find
+      # nothing to review: the review needs a pull-request job of its own
+      # before it is switched back on.
       - name: Find web app changes
         id: ui-changes
         if: github.event_name == 'pull_request'
