@@ -248,7 +248,9 @@ class IndexProcessor(BaseProcessor):
             merge_peers=True,
         )
         self._chunker_instance = Chunker(
-            tokenizer=self._tokenizer, chunker=hybrid_chunker
+            tokenizer=self._tokenizer,
+            chunker=hybrid_chunker,
+            min_substantive_size=self.min_sub_size,
         )
 
     def _compute_max_embed_tokens(self, targets: List[str]) -> int:

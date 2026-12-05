@@ -10,11 +10,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ui.backend.auth.api_key_cache import invalidate_cache
-from ui.backend.auth.audit import write_audit_event
 from ui.backend.auth.db import get_async_session
 from ui.backend.auth.models import ApiKey, User
 from ui.backend.auth.schemas import ApiKeyCreate, ApiKeyCreated, ApiKeyRead
 from ui.backend.auth.users import current_superuser
+from ui.backend.services.admin_audit import record_admin_change
 from ui.backend.utils.app_limits import limiter
 
 router = APIRouter()
@@ -77,11 +77,8 @@ async def create_api_key(
     await session.refresh(api_key)
     invalidate_cache()
 
-    await write_audit_event(
-        "api_key_created",
-        user_id=admin.id,
-        user_email=admin.email,
-        details={"label": body.label, "key_prefix": key_prefix},
+    await record_admin_change(
+        "api_key_created", admin, request, label=body.label, key_prefix=key_prefix
     )
 
     return ApiKeyCreated(
@@ -99,6 +96,7 @@ async def create_api_key(
 @router.delete("/{key_id}")
 async def delete_api_key(
     key_id: uuid.UUID,
+    request: Request,
     admin: User = Depends(current_superuser),
     session: AsyncSession = Depends(get_async_session),
 ) -> dict:
@@ -114,11 +112,8 @@ async def delete_api_key(
     await session.commit()
     invalidate_cache()
 
-    await write_audit_event(
-        "api_key_deleted",
-        user_id=admin.id,
-        user_email=admin.email,
-        details={"label": label, "key_prefix": prefix},
+    await record_admin_change(
+        "api_key_deleted", admin, request, label=label, key_prefix=prefix
     )
 
     return {"detail": "API key revoked."}

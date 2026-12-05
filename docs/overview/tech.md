@@ -32,6 +32,7 @@ Transforms raw parsed text into excerpts/chunks.
 * **Footnote Integration**:
   * **Detection**: Identifies inline citation markers (e.g., `^12`, `[12]`).
   * **Resolution**: Scans the entire document for the corresponding footnote definition and dynamically appends the footnote text to the chunk where it is cited. This ensures that chunks containing "See Reference 12" also contain the actual text of Reference 12 for searchability.
+  * **Nothing is lost**: A footnote that no chunk is found to cite stays in the chunk it was parsed into, so it can still be found. When a page's last footnotes end up in a short chunk of their own, that chunk is kept until they are placed, then removed once they have been copied to the chunk citing them, so the same footnote is not in search twice.
 * **Visual Enrichment**:
   * **Image Association**: Uses bounding box geometry to spatially associate extracted images with the text chunks that physically surround or reference them (e.g., a chunk containing "Figure 1" gets the actual image of Figure 1 attached).
   * **Captions**: Ensures captions are bundled with their respective images and chunks.

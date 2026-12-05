@@ -310,7 +310,7 @@ When `USER_MODULE` is set to `on_passive` or `on_active`, fastapi-users provides
 | **Rate limiting** | Per-IP sliding window on `/auth/*` (default 10 req/60s) |
 | **Permission model** | Deny-by-default; unauthenticated users see no datasources |
 | **Error handling** | Permission failures logged and return empty data (no leak) |
-| **Audit logging** | All auth events (login, failure, lockout, register, password reset) logged to `audit_log` table, plus administrators' changes to accounts, groups, group data-source access and documents, document reprocessing, and downloads of the activity log, ratings, LLM usage and Brief check workbooks (`ui/backend/services/admin_audit.py`) |
+| **Audit logging** | All auth events (login, failure, lockout, register, password reset) logged to `audit_log` table, plus administrators' changes to accounts, groups, group data-source access and documents, document reprocessing, making and deleting API keys, and downloads of the activity log, ratings, LLM usage and Brief check workbooks, each with the address the request came from (`ui/backend/services/admin_audit.py`) |
 | **OAuth** | Google and Microsoft SSO with explicit minimal scopes (`openid, email, profile`); callers cannot ask for others. Each sign-in is bound to the browser that started it: `/authorize` sets an httpOnly, SameSite=Lax cookie, scoped to the callback path, holding a PKCE code verifier, and the signed state (10-minute lifetime) carries its S256 challenge. `/callback` refuses unless the state is valid and matches the cookie (constant-time comparison), then sends the verifier with the code so the provider checks it too |
 | **Email verification** | Required after registration; token sent via SMTP |
 
@@ -497,6 +497,8 @@ MD4, MD5 (for security purposes), RC4, single DES, 3DES, SHA-1 (for security pur
 
 ## Changelog
 
+- **2026-12-05**: API key audit entries record the address
+  - Making or deleting an API key writes its `api_key_created` or `api_key_deleted` entry with the address the request came from, like the other administrator actions. Before, these entries named the administrator but not the address
 - **2026-12-03**: Close gaps in what the API gives away
   - Admin-made API keys are shown once, when made. Only their SHA-256 hash is stored; migration `0051_drop_stored_api_key_values` deletes the encrypted copies that let an administrator read keys back, and the keys keep working. `KEY_ENCRYPTION_KEY` is no longer used. The `/api-keys/legacy` route, which returned the server's own `API_SECRET_KEY` to any administrator, is removed
   - A state-changing request that carries the session cookie must carry the CSRF cookie and matching header. Before, a request without the CSRF cookie was not checked at all
