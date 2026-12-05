@@ -4,7 +4,9 @@ The chunker sometimes puts the last footnotes of a page in a chunk of their
 own. Chunks shorter than min_substantive_size were dropped before footnotes
 were placed, so those footnotes reached no chunk, even the one citing them.
 On 5 December 2026 that lost footnotes 105 and 106 of a synthesis report:
-their chunk held 97 characters, under the 100-character minimum.
+their chunk held 97 characters, under the 100-character minimum. A chunk made
+only of footnotes that passes the minimum had the opposite problem: once its
+footnotes were copied to the chunk citing them, it stayed in search as a copy.
 """
 
 from unittest.mock import patch
@@ -50,14 +52,14 @@ def _chunk(*elements):
     }
 
 
-def _run(tmp_path, chunks, footnotes):
+def _run(tmp_path, chunks, footnotes, min_size=100):
     """Run Chunker.chunk_document on prepared chunks, skipping only the parsing."""
     doc = DoclingDocument(name="report")
     for text in footnotes:
         doc.add_text(label=DocItemLabel.FOOTNOTE, text=text)
     json_path = tmp_path / "report.json"
     json_path.write_text("{}")
-    chunker = Chunker()
+    chunker = Chunker(min_substantive_size=min_size)
     loaded = {
         "doc": doc,
         "text_map": {},
@@ -131,3 +133,17 @@ def test_chunk_document_when_a_short_chunk_loses_cited_footnotes_then_its_own_te
     result = _run(tmp_path, chunks, [FOOTNOTE_5])
 
     assert any("Handover was not planned." in chunk["text"] for chunk in result)
+
+
+def test_chunk_document_when_a_footnote_only_chunk_is_long_enough_then_no_copy_is_left(
+    tmp_path,
+):
+    # 50 characters is the stock config.json minimum: the footnote chunk passes it.
+    chunks = [_chunk(_text(BODY)), _chunk(_footnote(FOOTNOTE_5), _footnote(FOOTNOTE_6))]
+
+    result = _run(tmp_path, chunks, [FOOTNOTE_5, FOOTNOTE_6], min_size=50)
+
+    all_text = "\n".join(chunk["text"] for chunk in result)
+    assert len(result) == 1
+    assert all_text.count("Malawi (200087), Mozambique (200355)") == 1
+    assert all_text.count("Lesotho (200369), Zimbabwe (200453)") == 1
