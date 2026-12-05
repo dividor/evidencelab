@@ -87,7 +87,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - CI's Gitleaks secret scan runs Gitleaks' default rules. Until now its settings file held only an exception list, so the step ran with no rules and could never find a secret. Known non-secrets are recorded one finding at a time in `.gitleaksignore`. (#814)
 - The weekly full-history secret scan passes again. It had found one real key committed in early 2026; that key has been revoked and is recorded as a known finding. (#828)
 - When the daily security scan of `main` fails, CI opens an issue assigned to the repository's owner, and the next passing scan closes it. Before, the only sign was an email. (#814)
-- The security scan of `main` runs every day at 05:00 UTC instead of every Monday, so a new advisory against unchanged code is found within a day. (#PRNUM)
+- The security scan of `main` runs every day at 05:00 UTC instead of every Monday, so a new advisory against unchanged code is found within a day. (#830)
 - The Python image no longer installs Tesseract or git. Nothing used them: Docling's OCR picks ocrmac, RapidOCR or EasyOCR. That removed 18 high-severity image-scan findings Debian has not fixed yet. (#814)
 
 ### Upgrade Notes
