@@ -217,7 +217,7 @@ describe('BriefCheckDetail', () => {
           : [],
       }),
     );
-    render(<BriefCheckDetail check={{ ...check, status: 'failed' } as never} dataSource="wfp" onBack={jest.fn()} />);
+    render(<BriefCheckDetail check={{ ...check, status: 'failed' } as never} dataSource="wfp" onBack={vi.fn()} />);
     await waitFor(() => expect(screen.getByText(reason)).toBeInTheDocument());
     expect(screen.getByText('Showing 1 of 1 passages.', { exact: false })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: EXPORT })).toBeEnabled();
@@ -230,7 +230,7 @@ describe('BriefCheckDetail', () => {
         data: url.includes(CHECKS_PATH) ? { ...check, status: 'failed', summary_stats: {}, passages: [] } : [],
       }),
     );
-    render(<BriefCheckDetail check={{ ...check, status: 'failed' } as never} dataSource="wfp" onBack={jest.fn()} />);
+    render(<BriefCheckDetail check={{ ...check, status: 'failed' } as never} dataSource="wfp" onBack={vi.fn()} />);
     await waitFor(() => expect(screen.getByText('The check failed.')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: EXPORT })).toBeDisabled();
   });
@@ -243,7 +243,7 @@ describe('BriefCheckDetail', () => {
           : [],
       }),
     );
-    render(<BriefCheckDetail check={check as never} dataSource="wfp" onBack={jest.fn()} />);
+    render(<BriefCheckDetail check={check as never} dataSource="wfp" onBack={vi.fn()} />);
     await waitFor(() => expect(screen.getByText(SKIPPED_TILE)).toBeInTheDocument());
     const tile = screen.getByText(SKIPPED_TILE).closest('div') as HTMLElement;
     expect(tile).toHaveTextContent('30');
