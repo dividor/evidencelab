@@ -473,8 +473,8 @@ export const withDefaults = <T extends object>(values: Partial<T>, defaults: T):
 
 /** The document's hosting page and PDF addresses, wherever the metadata keeps them. */
 export const getDocumentLinks = (metadata: Record<string, any>): { webUrl?: string; pdfUrl?: string } => ({
-  webUrl: metadata.report_url || metadata.map_report_url || metadata.src_doc_raw_metadata?.report_url,
-  pdfUrl: metadata.pdf_url || metadata.map_pdf_url || metadata.src_doc_raw_metadata?.pdf_url,
+  webUrl: metadata.report_url || metadata.map_report_url,
+  pdfUrl: metadata.pdf_url || metadata.map_pdf_url,
 });
 
 /** The search button's text: a wave of letters while a search runs. */

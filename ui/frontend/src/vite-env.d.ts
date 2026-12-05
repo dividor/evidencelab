@@ -11,7 +11,6 @@ interface ImportMetaEnv {
   readonly REACT_APP_CONTACT_EMAIL?: string;
   readonly REACT_APP_DEV_FIXTURES?: string;
   readonly REACT_APP_GA_MEASUREMENT_ID?: string;
-  readonly REACT_APP_HEATMAP_LIMIT?: string;
   readonly REACT_APP_HOSTING_REGION?: string;
   readonly REACT_APP_OPERATOR_ADDRESS?: string;
   readonly REACT_APP_OPERATOR_NAME?: string;

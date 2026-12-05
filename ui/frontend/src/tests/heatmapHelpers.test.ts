@@ -27,10 +27,13 @@ describe('heatmap helpers: explicitResultUrl', () => {
 });
 
 describe('heatmap helpers: resultParsedFolder', () => {
-  test('takes the result\'s own folder first, then its metadata, then metadata.sys_data', () => {
+  test('takes the result\'s own folder first, then its metadata', () => {
     expect(resultParsedFolder(result({ sys_parsed_folder: FOLDER, metadata: { sys_parsed_folder: 'x' } }))).toBe(FOLDER);
     expect(resultParsedFolder(result({ metadata: { sys_parsed_folder: FOLDER } }))).toBe(FOLDER);
-    expect(resultParsedFolder(result({ metadata: { sys_data: { sys_parsed_folder: FOLDER } } }))).toBe(FOLDER);
+  });
+
+  test('does not read the archived record copy, which search results no longer carry', () => {
+    expect(resultParsedFolder(result({ metadata: { sys_data: { sys_parsed_folder: FOLDER } } }))).toBe('');
   });
 
   test('builds the folder from the data source, organisation, year and document id', () => {

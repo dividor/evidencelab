@@ -56,10 +56,10 @@ describe('getDocumentLinks', () => {
     });
   });
 
-  test('then from the raw source metadata', () => {
+  test('does not read the raw source record, which search results no longer carry', () => {
     expect(
       getDocumentLinks({ src_doc_raw_metadata: { report_url: REPORT_PAGE, pdf_url: REPORT_PDF } }),
-    ).toEqual({ webUrl: REPORT_PAGE, pdfUrl: REPORT_PDF });
+    ).toEqual({ webUrl: undefined, pdfUrl: undefined });
   });
 
   test('has neither when the metadata has none', () => {

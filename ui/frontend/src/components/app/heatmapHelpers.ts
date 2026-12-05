@@ -10,14 +10,12 @@ export const explicitResultUrl = (result: SearchResult): string =>
   || '';
 
 /**
- * The folder holding the result's parsed document: from the result, its
- * metadata or metadata.sys_data, or else built from its data source,
- * organisation, year and document id. '' when none of these is known.
+ * The folder holding the result's parsed document: from the result or its
+ * metadata, or else built from its data source, organisation, year and
+ * document id. '' when none of these is known.
  */
 export const resultParsedFolder = (result: SearchResult): string => {
-  const parsedFolder = result.sys_parsed_folder
-    || result.metadata?.sys_parsed_folder
-    || result.metadata?.sys_data?.sys_parsed_folder;
+  const parsedFolder = result.sys_parsed_folder || result.metadata?.sys_parsed_folder;
   if (parsedFolder) return parsedFolder;
   if (result.organization && result.year && result.doc_id) {
     const dataSource = result.data_source || result.metadata?.data_source || '';

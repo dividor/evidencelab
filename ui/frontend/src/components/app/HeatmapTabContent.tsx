@@ -359,6 +359,10 @@ const buildSearchParams = (options: {
   dataSource: string;
 }) => {
   const params = new URLSearchParams({ q: options.cellQuery, limit: HEATMAP_CELL_LIMIT });
+  // A cell lists results and exports their text; it never opens one, so it
+  // takes lean results (no chunk elements, tables, images or document texts),
+  // which keeps a 1000-result cell far below Cloud Run's 32 MiB response limit.
+  params.append('lean', 'true');
   if (options.wideSearch) {
     // Cap chunks per document; the cell limit is the document cap so counts
     // are not truncated to the Search tab's number-of-documents setting.
