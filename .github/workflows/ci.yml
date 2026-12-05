@@ -357,6 +357,10 @@ jobs:
       AUTH_SECRET_KEY: ${{ secrets.AUTH_SECRET_KEY }}
       KEY_ENCRYPTION_KEY: ${{ secrets.KEY_ENCRYPTION_KEY }}
       POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+      # Translation in this stack uses the project's Azure Foundry model
+      # (gpt-4.1-mini), not Google. The translation step below says why.
+      TRANSLATION_PROVIDER: llm
+      TRANSLATION_LLM_MODEL: gpt-4.1-mini
     steps:
       # Two commits deep, so the UX review can see this pull request's change
       # (`git diff HEAD^1 HEAD` on the pull request merged into its base).
@@ -406,6 +410,8 @@ jobs:
           AUTH_SECRET_KEY=${AUTH_SECRET_KEY}
           KEY_ENCRYPTION_KEY=${KEY_ENCRYPTION_KEY}
           POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+          TRANSLATION_PROVIDER=${TRANSLATION_PROVIDER}
+          TRANSLATION_LLM_MODEL=${TRANSLATION_LLM_MODEL}
           EOF
         working-directory: ${{ github.workspace }}
 
@@ -471,13 +477,19 @@ jobs:
         run: |
           docker compose exec -T pipeline /bin/bash -lc "API_BASE_URL=http://api:8000 UI_BASE_URL=http://ui:3000 pytest tests/integration -v -s --ignore=tests/integration/test_translation_integration.py"
 
-      # The translation tests call Google's free translate endpoint, which
-      # intermittently answers CI runners with an error page for hours at a
-      # time. They still run on every PR and report their result here, but a
-      # third-party outage must not block a merge, so this step cannot fail
-      # the job. A failure shows as a warning annotation on the run.
-      - name: Run translation integration tests (external service, non-blocking)
-        continue-on-error: true
+      # The translation tests send real text, including one over 5000
+      # characters that has to be split into pieces, to a real translation
+      # service and check that French comes back with the citation numbers
+      # intact. A failure here fails the job.
+      #
+      # The stack uses the LLM translation provider with gpt-4.1-mini on the
+      # project's Azure Foundry (TRANSLATION_PROVIDER and
+      # TRANSLATION_LLM_MODEL in the job's env above), using the
+      # AZURE_FOUNDRY_KEY the job already has. It does not use the stock
+      # default, Google's free translate page: Google refuses requests from
+      # GitHub's runners with "too many requests", so with Google these tests
+      # failed on every run.
+      - name: Run translation integration tests
         run: |
           docker compose exec -T pipeline /bin/bash -lc "API_BASE_URL=http://api:8000 UI_BASE_URL=http://ui:3000 pytest tests/integration/test_translation_integration.py -v -s"
 
