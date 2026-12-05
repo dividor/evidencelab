@@ -17,7 +17,7 @@ Use a dedicated virtualenv so notebook-only dependencies never leak into the
 app build:
 
 ```bash
-python3.11 -m venv ~/.venvs/evidencelab-notebooks
+python3.12 -m venv ~/.venvs/evidencelab-notebooks
 ~/.venvs/evidencelab-notebooks/bin/pip install -r notebooks/requirements.txt
 ~/.venvs/evidencelab-notebooks/bin/jupyter lab notebooks/llm_judge_citation_fidelity.ipynb
 ```
