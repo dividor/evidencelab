@@ -28,6 +28,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - Summary citations open the right passage when the reranker gives a passage a negative score (#723).
 - Models that refuse a forced tool call, such as Sonnet 5.5 and Opus 5.5, work for the Assistant and the Brief writer (#765). The Assistant and Brief work again with the Hugging Face combo's model, whose provider had refused the reply format (#770).
 - Gemini 3.1 Flash-Lite, Gemini 4 Argon, and Haiku 4.5, Haiku 5.5 and Opus 5.5 fast on Microsoft Foundry were added to the stock `config.json` (#756).
+- Filter values that contain a comma, such as "SDG16 - Peace, Justice and Strong Institutions" or "Congo, Dem. Rep.", now filter correctly in Search, the Heatmapper and the Documents tab. Before, the value was cut in two at the comma and matched nothing, so their Heatmapper rows and columns were all zeros. When several values are sent in one filter string, a comma inside a value is written `\,` and a backslash `\\` (#677).
 
 ### Document processing
 
@@ -87,6 +88,8 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - **If you build the web image yourself:** it now takes the API key as a build secret, not a build argument, so the key no longer stays in the image's history. A build that still passes `--build-arg REACT_APP_API_KEY` gets a page with no key, and its requests are refused with a 401. Pass `--secret id=react_app_api_key,env=REACT_APP_API_KEY` with `REACT_APP_API_KEY` set in the environment. `docker-compose.prod.yml`, `docker-compose.hub.yml` and the three cloud `build-ui-image.sh` scripts already do this. Deployments where sign-in is required build without a key and aren't affected (#784).
 - **Admin-made API keys can't be read back.** Migration `0051_drop_stored_api_key_values` deletes the stored copies of these keys and keeps only their fingerprints. The keys keep working. Before you upgrade, make sure everyone who uses a key has its value, because Admin → API Keys can't show it afterwards. This can't be undone (#782).
 - **API clients:** `GET /api-keys/legacy`, which showed administrators the server's `API_SECRET_KEY`, is removed. A program that signs in with the session cookie, not an API key, must send the `evidencelab_csrf` cookie and a matching `X-CSRF-Token` header with every POST, PUT, PATCH and DELETE; before, it could leave both out. `/docsearch` refuses a `limit` below 1 or above `DOCSEARCH_MAX_RESULTS` (50,000 by default) with a 422 (#782).
+- **MCP and A2A agents:** a filter given as one string is now one value, even if it contains commas. Before, `"Kenya,Uganda"` meant two countries. To filter on several values, give a list, such as `["Kenya", "Uganda"]` (#677).
+- **API clients:** in a filter string with several values, `\,` is now a comma inside a value and `\\` a backslash. A client that sends a backslash inside a value must write it twice. Values without a comma or backslash are read as before (#677).
 
 **Other changes you may notice**
 

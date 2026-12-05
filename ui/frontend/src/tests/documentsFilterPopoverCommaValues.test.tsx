@@ -18,16 +18,16 @@ const renderPopover = (
   options: string[],
   columnFilters: Record<string, string> = {},
 ) => {
-  const onApplyFilter = jest.fn();
-  const onClearFilter = jest.fn();
-  const onClose = jest.fn();
+  const onApplyFilter = vi.fn();
+  const onClearFilter = vi.fn();
+  const onClose = vi.fn();
   render(
     <DocumentsFilterPopover
       activeFilterColumn={column}
       filterPopoverPosition={{ top: 0, left: 0 }}
       tempColumnFilters={{}}
       columnFilters={columnFilters}
-      onTempFilterChange={jest.fn()}
+      onTempFilterChange={vi.fn()}
       onApplyFilter={onApplyFilter}
       onClearFilter={onClearFilter}
       hasActiveFilter={(name) => name in columnFilters}

@@ -151,8 +151,6 @@ const resultsWithScores = (scores: number[]) => ({
   },
 });
 
-const GIRLS_EDUCATION = 'girls education';
-
 describe('Heatmap side filters', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/heatmap');
@@ -407,8 +405,8 @@ describe('Heatmap values that contain commas', () => {
   };
 
   const mockRequests = () => ({
-    getSpy: jest.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } }),
-    postSpy: jest.spyOn(axios, 'post').mockResolvedValue({ data: {} }),
+    getSpy: vi.spyOn(axios, 'get').mockResolvedValue({ data: { results: [] } }),
+    postSpy: vi.spyOn(axios, 'post').mockResolvedValue({ data: {} }),
   });
 
   test('a column value with a comma is sent whole, escaped, in its cell requests', async () => {
