@@ -63,7 +63,7 @@ body:
       description: Your environment details (if relevant to the question)
       placeholder: |
         - OS: [e.g., macOS 14.0, Ubuntu 22.04, Windows 11]
-        - Python version: [e.g., 3.11.5]
+        - Python version: [e.g., 3.12.12]
       render: markdown
 
   - type: textarea

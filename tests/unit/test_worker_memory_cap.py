@@ -78,7 +78,7 @@ class TestTitleParsing:
     def test_other_processes_are_not_workers(self):
         assert worker_doc_from_title(["EvLab-Pipeline-Orchestrator"]) is None
         assert worker_doc_from_title(["EvLab-EmbedServer-99"]) is None
-        assert worker_doc_from_title(["python3.11", "-m", "x"]) is None
+        assert worker_doc_from_title(["python3.12", "-m", "x"]) is None
         assert worker_doc_from_title([]) is None
 
 
