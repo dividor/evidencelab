@@ -20,7 +20,10 @@ from ui.backend.services.assistant_citations import (
 )
 from ui.backend.services.assistant_graph import SearchTracker, build_research_agent
 from ui.backend.services.assistant_grounding import InvalidAssistantResponse
-from ui.backend.services.assistant_settings import AssistantSettings
+from ui.backend.services.assistant_settings import (
+    AssistantSettings,
+    with_model_planning_instructions,
+)
 from ui.backend.services.brief_citation_model import cited_numbers_in_order
 from ui.backend.services.brief_rules import ALL_ON, BriefRules
 from ui.backend.services.brief_sources import PreparedSourceFilters
@@ -261,7 +264,9 @@ async def stream_research_response(
             deep_research=deep_research,
             target_words=target_words,
             introduces_sub_sections=introduces_sub_sections,
-            assistant_settings=assistant_settings,
+            assistant_settings=with_model_planning_instructions(
+                assistant_settings, model_key
+            ),
             brief_section_prompt=brief_section_prompt,
             brief_section=brief_section,
             check_citations=check_citations,

@@ -76,3 +76,36 @@ test('loads and saves Assistant overrides independently of the AI Summary prompt
     },
   }));
 });
+
+test('shows the default planning prompt of the model the group would use', async () => {
+  const mocked = axios as Mocked<typeof axios>;
+  const tunedModel = 'gpt-5.4-mini';
+  const builtInPlan = 'Built-in planning instructions.';
+  const tunedPlan = 'Planning instructions from config.json.';
+  const group = {
+    id: 'oev', name: 'OEV', is_default: true, member_count: 1, datasource_keys: [],
+    search_settings: {}, summary_prompt: '',
+  };
+  mocked.get.mockImplementation(async (url, options) => (
+    url.endsWith('/config/llms')
+      ? { data: [NOVA_2_LITE, tunedModel].map(name => ({ name, supports_temperature: true })) }
+      : url.endsWith('/groups/assistant-defaults')
+        ? { data: { planningInstructions: options?.params?.model === tunedModel ? tunedPlan : builtInPlan } }
+        : { data: [group] }
+  ));
+
+  render(<GroupSettingsManager assistantModelConfig={{
+    model: NOVA_2_LITE, temperature: 0, max_tokens: 4000, chunk_overlap: 0, chunk_tokens_ratio: 1,
+  }} />);
+  fireEvent.click(await screen.findByRole('tab', { name: 'Assistant', exact: true }));
+  await screen.findByRole('option', { name: tunedModel });
+  const planning = screen.getByLabelText('Planning prompt');
+  await waitFor(() => expect(planning).toHaveValue(builtInPlan));
+  expect(mocked.get).toHaveBeenCalledWith('/api/groups/assistant-defaults', { params: { model: NOVA_2_LITE } });
+
+  fireEvent.change(screen.getByLabelText('Model', { exact: true }), { target: { value: tunedModel } });
+
+  await waitFor(() => expect(planning).toHaveValue(tunedPlan));
+  expect(mocked.get).toHaveBeenCalledWith('/api/groups/assistant-defaults', { params: { model: tunedModel } });
+  expect(screen.getByRole('button', { name: 'Reset planning prompt to default' })).toBeDisabled();
+});

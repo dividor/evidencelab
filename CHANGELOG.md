@@ -20,6 +20,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Search and Assistant
 
+- Each model in `config.json` can have its own Assistant planning prompt, `planning_instructions` in its `supported_llms` entry. A deployment can then keep a prompt tuned for one model in its config instead of in a group's settings in the database. A group's Planning prompt still takes precedence, and the built-in prompt applies when neither is set. Group Settings → Assistant shows the model's prompt as the default (#831).
 - The AI summary on the Search page no longer cites results that don't exist. It now removes the report's own paragraph numbers, footnote markers and bibliography numbers from the passages it sends to the model, as the Assistant already does, because some models cited those numbers as result numbers. The page, the References list and exports still show the report's own text (#696).
 - A translation that fails now says so. Before, when the translation service refused a request, the API sent back the original English as if it were the translation, so a reader who asked for French got English without being told. Now the API answers 502 with "Translation failed. Please try again.", and search results, the AI summary and Heatmapper results show that message and keep the original text. (#813)
 - The language picker on each search result and on the AI summary is at least 24 px tall, so it is easier to tap on a phone (it was 20 to 21 px) (#808).
