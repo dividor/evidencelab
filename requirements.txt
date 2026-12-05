@@ -104,7 +104,7 @@ langchain-google-vertexai>=3.2.4,<4.0.0
 
 # Estimated energy, emissions and water of LLM calls (admin Token Usage tab;
 # ui/backend/utils/llm_footprint.py). MPL-2.0.
-ecologits==0.11.3
+ecologits==0.12.0
 
 # Google Cloud AI Platform (Vertex AI)
 google-cloud-aiplatform>=1.154.0
