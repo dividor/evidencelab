@@ -1,7 +1,7 @@
 import asyncio
 import os
 import time
-from typing import Annotated, Any, Dict, List, Optional, Tuple, Union
+from typing import Annotated, Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -46,9 +46,10 @@ from ui.backend.utils.filter_helpers import (
     build_needed_fields,
     collect_range_bounds,
     expand_multivalue_filters,
+    filter_match,
     normalize_language_filter,
+    parse_filter_values,
     resolve_storage_field,
-    split_filter_values,
 )
 
 RATE_LIMIT_SEARCH, RATE_LIMIT_DEFAULT, RATE_LIMIT_AI = get_rate_limits()
@@ -377,30 +378,20 @@ def _search_result_metadata(document: Dict[str, Any]) -> Dict[str, Any]:
     return metadata
 
 
-def _filter_match(value: Any) -> Union[qmodels.MatchAny, qmodels.MatchValue]:
-    """Qdrant match for a filter value: ``MatchAny`` when the value is a list or
-    a comma-joined multi-select (values OR within a field), else ``MatchValue``.
-    """
-    if isinstance(value, (list, tuple, set)):
-        return qmodels.MatchAny(any=[str(item) for item in value])
-    multi_values = split_filter_values(value)
-    if multi_values:
-        return qmodels.MatchAny(any=multi_values)
-    return qmodels.MatchValue(value=value)
-
-
 def _build_facet_filter(core_filters: Dict[str, Any], data_source: Optional[str]):
     """Build a Qdrant filter from core filter fields for restricting facet counts."""
     facet_conditions: List[qmodels.Condition] = []
 
     for core_field, value in core_filters.items():
-        if not value or core_field.endswith("_min") or core_field.endswith("_max"):
+        if core_field.endswith("_min") or core_field.endswith("_max"):
+            continue
+        if not parse_filter_values(value):
             continue
         storage_field = resolve_storage_field(core_field, data_source)
-        if core_field == "published_year" and not isinstance(value, (list, tuple, set)):
-            value = str(value)
+        if core_field == "published_year":
+            value = [str(year) for year in parse_filter_values(value)]
         facet_conditions.append(
-            qmodels.FieldCondition(key=storage_field, match=_filter_match(value))
+            qmodels.FieldCondition(key=storage_field, match=filter_match(value))
         )
 
     for sf, bounds in collect_range_bounds(core_filters, data_source).items():
@@ -474,37 +465,14 @@ def perform_title_search(
         raise server_error(e, "Title Search failed", logger) from e
 
 
-# Above this many comma-separated parts a title filter is matched part by part
-# only, instead of trying every contiguous run of parts.
-_MAX_TITLE_PARTS = 50
-
-
-def _title_candidates(title_filter: str) -> List[str]:
-    """Exact-title candidates encoded in a comma-joined title filter.
-
-    The UI joins multi-select filter values with commas, but display titles
-    themselves often contain commas (``"…, 2016-2021"``), so the filter cannot
-    simply be split. Every contiguous run of the comma-split parts is rejoined
-    (with and without the space after the comma) and offered as a candidate, so
-    both ``"Title A,Title B"`` and a single ``"Region, 2016-2020"`` resolve to
-    the titles the user picked.
-    """
-    parts = [part.strip() for part in title_filter.split(",") if part.strip()]
-    candidates = {title_filter.strip(), *parts}
-    if len(parts) <= _MAX_TITLE_PARTS:
-        for start in range(len(parts)):
-            for end in range(start + 2, len(parts) + 1):
-                candidates.add(", ".join(parts[start:end]))
-                candidates.add(",".join(parts[start:end]))
-    return sorted(candidate for candidate in candidates if candidate)
-
-
-def _resolve_title_doc_ids(pg, title_filter: str) -> List[str]:
-    """doc_ids for a title filter: exact display titles (one or several, as
-    picked in the UI) unioned with the partial substring match of the raw value
-    that API callers rely on."""
-    doc_ids = set(pg.fetch_doc_ids_by_exact_titles(_title_candidates(title_filter)))
-    doc_ids.update(pg.fetch_doc_ids_by_title(title_filter))
+def _resolve_title_doc_ids(pg, title_filter: Any) -> List[str]:
+    """doc_ids for a title filter: the exact display titles selected (one or
+    several; a comma inside a title arrives as ``\\,``), unioned with the
+    partial match of each title that API callers rely on."""
+    titles = parse_filter_values(title_filter)
+    doc_ids = set(pg.fetch_doc_ids_by_exact_titles(titles))
+    for title in titles:
+        doc_ids.update(pg.fetch_doc_ids_by_title(title))
     return sorted(doc_ids)
 
 
@@ -530,7 +498,7 @@ def _handle_title_filter(
             results=[],
             total=0,
             query=q,
-            filters={"title": [title_filter]},
+            filters={"title": [str(t) for t in parse_filter_values(title_filter)]},
         )
     core_filters.pop("title", None)
     intersect_doc_id_filter(core_filters, title_doc_ids)
@@ -540,16 +508,13 @@ def _handle_title_filter(
 def _build_filters_response(
     core_filters: Dict[str, Any], title_filter: Optional[str]
 ) -> Dict[str, List[str]]:
-    filters_response: Dict[str, List[str]] = {}
-    for key, value in core_filters.items():
-        if value is None:
-            filters_response[key] = []
-        elif isinstance(value, list):
-            filters_response[key] = [str(item) for item in value]
-        else:
-            filters_response[key] = [value]
+    """The applied filters as display values: one list of values per field."""
+    filters_response: Dict[str, List[str]] = {
+        key: [str(item) for item in parse_filter_values(value)]
+        for key, value in core_filters.items()
+    }
     if title_filter:
-        filters_response["title"] = [title_filter]
+        filters_response["title"] = [str(t) for t in parse_filter_values(title_filter)]
     return filters_response
 
 
@@ -893,7 +858,7 @@ def _build_metadata_filter_condition(
     it is resolved to a doc_id constraint by ``_handle_title_filter``.
     """
     return qmodels.Filter(
-        must=[qmodels.FieldCondition(key=storage_field, match=_filter_match(value))]
+        must=[qmodels.FieldCondition(key=storage_field, match=filter_match(value))]
     )
 
 
@@ -921,7 +886,7 @@ def _build_docsearch_filters(
     allowed_ids = set(indexed_doc_ids)
     doc_id_constraint = core_filters.pop("doc_id", None)
     if doc_id_constraint is not None:
-        requested = {i for i in str(doc_id_constraint).split(",") if i}
+        requested = {str(i) for i in parse_filter_values(doc_id_constraint)}
         allowed_ids &= requested
 
     for core_field, value in core_filters.items():
@@ -1234,7 +1199,7 @@ async def get_facets(
         )
         title_filter = core_filters.get("title")
         if title_filter and q:
-            title_doc_ids = pg.fetch_doc_ids_by_title(title_filter)
+            title_doc_ids = _resolve_title_doc_ids(pg, title_filter)
             if not title_doc_ids:
                 return Facets(
                     facets={},
