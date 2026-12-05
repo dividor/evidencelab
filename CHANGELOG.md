@@ -49,6 +49,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Reliability and admin
 
+- Group Settings now waits for a group's saved settings before showing its form. Before, the form showed the site defaults for a moment and then replaced them, so a change made in that moment was lost. Tests caught this when moving to React 19, which loads the saved settings a little later (#REACTPR).
 - Brief check pages no longer overload the API and database. One open page had taken a deployment down twice (#751). No page asks the API for updates on a fixed timer any more (#752).
 - Highlighting no longer adds a row to the Activity tab for every passage. Its cost is still counted in LLM Usage and the daily AI limit (#754).
 - The audit log records what administrators do: switching accounts on or off, making someone an administrator, deleting accounts, creating, editing and deleting groups, changing a group's members or Dataset Access, editing or reprocessing documents, and downloading the Activity, Ratings, LLM Usage and Brief check Excel files. Each entry names the administrator, the address the request came from and what changed (#781). The User Administration guide lists every entry under "What the audit log records about administrators".
