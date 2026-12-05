@@ -5,6 +5,7 @@ model repository and the estimates against its own figures.
 """
 
 import logging
+import warnings
 from importlib.metadata import version
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from ecologits.model_repository import models as ecologits_models
 from pipeline.db import config as db_config
 from ui.backend.utils import llm_footprint
 from ui.backend.utils.llm_footprint import (
+    ECOLOGITS_PROVIDERS,
     EXAMPLE_OUTPUT_TOKENS,
     FOOTPRINT_BASES,
     FOOTPRINT_ROW_COLUMNS,
@@ -30,6 +32,21 @@ from ui.backend.utils.llm_footprint import (
 
 # A chat model EcoLogits doesn't cover and the table has no basis for.
 UNCOVERED = "gemini-2.0-flash"
+
+HUGGING_FACE = "huggingface_hub"
+LLAMA_70B = (HUGGING_FACE, "meta-llama/Meta-Llama-3.1-70B-Instruct")
+
+# Every EcoLogits model the table names, once each.
+BASIS_MODELS = sorted({m for basis in FOOTPRINT_BASES.values() for m in basis.models})
+HOSTED_BASIS_MODELS = [m for m in BASIS_MODELS if m[0] != HUGGING_FACE]
+
+
+def _figures(impacts):
+    """An EcoLogits result's energy, emissions and water, each as (min, max)."""
+    return tuple(
+        llm_footprint._as_range(value)
+        for value in (impacts.energy.value, impacts.gwp.value, impacts.wcf.value)
+    )
 
 
 @pytest.fixture
@@ -169,6 +186,92 @@ class TestEstimateFootprint:
         with caplog.at_level(logging.ERROR, logger=llm_footprint.__name__):
             assert estimate_footprint("gone", 500) is None
         assert "No footprint estimate for gone" in caplog.text
+
+
+class TestEcoLogitsCalls:
+    """How the module calls EcoLogits: hosted models and Hugging Face models."""
+
+    @pytest.mark.parametrize("key", sorted(FOOTPRINT_BASES))
+    def test_estimate_when_deprecation_warnings_are_errors_then_still_estimates(
+        self, llms, key
+    ):
+        # A deprecated EcoLogits call would raise here instead of warning.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            footprint = estimate_footprint(key, 1000)
+        assert footprint.energy_kwh[0] > 0
+
+    def test_providers_when_compared_with_ecologits_then_they_are_the_same(self):
+        in_ecologits = {m.provider.value for m in ecologits_models.list_models()}
+        assert set(ECOLOGITS_PROVIDERS) == in_ecologits
+
+    def test_estimate_when_any_model_ecologits_lists_then_it_is_estimated(self):
+        # So config.json's ``ecologits`` setting can name any of them.
+        listed = ecologits_models.list_models()
+        assert listed
+        unestimated = [
+            f"{m.provider.value}/{m.name}"
+            for m in listed
+            if llm_footprint._ecologits_estimate(
+                (m.provider.value, m.name), 1000, None, "any"
+            )
+            is None
+        ]
+        assert unestimated == []
+
+    @pytest.mark.parametrize("zone", [None, "IRL"])
+    @pytest.mark.parametrize("model", HOSTED_BASIS_MODELS)
+    def test_open_model_calculation_when_hosted_model_then_matches_text_impacts(
+        self, model, zone
+    ):
+        # Hugging Face models get the calculation underneath text_impacts.
+        # Given a hosted model, it must give text_impacts' own figures.
+        hosted = llm_footprint._hosted_model_impacts(model, 1000, zone)
+        direct = llm_footprint._open_model_impacts(model, 1000, zone)
+        assert _figures(direct) == _figures(hosted)
+
+    def test_hugging_face_model_when_zone_set_then_emissions_change_not_energy(
+        self, llms
+    ):
+        llms({"llama-3.3-70b-instruct": {"electricity_mix_zone": "SWE"}})
+        sweden = estimate_footprint("llama-3.3-70b-instruct", 800)
+        llms({"llama-3.3-70b-instruct": {"electricity_mix_zone": "USA"}})
+        usa = estimate_footprint("llama-3.3-70b-instruct", 800)
+        llms({})
+        assert estimate_footprint("llama-3.3-70b-instruct", 800) == usa
+        assert sweden.energy_kwh == usa.energy_kwh
+        assert sweden.gwp_kgco2eq[1] < usa.gwp_kgco2eq[0]
+
+    def test_config_when_it_names_a_hugging_face_model_then_it_is_estimated(self, llms):
+        provider, model = LLAMA_70B
+        llms({"my-llama": {"ecologits": {"provider": provider, "model": model}}})
+        validate_footprint_settings()
+        assert estimate_footprint("my-llama", 500) == estimate_footprint(
+            "llama-3.3-70b-instruct", 500
+        )
+
+    @pytest.mark.parametrize(
+        "model,zone,reason",
+        [
+            (LLAMA_70B, "XYZ", "no electricity mix for zone 'XYZ'"),
+            ((HUGGING_FACE, "no-such/model"), None, "no model 'no-such/model'"),
+            (("openai", "gpt-4.1-mini"), "XYZ", "XYZ"),
+            (("google", "gemini-2.5-flash"), None, "no provider 'google'"),
+        ],
+    )
+    def test_estimate_when_ecologits_lacks_it_then_logged_not_estimated(
+        self, model, zone, reason, caplog
+    ):
+        with caplog.at_level(logging.ERROR, logger=llm_footprint.__name__):
+            assert llm_footprint._ecologits_estimate(model, 500, zone, "k") is None
+        assert "No footprint estimate for k" in caplog.text
+        assert reason in caplog.text
+
+    def test_describe_when_model_is_unknown_then_raises(self):
+        with pytest.raises(ValueError, match="no model 'no-such/model'"):
+            llm_footprint._describe_ecologits_model(
+                (HUGGING_FACE, "no-such/model"), None, "k"
+            )
 
 
 class TestDescribeSources:
@@ -345,6 +448,12 @@ class TestValidateSettings:
     def test_unknown_ecologits_model_stops_start_up(self, llms):
         llms({"x": {"ecologits": {"provider": "openai", "model": "gpt-99"}}})
         with pytest.raises(ValueError, match="has no model 'gpt-99'"):
+            validate_footprint_settings()
+
+    def test_unknown_ecologits_provider_stops_start_up(self, llms):
+        # "google" is the maker's name in text_impacts' ids, not a provider.
+        llms({"x": {"ecologits": {"provider": "google", "model": "gemini-2.5-flash"}}})
+        with pytest.raises(ValueError, match="no provider 'google'.*google_genai"):
             validate_footprint_settings()
 
     def test_incomplete_ecologits_setting_stops_start_up(self, llms):
