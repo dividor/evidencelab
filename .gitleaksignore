@@ -22,3 +22,9 @@ c65aaf473de43615257fdfb61ff29e4b8e775e1a:tests/unit/test_api_auth.py:generic-api
 6e6fd47e0405473e4365f6cd1c8da63c96e799ef:tests/integration/test_a2a_integration.py:generic-api-key:203
 # The first commit's indexer passed a tokenizer object by name; no secret.
 447f3ac7cb2b1c1129beea779ba20453587ef470:pipeline/processors/indexing/indexer.py:generic-api-key:230
+# A real database key that was committed in February 2026 and deleted from
+# the file soon after. It was revoked on 5 December 2026 and no longer
+# opens anything. Recorded here so the full-history scan passes; any new
+# secret still fails it.
+fb479958a522c00c02014a92e2b584f6f5f15b20:scripts/fix_wfp_metadata.py:generic-api-key:24
+092a8766dbe2d8612c4d710463af90f66eceb075:scripts/fix_wfp_metadata.py:generic-api-key:25
