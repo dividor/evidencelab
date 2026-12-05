@@ -122,7 +122,7 @@ def test_reprocess_when_admin_then_route_runs(monkeypatch, audit):
 
     assert response.status_code == 200
     assert response.json()["task_id"] == "t-1"
-    assert ("delete", "doc-1") in calls
+    assert ("delete", "doc-1") not in calls
     audit.assert_awaited_once()
     event, who, _request = audit.await_args.args
     assert (event, who) == ("document_reprocess_started", ADMIN)
@@ -166,6 +166,44 @@ def test_metadata_edit_when_admin_then_changed_fields_recorded(monkeypatch, audi
     assert response.status_code == 200
     assert audit.await_args.args[0] == "document_edited"
     assert audit.await_args.kwargs["changes"] == {"toc_approved": True}
+
+
+def test_reprocess_when_queue_unreachable_then_503_and_status_restored(
+    monkeypatch, audit
+):
+    updates = []
+    stored = {
+        "id": "doc-1",
+        "sys_filepath": "a.pdf",
+        "sys_status": "indexed",
+        "sys_error_message": None,
+    }
+    db = SimpleNamespace(
+        get_document=lambda doc_id: dict(stored),
+        update_document=lambda doc_id, fields: updates.append(dict(fields)),
+    )
+    monkeypatch.setattr(documents_routes, "get_db_for_source", lambda _: db)
+
+    def _unreachable(*_args):
+        raise RuntimeError("Retry limit exceeded while trying to reconnect")
+
+    task_module = SimpleNamespace(
+        reprocess_document=SimpleNamespace(delay=_unreachable)
+    )
+    monkeypatch.setitem(
+        documents_routes.sys.modules, "pipeline.utilities.tasks", task_module
+    )
+
+    response = _client(ADMIN).post("/documents/doc-1/reprocess?data_source=uneg")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == documents_routes.QUEUE_UNAVAILABLE
+    assert "Retry limit" not in response.text
+    assert updates == [
+        {"sys_status": "queued", "sys_error_message": None},
+        {"sys_status": "indexed", "sys_error_message": None},
+    ]
+    audit.assert_not_awaited()
 
 
 def test_reprocess_when_refused_then_nothing_recorded(monkeypatch, audit):

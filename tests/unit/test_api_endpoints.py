@@ -748,7 +748,6 @@ async def test_queue_status(monkeypatch):
 async def test_reprocess_document_enqueues(monkeypatch):
     db = _make_db_mock()
     db.get_document = lambda doc_id: {"id": doc_id, "filepath": "/tmp/doc.pdf"}
-    db.delete_document_chunks = lambda doc_id: None
     db.update_document = lambda doc_id, payload: None
     monkeypatch.setattr(main_module, "get_db_for_source", lambda _: db)
 

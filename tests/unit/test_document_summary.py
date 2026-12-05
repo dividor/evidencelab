@@ -612,7 +612,6 @@ class TestReprocess:
         updates: List[Dict[str, Any]] = []
         db = SimpleNamespace(
             get_document=lambda doc_id: {"id": doc_id, "sys_filepath": "/d.pdf"},
-            delete_document_chunks=lambda doc_id: None,
             update_document=lambda doc_id, payload: updates.append(payload),
         )
         monkeypatch.setattr(documents_routes, "get_db_for_source", lambda _: db)
@@ -637,3 +636,52 @@ class TestReprocess:
             assert reset[SUMMARY_USER_SET_FIELD] is False
         else:
             assert SUMMARY_USER_SET_FIELD not in reset
+
+    @pytest.mark.parametrize("replace", [True, False])
+    def test_reprocess_when_queue_unreachable_then_summary_flag_restored(
+        self, monkeypatch, replace
+    ):
+        import sys
+        from types import ModuleType
+
+        from ui.backend.routes import documents as documents_routes
+
+        updates: List[Dict[str, Any]] = []
+        stored = {
+            "id": DOC_ID,
+            "sys_filepath": "/d.pdf",
+            "sys_status": "error",
+            "sys_error_message": "parse failed",
+            SUMMARY_USER_SET_FIELD: True,
+        }
+        db = SimpleNamespace(
+            get_document=lambda doc_id: dict(stored),
+            update_document=lambda doc_id, payload: updates.append(dict(payload)),
+        )
+        monkeypatch.setattr(documents_routes, "get_db_for_source", lambda _: db)
+
+        def _unreachable(*_args):
+            raise RuntimeError("no broker")
+
+        task_module = ModuleType("pipeline.utilities.tasks")
+        task_module.reprocess_document = SimpleNamespace(delay=_unreachable)
+        monkeypatch.setitem(sys.modules, "pipeline.utilities.tasks", task_module)
+
+        with pytest.raises(HTTPException) as err:
+            documents_routes.reprocess_document(
+                DOC_ID,
+                Request({"type": "http", "headers": [], "client": ("127.0.0.1", 1)}),
+                BackgroundTasks(),
+                data_source="wfp",
+                admin=SimpleNamespace(id="admin-1", email="admin@example.org"),
+                replace_summary=replace,
+            )
+
+        assert err.value.status_code == 503
+        restored = updates[-1]
+        assert restored["sys_status"] == "error"
+        assert restored["sys_error_message"] == "parse failed"
+        if replace:
+            assert restored[SUMMARY_USER_SET_FIELD] is True
+        else:
+            assert SUMMARY_USER_SET_FIELD not in restored
