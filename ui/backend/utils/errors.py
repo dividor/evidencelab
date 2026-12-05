@@ -20,6 +20,7 @@ INTERNAL_ERROR_DETAIL = "Internal server error"
 BUSY_DETAIL = "The service is busy. Please try again in a moment."
 INVALID_REQUEST_DETAIL = "Invalid request parameters"
 STREAM_FAILED_DETAIL = "The answer could not be finished. Please try again."
+TRANSLATION_FAILED_DETAIL = "Translation failed. Please try again."
 
 # ValueError messages that may be shown to clients: they only repeat what the
 # client sent.
@@ -49,6 +50,17 @@ def server_error(exc: Exception, what: str, log: logging.Logger) -> HTTPExceptio
     return HTTPException(
         status_code=500, detail=str(exc) if API_DEBUG else INTERNAL_ERROR_DETAIL
     )
+
+
+def translation_failed(exc: Exception, log: logging.Logger) -> HTTPException:
+    """Log a failed translation and return the 502 a route raises for it.
+
+    The translation service (Google, LibreTranslate or the LLM) is a separate
+    system that did not deliver, hence 502 Bad Gateway. The client gets a
+    fixed, plain message; the provider's error and traceback go to the log.
+    """
+    log.error("Translation failed: %s", exc, exc_info=exc)
+    return HTTPException(status_code=502, detail=TRANSLATION_FAILED_DETAIL)
 
 
 def value_error_detail(exc: ValueError) -> str:

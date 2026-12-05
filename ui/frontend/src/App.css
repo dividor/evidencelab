@@ -11673,6 +11673,13 @@ a.admin-citation-clickable:hover {
   font-size: 0.875rem;
 }
 
+/* A translation request that failed, shown under the language selector. */
+.translation-error {
+  margin: 0.25rem 0;
+  color: var(--brand-error, #b91c1c);
+  font-size: 0.8125rem;
+}
+
 .chat-input-wrapper:focus-within {
   border-color: var(--brand-primary);
   box-shadow: 0 0 0 3px rgba(91, 143, 168, 0.15);
