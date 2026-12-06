@@ -158,6 +158,48 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: gitleaks.toml
 
+  # GitHub's code analysis (CodeQL). It follows data from requests and other
+  # inputs to database queries, file paths, commands and web pages, which
+  # Bandit and ESLint, checking one line at a time, cannot. The results go to
+  # the repository's Security tab, and scripts/ci/codeql_gate.py fails the job
+  # on any high or critical finding. "actions" analyses the workflows in
+  # .github/workflows themselves.
+  codeql:
+    name: codeql (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    needs: code-quality
+    permissions:
+      actions: read          # the analysis reads this run's workflow details
+      contents: read         # check out the code
+      security-events: write # upload the results to the Security tab
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+
+      # Pull requests from forks get a read-only token, so their results are
+      # kept in the run instead of uploaded; the gate below reads them either way.
+      - name: Analyse with CodeQL
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+          output: codeql-results
+          upload: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'always' || 'never' }}
+
+      - name: Fail on high and critical CodeQL findings
+        run: python3 scripts/ci/codeql_gate.py codeql-results
+
   # The list of everything in the images, made for each release.
   sbom:
     if: github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release-')
@@ -400,7 +442,7 @@ jobs:
   # to the one already open), and a pass closes it. scripts/ci/scan_issue.py.
   scan-issue:
     if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    needs: [code-quality, security-scan, container-scan, service-images]
+    needs: [code-quality, security-scan, codeql, container-scan, service-images]
     runs-on: ubuntu-latest
     permissions:
       contents: read

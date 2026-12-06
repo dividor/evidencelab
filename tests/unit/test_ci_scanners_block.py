@@ -185,6 +185,7 @@ def test_ci_when_read_then_failed_daily_scan_opens_an_issue():
     assert set(job["needs"]) == {
         "code-quality",
         "security-scan",
+        "codeql",
         "container-scan",
         "service-images",
     }
