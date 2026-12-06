@@ -12,6 +12,15 @@ on:
     branches: [ 'release-*', feature/demo-** ]
     tags: [ 'v*-rc.*' ]
 
+# Nothing by default; the job below asks for what it needs.
+permissions: {}
+
+# One run at a time for each branch or tag. A newer push to a branch cancels the
+# older run; tag runs are release tests and are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   demo-e2e:
     # One run per provider combo the demo offers, so the open Hugging Face
@@ -25,6 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: ENV1
     timeout-minutes: 90
+    permissions:
+      contents: read  # checking out the code
 
     env:
       # Injected from GH secrets/vars — demo --ci mode will re-use these
@@ -39,6 +50,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Free disk space
         run: |
@@ -57,14 +70,6 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Cache pip packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
@@ -82,7 +87,9 @@ jobs:
       # this matrix entry's combo.
       # ----------------------------------------------------------------
       - name: Run demo setup (write .env + configure datasource)
-        run: python scripts/demo/run_demo.py --ci --setup-only --provider ${{ matrix.provider }}
+        env:
+          PROVIDER: ${{ matrix.provider }}
+        run: python scripts/demo/run_demo.py --ci --setup-only --provider "$PROVIDER"
 
       # ----------------------------------------------------------------
       # Step 2: Build and start all Docker services

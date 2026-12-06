@@ -185,6 +185,7 @@ def test_ci_when_read_then_failed_daily_scan_opens_an_issue():
     assert set(job["needs"]) == {
         "code-quality",
         "security-scan",
+        "codeql",
         "container-scan",
         "service-images",
     }
@@ -344,3 +345,67 @@ def test_gitleaks_when_read_then_ignored_findings_are_single_fingerprints():
         assert len(parts) in (3, 4), entry
         assert parts[-1].isdigit(), entry
         assert "*" not in entry, entry
+
+
+ZIZMOR = "Run zizmor on the workflows (fails on any finding)"
+
+
+def test_zizmor_when_read_then_every_audit_runs_and_any_finding_fails():
+    step = STEPS[ZIZMOR]
+    _assert_step_can_fail(step)
+    assert step["run"] == "zizmor --persona auditor --format plain .github/"
+    # Its online audits (actions with known vulnerabilities, impostor commits)
+    # need a token; without one zizmor skips them.
+    assert step["env"]["GH_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+    # It runs in security-scan, so the daily scan runs it too.
+    assert ZIZMOR in [s.get("name") for s in JOBS["security-scan"]["steps"]]
+
+
+def test_zizmor_when_read_then_no_finding_is_switched_off():
+    # zizmor reads ignore rules from zizmor.yml or .github/zizmor.yml, and from
+    # "# zizmor: ignore[...]" comments. None may exist.
+    assert not (ROOT / "zizmor.yml").exists()
+    assert not (ROOT / ".github" / "zizmor.yml").exists()
+    for workflow in WORKFLOWS:
+        assert "zizmor:" not in workflow.read_text(), workflow.name
+    assert "zizmor:" not in (ROOT / ".github" / "dependabot.yml").read_text()
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
+def test_workflows_when_read_then_no_checkout_keeps_the_token(workflow):
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    for name, job in jobs.items():
+        for step in job.get("steps", []):
+            if step.get("uses", "").startswith("actions/checkout@"):
+                assert step["with"]["persist-credentials"] is False, name
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
+def test_workflows_when_read_then_nothing_is_cached_between_runs(workflow):
+    # A cache written by one run is read by the next, a release's included, so
+    # a poisoned cache would reach what the release builds.
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    for name, job in jobs.items():
+        for step in job.get("steps", []):
+            uses = step.get("uses", "")
+            assert not uses.startswith("actions/cache"), name
+            if uses.startswith("actions/setup-node@"):
+                assert step["with"]["package-manager-cache"] is False, name
+                assert "cache" not in step["with"], name
+            if uses.startswith("actions/setup-python@"):
+                assert "cache" not in step.get("with", {}), name
+
+
+def test_codeql_when_read_then_every_language_is_analysed_and_findings_fail():
+    job = JOBS["codeql"]
+    assert set(job["strategy"]["matrix"]["language"]) == {
+        "python",
+        "javascript-typescript",
+        "actions",
+    }
+    steps = {s.get("name", s.get("uses", "")): s for s in job["steps"]}
+    init = next(s for s in job["steps"] if "codeql-action/init@" in s.get("uses", ""))
+    assert init["with"]["queries"] == "security-extended"
+    gate = steps["Fail on high and critical CodeQL findings"]
+    _assert_step_can_fail(gate)
+    assert gate["run"] == "python3 scripts/ci/codeql_gate.py codeql-results"

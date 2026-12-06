@@ -10,6 +10,13 @@ from docling_core.types.doc import DoclingDocument
 
 logger = logging.getLogger(__name__)
 
+# A footnote's number at the start of its text, after any of "[^", "[", "^"
+# or "<sup>" ("[^12] ...", "<sup>3</sup>: ..."). A "[" counts on its own only
+# when no "^" follows it, so each prefix can be read one way only. Written as
+# "[^" or "[" then "^", a run of "[^" could be split in 2^n ways, and checking
+# a text that began with 24 of them took 2.7 seconds, doubling with each one.
+FOOTNOTE_NUMBER = re.compile(r"^(?:\[\^|\[(?!\^)|\^|<sup>)*(\d{1,3})(?:\]|</sup>|:)*\s")
+
 
 def post_process_chunks(
     doc: DoclingDocument, chunks: List[Dict[str, Any]]
@@ -135,10 +142,7 @@ def _extract_footnote_number(elem: Dict[str, Any]) -> Optional[int]:
     if elem.get("label") != "footnote":
         return None
     text = elem.get("text", "")
-    match = re.search(
-        r"^(?:\[\^|\[|\^|<sup>)*(\d{1,3})(?:\]|</sup>|:)*\s",
-        text.strip(),
-    )
+    match = FOOTNOTE_NUMBER.match(text.strip())
     return int(match.group(1)) if match else None
 
 
@@ -217,10 +221,7 @@ def _build_footnote_elements_map(
         for elem in chunk_elements:
             if elem.get("is_reference"):
                 text = elem.get("text", "")
-                match = re.match(
-                    r"^(?:\[\^|\[|\^|<sup>)*(\d{1,3})(?:\]|</sup>|:)*\s",
-                    text.strip(),
-                )
+                match = FOOTNOTE_NUMBER.match(text.strip())
                 if match:
                     footnote_num = int(match.group(1))
                     if footnote_num not in footnote_map:
@@ -237,10 +238,7 @@ def _build_footnote_registry(doc: DoclingDocument) -> Set[int]:
             if label in ["footnote", "endnote"]:
                 text = getattr(item, "text", "")
                 if text:
-                    match = re.match(
-                        r"^(?:\[\^|\[|\^|<sup>)*(\d{1,3})(?:\]|</sup>|:)*\s",
-                        text.strip(),
-                    )
+                    match = FOOTNOTE_NUMBER.match(text.strip())
                     if match:
                         footnote_numbers.add(int(match.group(1)))
     return footnote_numbers

@@ -85,8 +85,8 @@ jobs:
     # Pull request runs only build, so they take no environment.
     environment: ${{ github.event_name != 'pull_request' && 'dockerhub' || '' }}
     permissions:
-      contents: read
-      packages: write
+      contents: read  # checking out the code
+      packages: write  # pushing the image to GHCR
     strategy:
       fail-fast: false
       matrix:
@@ -107,12 +107,12 @@ jobs:
           docker system prune -af
           df -h /
 
-      # Default checkout settings, as in ci.yml. persist-credentials: false
-      # makes checkout walk submodules at once, and the repository's
-      # pipeline/integration/evidencelab-ai-integration gitlink has no
-      # .gitmodules entry, so git exits 128. .dockerignore keeps .git out of
-      # the build context, so the persisted token never reaches the image.
+      # No token is left in .git (persist-credentials: false), as in every
+      # workflow. The repository is public, so the fetch and ls-remote steps
+      # need none.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Resolve image names
         id: names
@@ -221,8 +221,8 @@ jobs:
     timeout-minutes: 60
     environment: ${{ github.event_name != 'pull_request' && 'dockerhub' || '' }}
     permissions:
-      contents: read
-      packages: write
+      contents: read  # checking out the code
+      packages: write  # pushing the image to GHCR
     strategy:
       fail-fast: false
       matrix:
@@ -236,6 +236,8 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Resolve image names
         id: names
@@ -326,10 +328,12 @@ jobs:
     runs-on: ubuntu-24.04
     environment: dockerhub
     permissions:
-      contents: read
-      packages: write
+      contents: read  # checking out the code
+      packages: write  # pushing the image to GHCR
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # One folder per artifact: digests-<image>-<platform>.
       - name: Download digests
@@ -433,14 +437,15 @@ jobs:
     timeout-minutes: 180
     environment: dockerhub
     permissions:
-      contents: write
-      packages: write
-      # To read the tagged commit's release CI and Demo E2E runs.
-      actions: read
+      contents: write  # publishing the GitHub release
+      packages: write  # adding the release's names on GHCR
+      actions: read  # reading the tagged commit's release CI and Demo E2E runs
     env:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Everything is worked out and checked before anything is published: the
       # names, and for a release its notes and title.

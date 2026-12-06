@@ -47,6 +47,12 @@ def _normalize_datetimes(value: Any) -> Any:
     return value
 
 
+def _is_qdrant_cloud(url: str) -> bool:
+    """Whether ``url`` points at Qdrant Cloud (a host under cloud.qdrant.io)."""
+    host = urlparse(url).hostname or ""
+    return host == "cloud.qdrant.io" or host.endswith(".cloud.qdrant.io")
+
+
 def _swap_internal_host(host: str) -> str:
     if host in {"db", "qdrant"}:
         return "localhost"
@@ -128,7 +134,7 @@ class Database:
                 timeout=int(
                     os.getenv(
                         "QDRANT_CLIENT_TIMEOUT",
-                        60 if "cloud.qdrant.io" in base_url else 240,
+                        60 if _is_qdrant_cloud(base_url) else 240,
                     )
                 ),  # Default: 60s cloud, 240s local. Override for heavy ops.
             )

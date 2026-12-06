@@ -69,6 +69,7 @@ The GitHub Actions workflow includes dedicated security jobs:
 | Python SAST | Bandit | Static analysis for security issues (JSON report artifact) |
 | Dockerfile Linting | Hadolint | Checks the three application Dockerfiles (`Dockerfile`, `ui/frontend/Dockerfile.prod`, `ui/frontend/Dockerfile`) for security best practices. The `service-images` job checks the six in `docker/` |
 | Secret Scanning | Gitleaks | Scans entire repository for exposed secrets |
+| Workflow Security | zizmor | Checks the GitHub Actions workflows in `.github/` with every audit on (the auditor persona): tokens left in checkouts, caches a pull request could poison, untrusted text run as shell, write permissions a job doesn't need, secrets outside an environment, and actions with known vulnerabilities |
 
 #### Which checks block a merge
 
@@ -84,6 +85,8 @@ The GitHub Actions workflow includes dedicated security jobs:
 | npm audit of the Heatmapper app in `security-scan`, high and critical | Yes |
 | Trivy on the API image in `container-scan`, high and critical that have a fixed version | Yes, when the pull request changes what goes into the image; every release and the daily scan always scan it |
 | Hadolint and Trivy on each service image in `service-images` (Caddy, Postgres, Qdrant, the embedding server, Redis, Mailpit), high and critical that have a fixed version | Yes. Hadolint on every run; Trivy when the pull request changes that image's folder in `docker/`, and on every release and daily scan |
+| zizmor in `security-scan`, any finding at any severity | Yes |
+| CodeQL in `codeql`, high and critical (a security-severity score of 7.0 or more), for the Python code, the JavaScript and TypeScript code and the workflows | Yes |
 
 The web app's npm audit fails on a high or critical advisory, dev dependencies included, the same level as the other scanners. It finds nothing at any severity today. It only reported until December 2026: Create React App (`react-scripts`), the build tool then, is no longer maintained and had advisories with no fixed version. The web app now builds with Vite and tests with Vitest.
 
@@ -93,15 +96,33 @@ Bandit skips no check and no file. The pre-commit hook also ignores `# nosec` co
 
 `tests/unit/test_ci_scanners_block.py` fails if a scanner that blocks goes back to only reporting (`|| true`, `continue-on-error`, `--exit-zero` or an exit code of 0), or if a Dockerfile is added that Hadolint doesn't check. `tests/unit/test_service_images.py` fails if a Dockerfile's base image isn't pinned by digest, if a compose file runs an image that isn't built from this repository or published by it, or if a cloud deployment runs an image that isn't published. Until December 2026 pip-audit, Hadolint, the API image scan and the web app's npm audit only reported, and their findings built up unread for months.
 
+#### `codeql` Job
+
+CodeQL is GitHub's code analysis. Bandit and ESLint check one line at a time for known dangerous patterns. CodeQL follows data from where it enters (a request, a file, an environment variable) to where it is used (a database query, a file path, a command, a web page), across functions and files. It runs three times, once for each language: `python`, `javascript-typescript` and `actions` (the workflows themselves). It uses the `security-extended` queries, which find more than the default set.
+
+CodeQL's own step passes whatever it finds. `scripts/ci/codeql_gate.py` then reads its results, lists every finding in the log with its score, file and line, and fails the job on any finding scored 7.0 or more, which GitHub calls high or critical. The results also go to the repository's Security tab, except on a pull request from a fork, whose token can't write there.
+
 #### Daily scan of `main`
 
-Otherwise the scanners run only for a pull request or a release, so a new advisory against code that hasn't changed would wait for the next one. Every day at 05:00 UTC CI runs again on `main` with only the security jobs: `code-quality`, `security-scan`, `container-scan`, which scans both application images in full, and `service-images`, which builds and scans all six service images. The base images are pulled again, so their new advisories are found too. A check that would block a merge fails the run. The `scan-issue` job then opens an issue labelled `security-scan` and assigns it to the repository's owner, or adds the run to the issue already open. The next passing scan closes it. Start the same run by hand from Actions → CI → Run workflow. The unit, UI, integration and Terraform tests don't run on a schedule.
+Otherwise the scanners run only for a pull request or a release, so a new advisory against code that hasn't changed would wait for the next one. Every day at 05:00 UTC CI runs again on `main` with only the security jobs: `code-quality`, `security-scan` (zizmor included), `codeql`, `container-scan`, which scans both application images in full, and `service-images`, which builds and scans all six service images. The base images are pulled again, so their new advisories are found too. A check that would block a merge fails the run. The `scan-issue` job then opens an issue labelled `security-scan` and assigns it to the repository's owner, or adds the run to the issue already open. The next passing scan closes it. Start the same run by hand from Actions → CI → Run workflow. The unit, UI, integration and Terraform tests don't run on a schedule.
 
 New advisories in dependencies are what Dependabot alerts are for (below). GitHub turns off a public repository's scheduled workflows after 60 days without activity, so a quiet repository needs the schedule turned on again under Actions.
 
 #### Pinned actions and scanners
 
-Every action in `.github/workflows/` is pinned to a full commit, with its version in a comment. A version tag can be moved to other code; a commit can't. Dependabot's `github-actions` updates move the pins. Every base image in every Dockerfile is pinned the same way, by digest, and Dependabot's `docker` updates move those pins each week. Qdrant's pin moves only between patch releases: Qdrant can't skip a minor version when it opens its data, so each minor upgrade is its own pull request with an upgrade note. The scanners are pinned too: the Python ones in `security-requirements.txt`, Trivy by its `version` input, and `@cyclonedx/cyclonedx-npm` in the `npx` call.
+Every action in `.github/workflows/` is pinned to a full commit, with its version in a comment. A version tag can be moved to other code; a commit can't. Dependabot's `github-actions` updates move the pins. Every base image in every Dockerfile is pinned the same way, by digest, and Dependabot's `docker` updates move those pins each week. Qdrant's pin moves only between patch releases: Qdrant can't skip a minor version when it opens its data, so each minor upgrade is its own pull request with an upgrade note. The scanners are pinned too: the Python ones in `security-requirements.txt` (zizmor included), Trivy by its `version` input, CodeQL by its action's commit, and `@cyclonedx/cyclonedx-npm` in the `npx` call.
+
+#### How the workflows protect themselves
+
+zizmor fails the build on any of these, and `tests/unit/test_ci_scanners_block.py` checks the first two directly:
+
+- **No checkout keeps the GitHub token.** Every `actions/checkout` sets `persist-credentials: false`, so no later step can read the token from `.git`. The UX and docs fix jobs give git the token only for their final push, after the model's step has finished (`scripts/ci/fix_pr.py`).
+- **Nothing is cached between runs.** A cache written by one run is read by the next, a release's included, so a pull request that poisoned it would reach what the release builds. Every run downloads its packages fresh.
+- **Each job has only the permissions it needs**, with a comment saying why. A workflow grants none by default.
+- **Secrets are read only by jobs in the `ENV1` environment**: `tests`, `container-scan`, `service-images`, `integration-tests` and Demo E2E. The Docker Hub push token is in the separate `dockerhub` environment, which only `main`, `release-*` and `v*` tags may use.
+- **Untrusted text is never written into a script.** Values such as a matrix entry or a branch name reach a `run:` step only through environment variables.
+- **Dependabot waits 7 days after a release** before it proposes a version update (its `cooldown`), so a hijacked release is usually caught and withdrawn before it reaches a pull request. Security updates are not delayed.
+- **One run at a time** per branch, pull request and event. A newer push cancels the older run. Release tag runs are never cancelled.
 
 trivy-action needs particular care. In March 2026 its version tags were pushed to code that stole CI secrets ([GHSA-69fq-xp46-6x23](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23)). Pin only to the commit of an immutable release.
 
@@ -153,9 +174,9 @@ The SBOMs are made for every release (a `vX.Y.Z-rc.N` tag or a push to a `releas
 
 Security jobs run in a strict dependency chain, so the quick checks pass before the slower scans start:
 
-`code-quality` → `security-scan` → `container-scan` → `tests` + `ui-tests` → `integration-tests`, with `sbom` after `security-scan`
+`code-quality` → `security-scan` → `container-scan` → `tests` + `ui-tests` → `integration-tests`, with `sbom` after `security-scan` and `codeql` after `code-quality`
 
-`service-images` also runs after `security-scan`. `integration-tests` and `sbom` run only for a release. On the daily schedule and runs started by hand, only `code-quality`, `security-scan`, `container-scan` and `service-images` run.
+`service-images` also runs after `security-scan`. `integration-tests` and `sbom` run only for a release. On the daily schedule and runs started by hand, only `code-quality`, `security-scan`, `codeql`, `container-scan` and `service-images` run.
 
 Pre-commit hooks (Bandit, Gitleaks, Hadolint, detect-secrets) also run as part of the `code-quality` job, ensuring the same checks that run locally are enforced in CI.
 
@@ -189,10 +210,8 @@ The scans block only what can be fixed. Measured on 6 December 2026, these remai
 
 - **Advisories with no fixed version yet.** The API and service images carry high and critical advisories in their Debian packages that Debian hasn't fixed. The scans skip them, because no build can clear them, and the CI log lists them. When Debian publishes a fix, the next daily scan fails and the fix is a rebuild. Most are in packages the services don't call (terminal, login and printing tools that come with the base system), but nobody has checked each one.
 - **The Postgres image stays on Debian 12 (bookworm)**, which has more of these than Debian 13. Moving it changes the C library's text sorting, which needs every index on text rebuilt, so it is a planned upgrade of its own.
-- **Medium and low advisories** don't fail anything. Their fixes arrive with Dependabot's updates and the next rebuild.
-- **No semantic code analysis** such as GitHub's CodeQL. Bandit checks the Python code for known dangerous patterns, and ESLint's security rules check the web app's code.
-- **No configuration scan of the Terraform files** in `deploy/`. Their tests check particular settings, not security settings in general.
-- **No check of the GitHub workflows themselves** beyond pinning every action to a commit.
+- **Medium and low advisories** don't fail anything. Their fixes arrive with Dependabot's updates and the next rebuild. CodeQL's medium and low findings are listed in the job's log and the Security tab but don't fail it either.
+- **No configuration scan of the Terraform files** in `deploy/` yet. Their tests check particular settings, not security settings in general. Trivy's configuration scan finds high and critical settings in the AWS template (the load balancer, outbound network rules and storage encryption), and some of them are choices about how a deployment works. It will block once those are fixed.
 - **Nothing tests the running site from outside** (no dynamic scan or penetration test).
 - **The server under a single-server deployment** (its operating system and Docker) is the operator's to patch. Turn on the operating system's automatic security updates, and check now and then that they are still running: an Ubuntu server's updates can stop silently.
 - **`notebooks/requirements.txt`** isn't audited. The notebooks are for analysis on a developer's machine and are not in any image.
