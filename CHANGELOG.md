@@ -87,7 +87,8 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - Pull requests and merges to `main` run only the quick checks, in about ten minutes. The big tests now run for a release and block it: the integration tests, the full image scans, the SBOM and Demo E2E. Tagging `vX.Y.Z-rc.N` (or pushing to a `release-X.Y` branch) starts them, and the candidate's name is added to the image only once they pass. A pull request scans the API image only when it changes what goes into it. Before, every pull request waited about 30 minutes for the integration tests, and Demo E2E ran after every merge but blocked nothing. (#814)
 - CI's Gitleaks secret scan runs Gitleaks' default rules. Until now its settings file held only an exception list, so the step ran with no rules and could never find a secret. Known non-secrets are recorded one finding at a time in `.gitleaksignore`. (#814)
 - The weekly full-history secret scan passes again. It had found one real key committed in early 2026; that key has been revoked and is recorded as a known finding. (#828)
-- When the weekly security scan of `main` fails, CI opens an issue assigned to the repository's owner, and the next passing scan closes it. Before, the only sign was an email. (#814)
+- When the daily security scan of `main` fails, CI opens an issue assigned to the repository's owner, and the next passing scan closes it. Before, the only sign was an email. (#814)
+- The security scan of `main` runs every day at 05:00 UTC instead of every Monday, so a new advisory against unchanged code is found within a day. (#830)
 - The Python image no longer installs Tesseract or git. Nothing used them: Docling's OCR picks ocrmac, RapidOCR or EasyOCR. That removed 18 high-severity image-scan findings Debian has not fixed yet. (#814)
 
 ### Upgrade Notes

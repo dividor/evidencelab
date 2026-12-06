@@ -474,7 +474,7 @@ big tests are:
 - **sbom**: the release's list of every third-party dependency.
 - **Demo E2E** (`.github/workflows/demo-e2e.yml`): the demo set up and run end to end with two model providers, about 30 minutes. You can also start it by hand (Actions → Demo E2E → Run workflow).
 
-**Every Monday**, and by hand from Actions → CI → Run workflow,
+**Every day at 05:00 UTC**, and by hand from Actions → CI → Run workflow,
 code-quality, security-scan and the full container-scan run on `main`. A new
 advisory against code that hasn't changed fails the run and opens an issue
 assigned to the repository's owner. The next passing scan closes it.

@@ -6,7 +6,7 @@ image). Building and scanning the API image takes about 13 minutes, so on a
 pull request it runs only when the pull request changes one of the files that
 decide what the image contains: the Dockerfile, the requirements files, the
 Heatmapper app's packages, or CI's own settings. Every release (a candidate
-tag or a release-X.Y push) and the weekly scan of main scan it in full.
+tag or a release-X.Y push) and the daily scan of main scan it in full.
 
 Usage: the pull request's changed file paths on standard input, one per line.
 Prints ``true`` or ``false``.

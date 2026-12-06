@@ -4,7 +4,7 @@ Pull requests and merges to main run the quick checks (about ten minutes).
 The big tests, integration-tests, the full image scan, the SBOM and Demo E2E,
 run only for a release: a vX.Y.Z-rc.N tag or a push to a release-X.Y branch.
 Publish images adds a release's names only once they have passed. Every
-Monday (and by hand) the security jobs scan main again, with the same rules
+day (and by hand) the security jobs scan main again, with the same rules
 that block a pull request.
 """
 
@@ -30,7 +30,7 @@ TRIGGERS = CI["on"]
 JOBS = CI["jobs"]
 DEMO_TRIGGERS = _load("demo-e2e.yml")["on"]
 
-WEEKLY_JOBS = ["code-quality", "security-scan", "container-scan"]
+DAILY_JOBS = ["code-quality", "security-scan", "container-scan"]
 PUSH_OR_PULL_REQUEST = (
     "github.event_name == 'push' || github.event_name == 'pull_request'"
 )
@@ -39,8 +39,8 @@ RELEASE_ONLY = (
 )
 
 
-def test_triggers_when_read_then_weekly_schedule_and_by_hand():
-    assert TRIGGERS["schedule"] == [{"cron": "0 5 * * 1"}]
+def test_triggers_when_read_then_daily_schedule_and_by_hand():
+    assert TRIGGERS["schedule"] == [{"cron": "0 5 * * *"}]
     assert "workflow_dispatch" in TRIGGERS
 
 
@@ -52,7 +52,7 @@ def test_triggers_when_read_then_pushes_candidate_tags_and_pull_requests():
     assert TRIGGERS["pull_request"] == {"branches": ["main", "release-*"]}
 
 
-@pytest.mark.parametrize("job", WEEKLY_JOBS)
+@pytest.mark.parametrize("job", DAILY_JOBS)
 def test_security_job_when_scheduled_then_not_held_back_by_event(job):
     assert "schedule" not in JOBS[job].get("if", "")
     assert "workflow_dispatch" not in JOBS[job].get("if", "")

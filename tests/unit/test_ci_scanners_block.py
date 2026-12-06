@@ -157,7 +157,7 @@ def test_ci_when_read_then_no_job_skips_dependabot():
         assert "dependabot" not in str(job.get("if", "")), name
 
 
-def test_ci_when_read_then_failed_weekly_scan_opens_an_issue():
+def test_ci_when_read_then_failed_daily_scan_opens_an_issue():
     job = JOBS["scan-issue"]
     assert set(job["needs"]) == {"code-quality", "security-scan", "container-scan"}
     assert job["if"].startswith("always()")
