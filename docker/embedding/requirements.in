@@ -5,7 +5,7 @@
 # The plain version is pinned so pip-audit can look it up on PyPI. pip still
 # installs 2.15.0+cpu from PyTorch's index, because a local version sorts
 # above the plain one, and the Dockerfile fails if it ever doesn't.
-torch==2.15.0
+torch==2.15.0+cpu
 sentence-transformers==6.3.0
 transformers==5.26.0
 huggingface-hub==2.6.0
