@@ -56,19 +56,27 @@ export const AssistantGroupSection: React.FC<Props> = ({
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      axios.get<OfferedLlm[]>(`${API_BASE_URL}/config/llms`),
-      axios.get<AssistantGroupSettings>(`${API_BASE_URL}/groups/assistant-defaults`),
-    ]).then(([offeredModels, siteDefaults]) => {
-        if (cancelled) return;
-        setModels(offeredModels.data);
-        setDefaults(siteDefaults.data);
-      })
-      .catch(() => {
-        if (!cancelled) setLoadError(true);
-      });
+    axios.get<OfferedLlm[]>(`${API_BASE_URL}/config/llms`)
+      .then(offeredModels => { if (!cancelled) setModels(offeredModels.data); })
+      .catch(() => { if (!cancelled) setLoadError(true); });
     return () => { cancelled = true; };
   }, []);
+
+  // The default planning prompt can differ by model, so ask for the defaults
+  // of the model this group's Assistant would use.
+  const defaultsModel = value.model || assistantModelConfig?.model;
+  useEffect(() => {
+    let cancelled = false;
+    axios.get<AssistantGroupSettings>(`${API_BASE_URL}/groups/assistant-defaults`,
+      { params: defaultsModel ? { model: defaultsModel } : {} })
+      .then(siteDefaults => {
+        if (cancelled) return;
+        setDefaults(siteDefaults.data);
+        setLoadError(false);
+      })
+      .catch(() => { if (!cancelled) setLoadError(true); });
+    return () => { cancelled = true; };
+  }, [defaultsModel]);
 
   const chosen = value.model || '';
   const selectedMode = value.deepResearchByDefault === undefined

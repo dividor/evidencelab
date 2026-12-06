@@ -1,7 +1,7 @@
 """Group management routes — CRUD, membership, datasource access (admin only)."""
 
 import uuid
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import delete, func, select
@@ -126,9 +126,13 @@ async def create_group(
     dependencies=[Depends(current_superuser)],
     tags=["groups"],
 )
-def get_assistant_defaults():
-    """Show the site's default research settings to group administrators."""
-    return assistant_site_defaults()
+def get_assistant_defaults(model: Optional[str] = None):
+    """Show the site's default research settings to group administrators.
+
+    ``model`` is a ``supported_llms`` key: the default planning prompt is that
+    model's ``planning_instructions`` from ``config.json`` when it has one.
+    """
+    return assistant_site_defaults(model)
 
 
 @router.get(

@@ -131,6 +131,7 @@ To use a model, list its key in the data source's `dense_models` before the firs
 | `ecologits` | object | Optional. The EcoLogits model to estimate this model's footprint as, `{"provider": "anthropic", "model": "claude-haiku-4-5"}`, instead of Evidence Lab's built-in table (`ui/backend/utils/llm_footprint.py`). `provider` is EcoLogits' name for whoever serves the model: `anthropic`, `cohere`, `google_genai`, `huggingface_hub`, `mistralai` or `openai`. `model` is the model's name in EcoLogits' list for that provider. When it is a different model rather than the same one under another name, add `"assumption"`: a sentence saying why, which the LLM Usage tab shows with an **Assumed** badge. A provider or model EcoLogits doesn't know stops the api at start-up. EcoLogits removes old models from its list from time to time, so check this setting when you upgrade. |
 | `supports_temperature` | bool | Optional. `false` for a model that refuses a temperature (on Bedrock, Claude Sonnet 5.5 answers "`temperature` is deprecated for this model"): it is then called without one, and the **Response variability** setting doesn't apply to it. Default: `true`. |
 | `supports_forced_tool_choice` | bool | Optional. `false` for a model that refuses a request naming the tool it must call (Claude Sonnet 5.5 and Claude Opus 5.5 answer "`tool_choice: type "tool" and "any" are not supported for this model`"). The Assistant and the Brief writer ask for their search plans and citation checks as a tool call, which is a reply in a fixed shape that Evidence Lab can read. They tell such a model to make that call without forcing it, and send a reply that lacks the call back to the model to correct. Without this setting the Assistant and the Brief writer fail with that error. Default: `true`. |
+| `planning_instructions` | string | Optional. Instructions that tell the Assistant how to plan its searches when it runs with this model. They replace the built-in planning instructions. See [A model's own planning prompt](#a-models-own-planning-prompt). |
 
 Every model a group can choose in Group Settings > LLMs, and every model a combo names, needs a price when the [daily AI limit](system-monitoring.md#daily-ai-limit) is set: a `price_per_million`, or an entry in the built-in table.
 
@@ -141,6 +142,30 @@ Every model a group can choose in Group Settings > LLMs, and every model a combo
   "price_per_million": {"input": 0.8, "output": 3.2}
 }
 ```
+
+#### A model's own planning prompt
+
+Before it searches, the Assistant plans what to look for. Its planning instructions tell it how to write each search and when to stop. Models respond differently to the same instructions: one model may write long searches that pile up keywords and stop after two, where another writes short, focused ones. So you can give a model its own planning instructions with `planning_instructions` in its `supported_llms` entry. That way they live in `config.json`, beside the model, rather than in a group's settings in the database.
+
+```json
+"gpt-5.4-mini": {
+  "model": "gpt-5.4-mini",
+  "provider": "azure_foundry",
+  "planning_instructions": "Plan searches of a library of evaluation reports.\n\nWriting a search\n- 3 to 8 words, one idea, in the words a report would use."
+}
+```
+
+Write the instructions as one JSON string, with `\n` for each line break. They can be up to 12,000 characters long, the same limit as the Planning prompt in Group Settings. A value that isn't text, is blank or is longer stops the API at start-up with an error naming the model.
+
+For each research run, the Assistant uses the first planning instructions that are set, in this order:
+
+1. The group's **Planning prompt** in [Group Settings → Assistant](user-administration.md#assistant). Group Settings apply to the Assistant only, not to Brief sections.
+2. The `planning_instructions` of the model the run uses.
+3. The built-in instructions in `prompts/assistant_planning_instructions.j2`.
+
+The model's instructions apply wherever research runs with that model: the Assistant, Brief sections and the A2A server. They replace only the part of the planner's prompt that says how to choose searches. The reply format and the extra steps for Deep Research stay as they are. If you mention Brief sections in them, as the built-in instructions do, the Brief writer follows that too.
+
+In Group Settings → Assistant, the Planning prompt editor shows the model's instructions as the default. It uses the group's chosen model, or the default model combination's Assistant model when the group hasn't chosen one.
 
 #### Rerank Models (`supported_rerank_models`)
 
