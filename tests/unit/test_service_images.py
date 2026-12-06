@@ -169,3 +169,14 @@ def test_compose_when_read_then_embedding_server_runs_its_own_start_command(comp
     service = yaml.safe_load(compose.read_text())["services"]["embedding-server"]
     assert "entrypoint" not in service
     assert service["command"] == ["v2"]
+
+
+def test_prod_compose_when_read_then_qdrant_memory_limit_is_a_setting_above_its_peak():
+    # Production's Qdrant peaked at 15.6 GiB on 5 December 2026; a 15G limit
+    # would have had Docker stop it under load.
+    compose = yaml.safe_load((ROOT / "docker-compose.prod.yml").read_text())
+    limit = compose["services"]["qdrant"]["deploy"]["resources"]["limits"]["memory"]
+    match = re.fullmatch(r"\$\{QDRANT_MEMORY_LIMIT:-(\d+)G\}", limit)
+    assert match, limit
+    assert int(match.group(1)) >= 20
+    assert "QDRANT_MEMORY_LIMIT=" in (ROOT / ".env.example").read_text()

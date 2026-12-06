@@ -52,7 +52,10 @@ services:
     deploy:
       resources:
         limits:
-          memory: 15G
+          # Qdrant keeps much of its index in memory. On 5 December 2026 the
+          # production index (66 GB on disk) held 12.7 GiB and had peaked at
+          # 15.6 GiB, so a lower limit would get it stopped under load.
+          memory: ${QDRANT_MEMORY_LIMIT:-20G}
         reservations:
           memory: 2G
 
