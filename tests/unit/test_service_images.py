@@ -78,6 +78,15 @@ def test_service_dirs_when_read_then_hold_the_six_services():
     ]
 
 
+def test_mailpit_build_when_read_then_its_version_check_stays_offline():
+    # `mailpit version` asks GitHub for the latest release and fails the
+    # build when GitHub's rate limit refuses: the daily scan of 6 December
+    # 2026 failed that way.
+    run = (DOCKER / "mailpit" / "Dockerfile").read_text()
+    assert "/mailpit version --no-release-check" in run
+    assert not re.search(r"/mailpit version(?! --no-release-check)", run)
+
+
 @pytest.mark.parametrize("compose", COMPOSE_FILES, ids=lambda p: p.name)
 def test_compose_when_read_then_every_service_runs_a_pinned_or_built_image(compose):
     services = yaml.safe_load(compose.read_text())["services"]
