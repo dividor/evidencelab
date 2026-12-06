@@ -37,6 +37,12 @@ locals {
   mcp_url       = "http://mcp.${local.namespace}:8001"
   embedding_url = "http://embedding.${local.namespace}:7997"
   app_image     = "${var.evidencelab_image}:${var.evidencelab_version}"
+  # Evidence Lab publishes its Qdrant and embedding server builds next to the
+  # Python image, with the same tags (publish-images.yml). A digest pins only
+  # the Python image, so the others take the tag in front of it:
+  # "sha-1234567@sha256:..." runs evidencelab-qdrant:sha-1234567.
+  images_tag      = split("@", var.evidencelab_version)[0]
+  embedding_image = coalesce(var.embedding_image, "${var.evidencelab_image}-embedding:${local.images_tag}")
 
   # config.json is too big for a container setting (92 KB), so it travels
   # compressed and is written to /app/config.json when the container starts,
@@ -207,7 +213,7 @@ resource "aws_ecs_task_definition" "embedding" {
 
   container_definitions = jsonencode([{
     name      = "embedding"
-    image     = var.embedding_image
+    image     = local.embedding_image
     essential = true
     command   = ["v2"]
     environment = [

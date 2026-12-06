@@ -14,41 +14,55 @@
 #   - API: 8GB (1 worker)
 #   - Qdrant: 15GB (vector DB)
 #   - UI/Caddy: minimal (static serving)
+#
+# Every image is built here: the Python and web images from this repository,
+# and Caddy, Qdrant, Postgres and the embedding server from docker/<name>/
+# (each official image, pinned by digest, with its operating system's security
+# fixes applied). CI scans every one of them (container-scan). `up --build`
+# reuses cached steps; to take the newest operating system fixes, rebuild with
+#   docker compose -f docker-compose.prod.yml build --no-cache reverse-proxy qdrant postgres embedding-server
+#
+# Only Caddy listens on the server's public addresses (80 and 443). Qdrant,
+# Postgres, the embedding server and the API listen on 127.0.0.1 only, for
+# scripts run on the server itself.
 
 services:
   # Qdrant vector database
-  # NOTE: Qdrant runs on HOST via systemd service (not in Docker)
-  # - Service: sudo systemctl status qdrant
-  # - Config: ~/qdrant/config.yaml
-  # - Storage: /home/azureuser/projects/evidencelab/db/qdrant
-  # - API connects via host.docker.internal:6333 (see api.extra_hosts below)
-  #qdrant:
-  #  image: qdrant/qdrant:latest
-  #  container_name: qdrant
-  #  # Prod: 127.0.0.1 only — host access for admin/scripts; not on public interface
-  #  ports:
-  #    - "127.0.0.1:6333:6333"
-  #  environment:
-  #    - QDRANT__SERVICE__API_KEY=${QDRANT_API_KEY}
-  #  volumes:
-  #    - ${DB_DATA_MOUNT:-/mnt/data/db}/qdrant:/qdrant/storage:z
-  #    - ${DB_DATA_MOUNT:-/mnt/data/db}/backups:/qdrant/snapshots:z
-  #  restart: unless-stopped
-  #  networks:
-  #    - app-network
-  #  deploy:
-  #    resources:
-  #      limits:
-  #        memory: 15G
-  #       reservations:
-  #        memory: 2G
+  qdrant:
+    build: docker/qdrant
+    image: evidencelab-qdrant:local
+    container_name: qdrant
+    ports:
+      - "127.0.0.1:6333:6333"
+    environment:
+      - QDRANT__SERVICE__API_KEY=${QDRANT_API_KEY:?QDRANT_API_KEY must be set in .env}
+    volumes:
+      - ${DB_DATA_MOUNT:-/mnt/data/db}/qdrant:/qdrant/storage:z
+      - ${DB_DATA_MOUNT:-/mnt/data/db}/backups:/qdrant/snapshots:z
+    restart: unless-stopped
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && echo -e 'GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q 'HTTP/1.1 200' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      # Loading a large index takes minutes after a restart.
+      start_period: 10m
+    deploy:
+      resources:
+        limits:
+          memory: 15G
+        reservations:
+          memory: 2G
 
   # Postgres sidecar (pgvector)
   postgres:
-    image: pgvector/pgvector:pg16
+    build: docker/postgres
+    image: evidencelab-postgres:local
     container_name: postgres
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     env_file:
       - .env
     environment:
@@ -75,10 +89,11 @@ services:
 
   # Embedding Server (Infinity) - Shared GPU/CPU inference
   embedding-server:
-    image: michaelf34/infinity:0.0.70
+    build: docker/embedding
+    image: evidencelab-embedding:local
     container_name: embedding-server
     ports:
-      - "7997:7997"
+      - "127.0.0.1:7997:7997"
     environment:
       # Serve the same model as DENSE_EMBEDDING_MODEL in .env
       - INFINITY_MODEL_ID=${DENSE_EMBEDDING_MODEL:-intfloat/multilingual-e5-large}
@@ -154,8 +169,7 @@ services:
     env_file:
       - .env
     environment:
-      #- QDRANT_HOST=http://qdrant:6333
-      - QDRANT_HOST=http://host.docker.internal:6333
+      - QDRANT_HOST=http://qdrant:6333
       - QDRANT_API_KEY=${QDRANT_API_KEY}
       - POSTGRES_HOST=${POSTGRES_HOST:-postgres}
       - POSTGRES_PORT=${POSTGRES_PORT:-5432}
@@ -183,16 +197,16 @@ services:
       # OAuth secrets read exclusively via env_file above. Do NOT add
       # ${OAUTH_*:-} substitutions here — host env vars (even empty ones
       # inherited from parent processes) would override .env values.
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
+        condition: service_healthy
+      qdrant:
         condition: service_healthy
     networks:
       - app-network
     working_dir: /app
-    # Run migrations, wait for Qdrant (runs on host, not in Docker), then start Uvicorn
-    command: bash -c "alembic upgrade head && echo 'Waiting for Qdrant...' && until python3 -c 'import urllib.request; urllib.request.urlopen(\"${QDRANT_HOST:-http://host.docker.internal:6333}/healthz\")' 2>/dev/null; do sleep 2; done && echo 'Qdrant ready' && uvicorn ui.backend.main:app --host 0.0.0.0 --port 8000 --workers 1"
+    # Run migrations, then start Uvicorn
+    command: bash -c "alembic upgrade head && uvicorn ui.backend.main:app --host 0.0.0.0 --port 8000 --workers 1"
     restart: unless-stopped
     deploy:
       resources:
@@ -214,7 +228,7 @@ services:
     environment:
       - MCP_BRANDING_DIR=/app/mcp-branding
       - MCP_HOST=0.0.0.0
-      - QDRANT_HOST=http://host.docker.internal:6333
+      - QDRANT_HOST=http://qdrant:6333
       - QDRANT_API_KEY=${QDRANT_API_KEY}
       - POSTGRES_HOST=${POSTGRES_HOST:-postgres}
       - POSTGRES_PORT=${POSTGRES_PORT:-5432}
@@ -227,8 +241,6 @@ services:
       - APP_BASE_URL=${APP_BASE_URL:-https://evidencelab.ai}
       - MCP_API_KEY=${MCP_API_KEY:-}
       - AI_DAILY_COST_LIMIT_USD=${AI_DAILY_COST_LIMIT_USD:-}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       - api
     networks:
@@ -305,15 +317,13 @@ services:
 
   # Caddy reverse proxy + automatic HTTPS (Let's Encrypt)
   reverse-proxy:
-    image: caddy:latest
+    build: docker/caddy
+    image: evidencelab-caddy:local
     container_name: caddy
     restart: unless-stopped
     ports:
       - "80:80"
       - "443:443"
-    environment:
-      # API key for external Qdrant access (Container Apps workers)
-      - QDRANT_API_KEY=${QDRANT_API_KEY}
     volumes:
       # Caddy stores certs here (persist across restarts)
       - ./caddy_data:/data
@@ -325,8 +335,6 @@ services:
     depends_on:
       - api
       - ui
-      #- qdrant
-      - postgres
     deploy:
       resources:
         limits:

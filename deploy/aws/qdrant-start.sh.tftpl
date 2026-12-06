@@ -7,8 +7,24 @@
 # running and this script stops with an error in /var/log/cloud-init-output.log.
 set -euo pipefail
 
-dnf install -y docker
-systemctl enable --now docker
+# Operating-system security updates. Amazon Linux 2023 installs none by
+# itself, and stays on the release it was created from. "latest" makes dnf use
+# the newest release, so this boot installs the security updates published
+# since, and dnf-automatic installs new ones every night at 03:00 UTC. A new
+# kernel takes effect at the next start: every deploy that changes this script
+# stops and starts the instance. A dnf update of Docker restarts it, and
+# Qdrant with it (about a minute without search), which is why it runs at
+# night.
+echo latest > /etc/dnf/vars/releasever
+dnf upgrade -y --security
+dnf install -y docker dnf-automatic
+sed -i 's/^upgrade_type = .*/upgrade_type = security/' /etc/dnf/automatic.conf
+grep -qx 'upgrade_type = security' /etc/dnf/automatic.conf
+mkdir -p /etc/systemd/system/dnf-automatic-install.timer.d
+printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:00:00 UTC\nRandomizedDelaySec=0\n' \
+    > /etc/systemd/system/dnf-automatic-install.timer.d/night.conf
+systemctl daemon-reload
+systemctl enable --now dnf-automatic-install.timer docker
 mkdir -p /var/lib/qdrant/storage
 
 # Just after the role is attached, its credentials can take a minute to arrive.

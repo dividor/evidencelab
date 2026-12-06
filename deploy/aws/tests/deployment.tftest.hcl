@@ -207,6 +207,41 @@ run "without_a_qdrant_url_runs_qdrant_on_ec2" {
   }
 }
 
+run "qdrant_and_embedding_run_evidence_labs_builds_at_the_python_images_tag" {
+  command = plan
+
+  variables {
+    evidencelab_version = "sha-1234567@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  assert {
+    condition     = local.qdrant_image == "docker.io/astrobagel/evidencelab-qdrant:sha-1234567"
+    error_message = "Qdrant should run Evidence Lab's build with the Python image's tag, without its digest."
+  }
+  assert {
+    condition     = local.embedding_image == "docker.io/astrobagel/evidencelab-embedding:sha-1234567"
+    error_message = "The embedding server should run Evidence Lab's build with the Python image's tag."
+  }
+}
+
+run "qdrant_and_embedding_images_can_be_chosen" {
+  command = plan
+
+  variables {
+    qdrant_image    = "registry.example.org/qdrant:v1.19.2"
+    embedding_image = "registry.example.org/embedding:1"
+  }
+
+  assert {
+    condition     = local.qdrant_image == "registry.example.org/qdrant:v1.19.2"
+    error_message = "qdrant_image should replace the default."
+  }
+  assert {
+    condition     = local.embedding_image == "registry.example.org/embedding:1"
+    error_message = "embedding_image should replace the default."
+  }
+}
+
 run "with_a_qdrant_url_uses_it_and_creates_no_instance" {
   command = plan
 

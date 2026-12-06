@@ -96,11 +96,15 @@ jobs:
       # Python dependency vulnerability scanning. Any known advisory against a
       # package in any of the repository's requirements files fails the build.
       # The notebooks are a separate environment with their own pins, so they
-      # are audited on their own.
+      # are audited on their own. So is the embedding server image: its file
+      # lists every package at an exact version, so pip-audit checks the list
+      # as written without installing it, and --strict fails the step if any
+      # package could not be looked up.
       - name: Run pip-audit
         run: |
           pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt --desc on
           pip-audit -r notebooks/requirements.txt --desc on
+          pip-audit -r docker/embedding/requirements.txt --no-deps --disable-pip --strict --desc on
 
       # Python code security scan with Bandit. Any medium or high severity
       # finding in these folders fails the build. Every check is on.
@@ -305,12 +309,98 @@ jobs:
           severity: 'CRITICAL,HIGH'
           exit-code: '1'
 
+  # Builds and scans the images of the services Evidence Lab runs beside its
+  # own code: Caddy, Postgres, Qdrant, the embedding server, Redis and
+  # Mailpit. Each is built from docker/<name>/Dockerfile: the official image,
+  # pinned by digest, with its operating-system packages upgraded (and, for
+  # Caddy and Postgres, their Go programs rebuilt with a current Go). Every
+  # compose file and every cloud deployment runs these builds, never the
+  # upstream images, so this job sees everything production runs.
+  #
+  # Each Dockerfile is linted on every run. On a pull request an image is
+  # built and scanned only when the pull request changes its folder or this
+  # file (scripts/ci/image_inputs.py); a release, the daily scan of main and
+  # a run by hand build and scan all of them.
+  service-images:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    needs: security-scan
+    permissions:
+      contents: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [caddy, embedding, mailpit, postgres, qdrant, redis]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # DL3008 is off for the same reason as for the Python image (see the
+      # security-scan job): pinned Debian package versions would block
+      # Debian's security fixes.
+      - name: Run Hadolint on the service image's Dockerfile
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: docker/${{ matrix.image }}/Dockerfile
+          ignore: DL3008
+
+      - name: Decide whether to scan the image
+        id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            scan=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate \
+              --jq '.[].filename' | python3 scripts/ci/image_inputs.py --service "$IMAGE")
+          else
+            scan=true
+          fi
+          echo "Scan the ${IMAGE} image: $scan"
+          echo "scan=$scan" >> "$GITHUB_OUTPUT"
+
+      # Only for Docker Hub's pull rate limits, as in container-scan.
+      - name: Log in to Docker Hub
+        if: steps.inputs.outputs.scan == 'true' && github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        if: steps.inputs.outputs.scan == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker
+
+      - name: Build the service image for scanning
+        if: steps.inputs.outputs.scan == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: docker/${{ matrix.image }}
+          tags: evidencelab-${{ matrix.image }}:scan
+
+      # A high or critical finding with a fixed version fails the build, the
+      # same rule as the API image. Findings upstream has not fixed are listed
+      # in the log; the daily run fails as soon as a fix is published.
+      - name: Run Trivy on the service image
+        if: steps.inputs.outputs.scan == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: 'v0.76.2'
+          image-ref: 'evidencelab-${{ matrix.image }}:scan'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: '1'
+
   # The daily scan of main has no pull request to block, so its result
   # becomes an issue someone must close: a failure opens one (or adds the run
   # to the one already open), and a pass closes it. scripts/ci/scan_issue.py.
   scan-issue:
     if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    needs: [code-quality, security-scan, container-scan]
+    needs: [code-quality, security-scan, container-scan, service-images]
     runs-on: ubuntu-latest
     permissions:
       contents: read

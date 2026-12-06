@@ -33,9 +33,15 @@ variable "ui_image_tag" {
 }
 
 variable "embedding_image" {
-  description = "Embedding server image."
+  description = "Embedding server image. Leave it unset to run Evidence Lab's own build, published next to evidencelab_image as <evidencelab_image>-embedding with the same tag (docker/embedding/)."
   type        = string
-  default     = "docker.io/michaelf34/infinity:0.0.70"
+  default     = null
+}
+
+variable "qdrant_image" {
+  description = "Qdrant image for the virtual machine created when qdrant_url is empty. Leave it unset to run Evidence Lab's own build, published next to evidencelab_image as <evidencelab_image>-qdrant with the same tag (docker/qdrant/). Move Qdrant one minor version at a time."
+  type        = string
+  default     = null
 }
 
 variable "embedding_model" {

@@ -121,7 +121,7 @@ locals {
   qdrant_on_vm = var.qdrant_url == ""
   qdrant_url   = local.qdrant_on_vm ? "http://${azurerm_network_interface.qdrant[0].private_ip_address}:6333" : var.qdrant_url
   qdrant_key   = local.qdrant_on_vm ? random_password.qdrant_api_key.result : var.qdrant_api_key
-  qdrant_image = "qdrant/qdrant:v1.18.3"
+  qdrant_image = coalesce(var.qdrant_image, "${var.evidencelab_image}-qdrant:${local.images_tag}")
 }
 
 resource "random_password" "qdrant_api_key" {
@@ -179,7 +179,7 @@ resource "azurerm_linux_virtual_machine" "qdrant" {
   }
 
   # Docker runs Qdrant with its storage on the machine's disk, restarting it
-  # with the machine. Changing the key or image replaces the machine.
+  # with the machine. The script runs only when the machine is created.
   custom_data = base64encode(<<-EOT
     #!/bin/bash
     set -euo pipefail
@@ -193,6 +193,15 @@ resource "azurerm_linux_virtual_machine" "qdrant" {
       ${local.qdrant_image}
   EOT
   )
+
+  # Changing custom_data would replace the machine and delete the index on its
+  # disk, so a new qdrant_image applies to new machines only. To move an
+  # existing machine to it, run on the machine (Azure portal, Run command):
+  # docker pull <image>, then docker rm -f qdrant and the docker run line above
+  # with the new image. Its storage folder keeps the index.
+  lifecycle {
+    ignore_changes = [custom_data]
+  }
 
   depends_on = [azurerm_subnet_nat_gateway_association.this]
 }
