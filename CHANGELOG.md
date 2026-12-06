@@ -6,7 +6,7 @@ All notable changes to Evidence Lab will be documented in this file.
 
 Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
 
-## [1.7.0] - 2026-12-05
+## [1.7.0] - 2026-12-06
 
 Evidence Lab 1.7.0 is mostly about security. Every service it runs is now built from this repository, pinned to an exact version and scanned every day, and every security check must pass before a change can merge or a release can be published. A group's Dataset Access now applies to every API route and every MCP and A2A tool, a sign-in lasts at most 12 hours, and the database keeps only a fingerprint of each API key. Briefs keep their own search settings and follow their writing rules more closely. Document processing uses a much newer version of the Docling parser and keeps footnotes and tables in the right passages. The web app runs on React 19, built with Vite. Read the Upgrade Notes before you upgrade: several changes need a setting, a command or a decision from people already running Evidence Lab.
 
