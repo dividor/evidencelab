@@ -217,7 +217,7 @@ The GitHub Actions CI pipeline includes dedicated security jobs:
 - **Bandit SAST**: Comprehensive Python security analysis with JSON reports
 - **Hadolint**: Dockerfile linting for all Dockerfiles
 - **Gitleaks**: Repository-wide secret scanning
-- **Trivy**: Container image vulnerability scanning
+- **Trivy**: Container image vulnerability scanning, for the API and web images and the six service images in `docker/`
 
 Which of these fail the build today, and how the actions and scanners are pinned, is in [SECURITY.md](SECURITY.md#which-checks-block-a-merge). A new action goes in pinned to a full commit, with its version in a comment.
 
@@ -457,12 +457,13 @@ quick checks, in about ten minutes. Each one blocks the merge when it fails:
 - **code-quality**: the pre-commit hooks (formatting, linting, type checks, code complexity, Bandit, Gitleaks, Hadolint, detect-secrets).
 - **security-scan**: dependency audits (pip-audit of every requirements file, npm audit of the web app and the Heatmapper app, failing on high and critical), Bandit, Hadolint and Gitleaks.
 - **container-scan**: Trivy on the production web image, always. Trivy on the API image only when the pull request changes what goes into it (the Dockerfile, the requirements files, the Heatmapper app's packages or `ci.yml`), because building and scanning it takes about 13 minutes.
+- **service-images** (caddy, embedding, mailpit, postgres, qdrant, redis): Hadolint on each service image's Dockerfile, always. Each image is built and scanned with Trivy only when the pull request changes its folder in `docker/` or `ci.yml`.
 - **tests**: the Python unit tests (`pytest tests/unit/`).
 - **ui-tests**: the React unit tests (Vitest), lint and the production build.
-- **terraform** (aws, azure, gcp), **docs-check** and the two image builds from Publish images, **build (amd64)** and **build (arm64)**.
+- **terraform** (aws, azure, gcp), **docs-check** and the image builds from Publish images: **build (amd64)** and **build (arm64)** for the Python image, and **build embedding** and **build qdrant** for both platforms.
 
-**A merge to `main`** runs the same checks again, except container-scan,
-which its pull request ran.
+**A merge to `main`** runs the same checks again, except container-scan and
+service-images, which its pull request ran.
 
 **A release** runs everything above plus the big tests, and the release is
 published only when they pass (see [Release Process](#release-process)). A
@@ -470,12 +471,12 @@ release is a `vX.Y.Z-rc.N` tag or a push to a `release-X.Y` patch branch. The
 big tests are:
 
 - **integration-tests**: the full Docker Compose stack, a document processed end to end, and the integration tests, about 30 minutes.
-- **container-scan** of both images in full.
+- **container-scan** of both images in full, and **service-images** for all six service images.
 - **sbom**: the release's list of every third-party dependency.
 - **Demo E2E** (`.github/workflows/demo-e2e.yml`): the demo set up and run end to end with two model providers, about 30 minutes. You can also start it by hand (Actions → Demo E2E → Run workflow).
 
 **Every day at 05:00 UTC**, and by hand from Actions → CI → Run workflow,
-code-quality, security-scan and the full container-scan run on `main`. A new
+code-quality, security-scan, the full container-scan and service-images run on `main`. A new
 advisory against code that hasn't changed fails the run and opens an issue
 assigned to the repository's owner. The next passing scan closes it.
 
@@ -681,7 +682,8 @@ the image that was tested, with the same digest under every name.
 
 1. **Every PR:** the quick checks must pass before merging (required checks).
 2. **Every merge to `main`:** the image is published as `main` and
-   `sha-<commit>`. A deployment that follows `main`, such as a dev or staging
+   `sha-<commit>`, with the Qdrant and embedding server images under the same
+   names. A deployment that follows `main`, such as a dev or staging
    site, picks it up and shows how the merged PRs work together.
 3. **Release candidate:** tag a commit of `main` as `vX.Y.Z-rc.N`. The tag
    starts the release's big tests: the integration tests, the full image
@@ -821,7 +823,9 @@ release's notes. Below it, each release is one entry, newest first:
 6. Release `vX.Y.Z` tagged, annotated with the headline, on the candidate's commit
 7. **Publish images** run for the tag succeeded: `X.Y.Z` (and `X.Y`, `latest`)
    have the same digest as `sha-<commit>` and list `linux/amd64` and
-   `linux/arm64` on Docker Hub and GHCR, and the GitHub Release is published
+   `linux/arm64` on Docker Hub and GHCR, for `evidencelab`,
+   `evidencelab-qdrant` and `evidencelab-embedding`, and the GitHub Release is
+   published
 
 ## 📞 Getting Help
 

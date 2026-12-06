@@ -45,7 +45,15 @@ HADOLINT_STEPS = {
 # The one rule left off, for the Python image only (ci.yml explains why:
 # pinned Debian package versions would block Debian's security fixes).
 HADOLINT_IGNORED = {"Dockerfile": "DL3008"}
-TRIVY_STEPS = ["Run Trivy on API image", "Run Trivy on UI image"]
+TRIVY_STEPS = [
+    "Run Trivy on API image",
+    "Run Trivy on UI image",
+    "Run Trivy on the service image",
+]
+SERVICE_JOB = JOBS["service-images"]
+SERVICE_STEPS = {s["name"]: s for s in SERVICE_JOB["steps"] if "name" in s}
+SERVICE_HADOLINT = "Run Hadolint on the service image's Dockerfile"
+SERVICE_DOCKERFILE = "docker/${{ matrix.image }}/Dockerfile"
 # The Hadolint version each hadolint-action release runs (its Dockerfile's
 # FROM line). The pre-commit hook must run the same version: in December 2026
 # the hook ran 2.12.0 and CI 2.15.1, whose new rule DL3064 failed a pull
@@ -85,6 +93,21 @@ def test_pip_audit_when_read_then_fails_the_build_on_an_advisory():
     audited = set(re.findall(r"-r (\S+)", step["run"]))
     # Every requirements file in the repository, not a chosen few.
     assert audited == set(_tracked("*requirements*.txt"))
+
+
+def test_pip_audit_when_read_then_embedding_server_audit_skips_no_package():
+    # The embedding server's file is a complete list of exact versions, checked
+    # as written. --strict fails the step when a package can't be looked up:
+    # torch pinned as 2.15.0+cpu was skipped as "not found on PyPI".
+    lines = [
+        line
+        for line in STEPS[PIP_AUDIT]["run"].splitlines()
+        if "docker/embedding/requirements.txt" in line
+    ]
+    assert len(lines) == 1
+    assert {"--no-deps", "--disable-pip", "--strict"} <= set(lines[0].split())
+    pins = (ROOT / "docker" / "embedding" / "requirements.txt").read_text()
+    assert re.search(r"^torch==[\d.]+$", pins, re.MULTILINE)
 
 
 def test_npm_audit_when_read_then_web_app_audit_fails_on_high_or_critical():
@@ -159,7 +182,12 @@ def test_ci_when_read_then_no_job_skips_dependabot():
 
 def test_ci_when_read_then_failed_daily_scan_opens_an_issue():
     job = JOBS["scan-issue"]
-    assert set(job["needs"]) == {"code-quality", "security-scan", "container-scan"}
+    assert set(job["needs"]) == {
+        "code-quality",
+        "security-scan",
+        "container-scan",
+        "service-images",
+    }
     assert job["if"].startswith("always()")
     assert "scripts/ci/scan_issue.py failed" in job["steps"][-1]["run"]
 
@@ -212,7 +240,30 @@ def test_hadolint_when_read_then_every_dockerfile_is_linted():
         and "node_modules" not in path.parts
         and not any(part.startswith(".") for part in path.relative_to(root).parts)
     }
-    assert dockerfiles == set(HADOLINT_STEPS.values())
+    service = {
+        SERVICE_DOCKERFILE.replace("${{ matrix.image }}", image)
+        for image in SERVICE_JOB["strategy"]["matrix"]["image"]
+    }
+    assert dockerfiles == set(HADOLINT_STEPS.values()) | service
+
+
+def test_hadolint_when_read_then_lints_each_service_dockerfile():
+    step = SERVICE_STEPS[SERVICE_HADOLINT]
+    _assert_step_can_fail(step)
+    assert step["with"]["dockerfile"] == SERVICE_DOCKERFILE
+    # The same one rule as the Python image, for the same reason.
+    assert step["with"]["ignore"] == HADOLINT_IGNORED["Dockerfile"]
+    assert "failure-threshold" not in step["with"]
+
+
+def test_service_images_when_read_then_every_folder_in_docker_is_built():
+    folders = sorted(p.parent.name for p in (ROOT / "docker").glob("*/Dockerfile"))
+    assert SERVICE_JOB["strategy"]["matrix"]["image"] == folders
+    assert SERVICE_JOB["strategy"]["fail-fast"] is False
+    build = SERVICE_STEPS["Build the service image for scanning"]
+    trivy = SERVICE_STEPS["Run Trivy on the service image"]
+    assert build["with"]["context"] == "docker/${{ matrix.image }}"
+    assert trivy["with"]["image-ref"] == build["with"]["tags"]
 
 
 @pytest.mark.parametrize("name", TRIVY_STEPS)
@@ -223,11 +274,13 @@ def test_trivy_when_read_then_fails_the_build_on_high_or_critical(name):
     assert step["with"]["severity"] == "CRITICAL,HIGH"
 
 
-def test_trivy_when_read_then_only_the_api_image_passes_over_unfixed_findings():
+def test_trivy_when_read_then_only_web_image_counts_unfixed_findings():
     # The Debian base image alone carries high findings Debian has not fixed
     # (47 on 5 December 2026), so no Debian-based image passes a scan that
-    # counts them. The web image is Alpine-based and has none: it counts all.
+    # counts them. The same goes for the service images' upstream images.
+    # The web image is Alpine-based and has none: it counts all.
     assert STEPS["Run Trivy on API image"]["with"]["ignore-unfixed"] is True
+    assert STEPS["Run Trivy on the service image"]["with"]["ignore-unfixed"] is True
     assert "ignore-unfixed" not in STEPS["Run Trivy on UI image"]["with"]
 
 

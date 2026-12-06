@@ -184,7 +184,7 @@ locals {
   qdrant_on_ec2 = var.qdrant_url == ""
   qdrant_url    = local.qdrant_on_ec2 ? "http://${aws_instance.qdrant[0].private_ip}:6333" : var.qdrant_url
   qdrant_key    = local.qdrant_on_ec2 ? random_password.qdrant_api_key.result : var.qdrant_api_key
-  qdrant_image  = "qdrant/qdrant:v1.18.3"
+  qdrant_image  = coalesce(var.qdrant_image, "${var.evidencelab_image}-qdrant:${local.images_tag}")
 }
 
 resource "random_password" "qdrant_api_key" {

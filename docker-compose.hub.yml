@@ -5,6 +5,12 @@
 # interface is built locally from this checkout (about 3 minutes), because its
 # build fixes the API key or sign-in mode, config.json and branding.
 #
+# Qdrant, Postgres and the embedding server are also built from this checkout
+# (docker/<name>/): each official image, pinned by digest, with its operating
+# system's security fixes applied. CI scans every one of them. Rebuild them to
+# take newer fixes:
+#   docker compose -f docker-compose.hub.yml build --no-cache qdrant postgres embedding-server
+#
 # Usage, from a checkout at the release you run:
 #   cp .env.example .env            # then fill in keys and passwords
 #   EVIDENCELAB_VERSION=1.6.5 docker compose -f docker-compose.hub.yml up -d
@@ -58,7 +64,8 @@ x-web-key-required: ${REACT_APP_API_KEY?Set REACT_APP_API_KEY in .env, empty whe
 
 services:
   qdrant:
-    image: qdrant/qdrant:v1.18.3
+    build: docker/qdrant
+    image: evidencelab-hub-qdrant:local
     environment:
       - QDRANT__SERVICE__API_KEY=${QDRANT_API_KEY:-}
       - QDRANT__SERVICE__MAX_REQUEST_SIZE_MB=10000
@@ -76,7 +83,8 @@ services:
       start_period: 10s
 
   postgres:
-    image: pgvector/pgvector:pg16
+    build: docker/postgres
+    image: evidencelab-hub-postgres:local
     environment:
       - POSTGRES_DB=${POSTGRES_DB:-evidencelab}
       - POSTGRES_USER=${POSTGRES_USER:-evidencelab}
@@ -94,14 +102,14 @@ services:
       start_period: 10s
 
   embedding-server:
-    image: michaelf34/infinity:0.0.70
+    build: docker/embedding
+    image: evidencelab-hub-embedding:local
     environment:
       # Serve the same model as DENSE_EMBEDDING_MODEL in .env
       - INFINITY_MODEL_ID=${DENSE_EMBEDDING_MODEL:-intfloat/multilingual-e5-large}
       - INFINITY_BATCH_SIZE=8
       - PYTHONUNBUFFERED=1
-    entrypoint: []
-    command: ["infinity_emb", "v2"]
+    command: ["v2"]
     restart: unless-stopped
     networks:
       - app-network

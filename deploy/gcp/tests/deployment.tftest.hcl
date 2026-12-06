@@ -236,3 +236,20 @@ run "a_name_that_cannot_name_the_resources_is_refused" {
 
   expect_failures = [var.name]
 }
+
+run "qdrant_and_embedding_run_evidence_labs_builds_at_the_python_images_tag" {
+  command = plan
+
+  variables {
+    evidencelab_version = "sha-1234567@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  assert {
+    condition     = local.qdrant_image == "astrobagel/evidencelab-qdrant:sha-1234567"
+    error_message = "Qdrant should run Evidence Lab's build with the Python image's tag, without its digest."
+  }
+  assert {
+    condition     = endswith(local.embedding_image, "/astrobagel/evidencelab-embedding:sha-1234567")
+    error_message = "The embedding server should run Evidence Lab's build with the Python image's tag, through the Docker Hub remote repository."
+  }
+}

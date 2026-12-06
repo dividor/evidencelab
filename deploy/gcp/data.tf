@@ -121,7 +121,7 @@ locals {
   qdrant_on_vm = var.qdrant_url == ""
   qdrant_url   = local.qdrant_on_vm ? "http://${google_compute_instance.qdrant[0].network_interface[0].network_ip}:6333" : var.qdrant_url
   qdrant_key   = local.qdrant_on_vm ? random_password.qdrant_api_key.result : var.qdrant_api_key
-  qdrant_image = "qdrant/qdrant:v1.18.3"
+  qdrant_image = coalesce(var.qdrant_image, "${var.evidencelab_image}-qdrant:${local.images_tag}")
 }
 
 resource "random_password" "qdrant_api_key" {
@@ -156,8 +156,7 @@ resource "google_compute_instance" "qdrant" {
 
   # Docker runs Qdrant with its storage on the machine's disk. The script runs
   # on every boot: it creates the container on the first, and Docker's restart
-  # policy starts it on the others. Changing the key or image replaces the
-  # machine.
+  # policy starts it on the others.
   metadata_startup_script = <<-EOT
     #!/bin/bash
     set -euo pipefail
@@ -174,6 +173,16 @@ resource "google_compute_instance" "qdrant" {
         ${local.qdrant_image}
     fi
   EOT
+
+  # Changing the script would replace the machine and delete the index on its
+  # disk, so a new qdrant_image applies to new machines only. To move an
+  # existing machine to it: gcloud compute ssh into it, docker pull <image>,
+  # then docker rm -f qdrant and the docker run line above with the new image.
+  # Its storage folder keeps the index. A new Qdrant key
+  # needs the same step, with the new key.
+  lifecycle {
+    ignore_changes = [metadata_startup_script]
+  }
 
   depends_on = [google_compute_router_nat.main]
 }

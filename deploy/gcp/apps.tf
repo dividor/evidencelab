@@ -10,12 +10,17 @@ locals {
   # Cloud Run service addresses are https://<service>-<project number>.<region>.run.app,
   # known before the services exist, so the jobs can be given them on the
   # first apply.
-  run_domain      = "${data.google_project.this.number}.${var.region}.run.app"
-  site_url        = "https://${var.name}-web-${local.run_domain}"
-  embedding_url   = "https://${var.name}-embedding-${local.run_domain}"
-  dockerhub       = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.dockerhub.repository_id}"
-  app_image       = "${local.dockerhub}/${var.evidencelab_image}:${var.evidencelab_version}"
-  embedding_image = "${local.dockerhub}/${var.embedding_image}"
+  run_domain    = "${data.google_project.this.number}.${var.region}.run.app"
+  site_url      = "https://${var.name}-web-${local.run_domain}"
+  embedding_url = "https://${var.name}-embedding-${local.run_domain}"
+  dockerhub     = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.dockerhub.repository_id}"
+  app_image     = "${local.dockerhub}/${var.evidencelab_image}:${var.evidencelab_version}"
+  # Evidence Lab publishes its Qdrant and embedding server builds next to the
+  # Python image, with the same tags (publish-images.yml). A digest pins only
+  # the Python image, so the others take the tag in front of it:
+  # "sha-1234567@sha256:..." runs evidencelab-qdrant:sha-1234567.
+  images_tag      = split("@", var.evidencelab_version)[0]
+  embedding_image = "${local.dockerhub}/${coalesce(var.embedding_image, "${var.evidencelab_image}-embedding:${local.images_tag}")}"
   # Containers resolve names through the metadata server, which also
   # answers for the network's private zones.
   dns_server = "169.254.169.254"

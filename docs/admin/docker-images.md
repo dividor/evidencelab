@@ -8,7 +8,9 @@ It is built for `linux/amd64` and `linux/arm64`, so it runs on Intel and AMD ser
 
 The web interface is not published as an image. Building it fixes three things into the page your browser loads: the API key or sign-in mode, the data sources from `config.json`, and your branding. A shared image would either fail to reach your API or give away a key. The compose file below builds it on your machine instead, which takes about three minutes.
 
-The database, vector store and embedding model use their own upstream images: PostgreSQL with pgvector, Qdrant and Infinity.
+The database, the vector store and the embedding server are built on your machine too, each from a short Dockerfile in the repository's `docker/` folder. Each one starts from the official image (PostgreSQL with pgvector, Qdrant, Python), pinned to an exact build, and installs its security updates. The embedding server is Evidence Lab's own small server, with the same settings as the Infinity server it replaced. CI scans all of them every day.
+
+Two of them are also published with the same tags as `evidencelab`, for the cloud deployments: `astrobagel/evidencelab-qdrant` and `astrobagel/evidencelab-embedding`.
 
 ### Tags
 
@@ -143,6 +145,8 @@ EVIDENCELAB_VERSION=<new version> docker compose -f docker-compose.hub.yml up -d
 ```
 
 The API applies database migrations when it starts. Take a backup first, as described in [Database Maintenance](database-maintenance.md).
+
+`--build` also rebuilds the database, vector store and embedding server images from the new version's `docker/` folder. Qdrant can't skip a minor version when it opens its data, so upgrade one release at a time if a release's notes say Qdrant moved.
 
 ### Checking an image
 

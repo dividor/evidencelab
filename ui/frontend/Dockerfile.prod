@@ -115,7 +115,7 @@ RUN --mount=type=secret,id=react_app_api_key \
 # modules, which this config never loads. Those modules are what bring libxml2
 # and libxslt into nginx:alpine, so leaving them out keeps their advisories out
 # of the image.
-FROM nginx:alpine-slim AS nginx-base
+FROM nginx:alpine-slim@sha256:c293b28729906d97fa5302fce3bd79bd27a3ea9a5d9604e21c6ff0ebf14549fc AS nginx-base
 
 # Stage 3: the nginx image's files with Alpine's current openssl and BusyBox
 # nginx:alpine-slim is rebuilt only from time to time, so it can be behind
@@ -131,7 +131,7 @@ FROM nginx:alpine-slim AS nginx-base
 # only sets up its command links, which the base image already has and which
 # point at /bin/busybox, so the new binary keeps them (checked: the same 304
 # links, and /bin/sh runs, on amd64 and arm64).
-FROM --platform=$BUILDPLATFORM nginx:alpine-slim AS nginx-updated
+FROM --platform=$BUILDPLATFORM nginx:alpine-slim@sha256:c293b28729906d97fa5302fce3bd79bd27a3ea9a5d9604e21c6ff0ebf14549fc AS nginx-updated
 COPY --from=nginx-base / /target
 # Each package names the first version with the fix, so apk refuses an older
 # one and still takes any later one.
@@ -140,7 +140,7 @@ RUN apk --root=/target --no-cache --no-scripts add --upgrade \
     "busybox>=1.37.0-r32" "busybox-binsh>=1.37.0-r32" "ssl_client>=1.37.0-r32"
 
 # Stage 4: Production server with nginx
-FROM nginx:alpine-slim AS production
+FROM nginx:alpine-slim@sha256:c293b28729906d97fa5302fce3bd79bd27a3ea9a5d9604e21c6ff0ebf14549fc AS production
 
 # The nginx image's files again, with the upgraded packages in place of the
 # base's.

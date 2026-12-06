@@ -103,6 +103,98 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
+  # The services' images, built from docker/<name>/ (Caddy, the embedding
+  # server, Mailpit, Postgres, Qdrant, Redis). Each Dockerfile starts from an
+  # official image pinned by digest; these entries move the pins.
+  - package-ecosystem: "docker"
+    directory: "/docker/caddy"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # Python stays on 3.12 here too, for the same reason as the root image.
+  - package-ecosystem: "docker"
+    directory: "/docker/embedding"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor"]
+
+  - package-ecosystem: "docker"
+    directory: "/docker/mailpit"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # Postgres stays on major version 16 and Debian bookworm: the tag carries
+  # both, so a new major or Debian release needs a hand-made pull request
+  # (a dump and restore, and a check of text sorting after a glibc change).
+  - package-ecosystem: "docker"
+    directory: "/docker/postgres"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # Qdrant can't skip a minor version when it opens its data, so each
+  # minor upgrade is a hand-made pull request with an upgrade note in the
+  # changelog. Dependabot moves patch releases.
+  - package-ecosystem: "docker"
+    directory: "/docker/qdrant"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "qdrant/qdrant"
+        update-types: ["version-update:semver-minor"]
+
+  - package-ecosystem: "docker"
+    directory: "/docker/redis"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # The embedding server's Python packages
+  - package-ecosystem: "pip"
+    directory: "/docker/embedding"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "python"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
   # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
