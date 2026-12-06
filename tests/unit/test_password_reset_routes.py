@@ -35,7 +35,12 @@ def auth_routes_in_mode(monkeypatch):
 
 
 def _paths(auth_routes) -> set:
-    return {route.path for route in auth_routes.router.routes}
+    # The paths the router serves, read from the OpenAPI schema of an app that
+    # mounts it. Since FastAPI 0.165 a router's .routes holds each included
+    # sub-router as one entry with no path of its own.
+    app = FastAPI()
+    app.include_router(auth_routes.router)
+    return set(app.openapi()["paths"])
 
 
 def _client(auth_routes) -> TestClient:

@@ -81,20 +81,15 @@ class TestRateLimitEndpointDecorators:
 
             importlib.reload(main_module)
 
-            # Find the search endpoint
-            search_route = None
-            for route in main_module.app.routes:
-                if hasattr(route, "path") and route.path == "/search":
-                    search_route = route
-                    break
+            # The app serves /search. Read from the OpenAPI schema: since
+            # FastAPI 0.165 app.routes holds each included router as one entry
+            # with no path of its own.
+            assert "/search" in main_module.app.openapi()["paths"]
 
-            assert search_route is not None, "Search endpoint not found"
+            # The app enforces the limiter that decorates the search routes.
+            from ui.backend.routes import search as search_routes
 
-            # Check that the endpoint function has rate limit metadata
-            # slowapi adds _rate_limits attribute to decorated functions
-            endpoint_func = search_route.endpoint
-            # The limiter decorators are applied, verify the endpoint exists
-            assert callable(endpoint_func)
+            assert main_module.app.state.limiter is search_routes.limiter
 
     def test_exception_handler_registered(self):
         """Test that RateLimitExceeded exception handler is registered."""

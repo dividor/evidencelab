@@ -82,8 +82,8 @@ def _assert_logout_clears_cookie(resp) -> None:
 @pytest.mark.unit
 def test_cookie_logout_route_registered_in_oauth_only_mode(oauth_only_auth_routes):
     """The logout route exists when email login is disabled."""
-    paths = {route.path for route in oauth_only_auth_routes.router.routes}
-    assert "/cookie-login/logout" in paths
+    paths = set(_build_app(oauth_only_auth_routes).openapi()["paths"])
+    assert LOGOUT_PATH in paths
 
 
 @pytest.mark.unit
