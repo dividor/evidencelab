@@ -41,7 +41,7 @@ Every example uses the same layout. Only the names of the cloud services change.
 | ui | Container service, 2 or more copies | The production web app image (`ui/frontend/Dockerfile.prod`). nginx serves the web app, forwards `/api` to the api, and forwards `/mcp` and `/a2a` to the mcp service. It is built for each deployment, because the build fixes the sign-in mode, data sources and branding into the page. |
 | api | Container service, 2 or more copies | The published `astrobagel/evidencelab` image. |
 | mcp | Container service, 2 or more copies | The same image, started with `python -m mcp_server.http_server`. |
-| embedding | Container service, 1 copy, always running | The `michaelf34/infinity` image. It must keep running, because loading the model takes several minutes. |
+| embedding | Container service, 1 copy, always running | Evidence Lab's embedding server image, `evidencelab-embedding`, published with the same version as the main image. It must keep running, because loading the model takes several minutes. |
 | migrate | A job, run before each release starts | The same image, running `alembic upgrade head`. |
 | pipeline | A job, run when you ingest documents | The same image, running the pipeline orchestrator. |
 | Postgres with pgvector (17 on AWS, 16 on Azure and Google Cloud) | The cloud's managed Postgres | Backups, a standby copy and patching come with the service. |
@@ -129,11 +129,11 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | ui | ECS service on Fargate (arm64), running the web app image that the deploy script pushes to ECR | 2 tasks, 0.25 vCPU and 0.5 GB each |
 | api | ECS service on Fargate (arm64), `astrobagel/evidencelab` | 2 tasks, 2 vCPU and 8 GB each |
 | mcp | ECS service on Fargate (arm64), `astrobagel/evidencelab` | 2 tasks, 0.5 vCPU and 2 GB each |
-| embedding | ECS service on Fargate (arm64), `michaelf34/infinity:0.0.70` | 1 task, 1 vCPU and 4 GB, always running |
+| embedding | ECS service on Fargate (arm64), `evidencelab-embedding` at the version in `evidencelab_version` | 1 task, 1 vCPU and 4 GB, always running |
 | migrate | ECS task on Fargate, run by the deploy script before the services start | 0.5 vCPU, 1 GB |
 | pipeline | ECS task on Fargate, run when you ingest documents | 4 vCPU, 16 GB |
 | Postgres | Amazon RDS for PostgreSQL 17 (`db_engine_version`), Multi-AZ and encrypted, with its own parameter group (see [Database size, settings and alerts](#database-size-settings-and-alerts)). RDS keeps the password in Secrets Manager. | db.t4g.medium (4 GB of memory; db.t4g.small, 2 GB, is the smallest accepted), 50 GB storage, 7 days of backups |
-| Qdrant | Qdrant 1.18.3 on an EC2 instance in a private subnet, or your Qdrant Cloud cluster if you set `qdrant_url`. The instance reads Qdrant's key from its own secret, `<name>/qdrant`, when it starts, with a role that may read that secret and nothing else. | t4g.medium, 30 GB disk |
+| Qdrant | Qdrant (`evidencelab-qdrant`, at the version in `evidencelab_version`) on an EC2 instance in a private subnet, or your Qdrant Cloud cluster if you set `qdrant_url`. The instance reads Qdrant's key from its own secret, `<name>/qdrant`, when it starts, with a role that may read that secret and nothing else. It installs Amazon Linux's security updates when it starts and every night at 03:00 UTC. | t4g.medium, 30 GB disk |
 | Redis | Amazon ElastiCache (Valkey, compatible with Redis), encrypted in transit. Clients must give a generated password. | cache.t4g.micro |
 | Documents and page images | Amazon EFS, mounted at `/app/data` | Elastic throughput |
 | Web app image | Amazon ECR repository `<name>/ui`. Each build is pushed under a tag of its own, and ECR refuses to overwrite a tag. ECR checks each image for known vulnerabilities when it is pushed. The tag the ui service runs is kept in the SSM parameter `/<name>/ui-image-tag`. | — |
@@ -730,6 +730,15 @@ The script applies any changes, rebuilds the web app image, runs the migrations 
 
 The first deploy of a release that gives the database its own parameter group needs one database restart afterwards: see [Database size, settings and alerts](#database-size-settings-and-alerts). A database with less than 2 GB of memory needs a bigger `db_instance_class` in `terraform.tfvars`, such as `db.t4g.small`, because the template refuses the smaller ones. The deploy then resizes the database, which takes it offline for a while. Afterwards, check the parameter group as described there, and restart once more if it still shows `pending-reboot`.
 
+#### Upgrading to the release with Evidence Lab's own Qdrant and embedding images
+
+From this release Qdrant and the embedding server run Evidence Lab's own images, `evidencelab-qdrant` and `evidencelab-embedding`, at the version in `evidencelab_version`. The first deploy changes these things:
+
+- **Qdrant's instance is stopped and started once**, not replaced, so its index stays on its disk. Search is unavailable for a few minutes. Qdrant moves from 1.18.3 to 1.19.2. Qdrant can't skip a minor version when it opens its data, so an instance on 1.17 or older must first be moved to 1.18 by hand.
+- **The instance installs Amazon Linux's security updates** at that start and every night at 03:00 UTC. A night when Docker itself is updated restarts Qdrant, which takes about a minute.
+- **The embedding service** moves to Evidence Lab's embedding server. It takes the same settings and returns the same vectors.
+- **`evidencelab_version` decides both images' version.** With a version such as `X.Y.Z@sha256:...`, they run at `X.Y.Z`. With a moving name such as `main@sha256:...`, the instance runs whatever `main` was when it last started. Pin `sha-<commit>@sha256:...` to keep it fixed.
+
 #### Upgrading to the release with Redis passwords, split firewall rules and the Qdrant key secret
 
 The first deploy of this release changes these things on an existing deployment. Nothing is deleted or recreated except firewall rules.
@@ -768,11 +777,11 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | ui | Container app, running the web app image that the deploy script pushes to the registry | 2 replicas, 0.25 vCPU and 0.5 GB each |
 | api | Container app, `astrobagel/evidencelab` | 2 replicas, 4 vCPU and 8 GB each |
 | mcp | Container app, `astrobagel/evidencelab` | 2 replicas, 1 vCPU and 2 GB each |
-| embedding | Container app, `michaelf34/infinity:0.0.70` | 1 replica, 2 vCPU and 4 GB, always running |
+| embedding | Container app, `evidencelab-embedding` at the version in `evidencelab_version` | 1 replica, 2 vCPU and 4 GB, always running |
 | migrate | Container Apps job, run by the deploy script before the apps start | 0.5 vCPU, 1 GB |
 | pipeline | Container Apps job, run when you ingest documents | 4 vCPU, 8 GB, the Consumption profile's largest |
 | Postgres | Azure Database for PostgreSQL flexible server 16, with a standby in a second zone, reachable only inside the network | General Purpose D2ds_v5, 128 GB storage, 7 days of backups |
-| Qdrant | Qdrant 1.18.3 on an Ubuntu virtual machine with no public address, or your Qdrant Cloud cluster if you set `qdrant_url` | Standard_B2s, 30 GB disk |
+| Qdrant | Qdrant (`evidencelab-qdrant`, at the version in `evidencelab_version` when the machine is created) on an Ubuntu virtual machine with no public address, or your Qdrant Cloud cluster if you set `qdrant_url`. Ubuntu installs its security updates by itself | Standard_B2s, 30 GB disk |
 | Redis | Azure Managed Redis, reachable only through a private endpoint, over TLS | Balanced_B0, with a replica |
 | Documents and page images | An Azure Files share, mounted at `/app/data`, accepting connections only from the apps' subnet | 100 GB quota |
 | Web app image | Azure Container Registry. The apps pull from it with a managed identity. | Basic |
@@ -916,6 +925,8 @@ deploy/azure/scripts/run-job.sh pipeline python -m pipeline.orchestrator --data-
 2. Set the new `evidencelab_version` in `deploy/azure/terraform.tfvars`.
 3. Run `deploy/azure/scripts/deploy.sh` again, with `--demo 2` if the deployment is the demo.
 
+The deploy doesn't change the Qdrant machine. Changing its start-up script would replace the machine and delete the index on its disk, so a new Qdrant image applies to new machines only. To move an existing machine to the release's Qdrant, open a shell on it (Run command in the Azure portal), pull `docker.io/astrobagel/evidencelab-qdrant:<version>`, remove the `qdrant` container and start it again with the same `docker run` line and the new image. The storage folder keeps the index. Move Qdrant one minor version at a time: it can't skip one when it opens its data. Machines created before this release run the upstream `qdrant/qdrant:v1.18.3` image.
+
 The script applies any changes, builds a new web app image, runs the migrations and then moves each app to a new revision.
 
 ## Example: Google Cloud
@@ -934,11 +945,11 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | Network | A VPC network with one subnet, a private connection for Cloud SQL and Memorystore, and Cloud NAT for outbound internet access. Nothing in the network has a public address of its own. | — |
 | Entry point | The web service's own Cloud Run address, `https://<name>-web-<project number>.<region>.run.app`, served over HTTPS by Cloud Run | — |
 | web | One Cloud Run service whose instances run three containers together: ui (the web app image the deploy script pushes to Artifact Registry), api and mcp (`astrobagel/evidencelab`) | 2 to 4 instances, each with ui 1 vCPU and 0.5 GB, api 2 vCPU and 8 GB, mcp 1 vCPU and 2 GB |
-| embedding | Cloud Run service, `michaelf34/infinity:0.0.70`, reachable only from the network | 1 instance, 2 vCPU and 8 GB, always running |
+| embedding | Cloud Run service, `evidencelab-embedding` at the version in `evidencelab_version`, reachable only from the network | 1 instance, 2 vCPU and 8 GB, always running |
 | migrate | Cloud Run job, run by the deploy script before the services start | 1 vCPU, 1 GB |
 | pipeline | Cloud Run job, run when you ingest documents | 4 vCPU, 16 GB |
 | Postgres | Cloud SQL for PostgreSQL 16, with a standby in a second zone, a private address only, and encrypted connections required | 2 vCPU, 8 GB, 50 GB storage, automated backups |
-| Qdrant | Qdrant 1.18.3 on a Debian virtual machine with no public address, or your Qdrant Cloud cluster if you set `qdrant_url` | e2-medium, 30 GB disk |
+| Qdrant | Qdrant (`evidencelab-qdrant`, at the version in `evidencelab_version` when the machine is created) on a Debian virtual machine with no public address, or your Qdrant Cloud cluster if you set `qdrant_url`. Debian installs its security updates by itself | e2-medium, 30 GB disk |
 | Redis | Memorystore for Redis with a replica, a password and TLS | 1 GB, Standard tier |
 | Documents and page images | A Cloud Storage bucket, mounted at `/app/data` | — |
 | Images | Artifact Registry: one repository for the web app image, and one that fetches the Docker Hub images and keeps a copy | — |
@@ -1078,6 +1089,8 @@ deploy/gcp/scripts/run-job.sh pipeline python -m pipeline.orchestrator --data-so
 1. Check out the new release of the code.
 2. Set the new `evidencelab_version` in `deploy/gcp/terraform.tfvars`.
 3. Run `deploy/gcp/scripts/deploy.sh` again, with `--demo 2` if the deployment is the demo.
+
+The deploy doesn't change the Qdrant machine. Changing its start-up script would replace the machine and delete the index on its disk, so a new Qdrant image applies to new machines only. To move an existing machine to the release's Qdrant, open a shell on it (`gcloud compute ssh`), pull `docker.io/astrobagel/evidencelab-qdrant:<version>`, remove the `qdrant` container and start it again with the same `docker run` line and the new image. The storage folder keeps the index. Move Qdrant one minor version at a time: it can't skip one when it opens its data. Machines created before this release run the upstream `qdrant/qdrant:v1.18.3` image.
 
 The script applies any changes, builds a new web app image, runs the migrations and then moves each service to a new revision.
 

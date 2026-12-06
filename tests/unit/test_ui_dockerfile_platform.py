@@ -13,6 +13,7 @@ apk works on a copy of the nginx image's files under /target and runs no
 package scripts, so nothing built for the image's platform is executed.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -95,7 +96,7 @@ def test_builder_stage_when_read_then_starts_from_dependencies_stage():
 def test_nginx_stage_when_read_then_uses_slim_image(alias):
     # The full nginx:alpine image adds modules this config doesn't load, and
     # with them libxml2, whose high-severity advisory failed the image scan.
-    assert STAGE[alias][0].split()[1] == "nginx:alpine-slim"
+    assert STAGE[alias][0].split()[1].split("@")[0] == "nginx:alpine-slim"
 
 
 @pytest.mark.parametrize("alias", BUILD_PLATFORM_STAGES)
@@ -115,7 +116,19 @@ def test_nginx_stage_when_read_then_runs_no_commands(alias):
 
 def test_upgrade_stage_when_read_then_uses_the_nginx_image_own_apk():
     # The same image as the one it upgrades, so apk and its signing keys match.
-    assert STAGE["nginx-updated"][0].split()[2] == "nginx:alpine-slim"
+    assert STAGE["nginx-updated"][0].split()[2] == STAGE["nginx-base"][0].split()[1]
+
+
+def test_nginx_stages_when_read_then_pin_one_image_by_digest():
+    # Pinned, so the scanned image is the one that ships, and Dependabot moves
+    # the pin. Every nginx stage names the same image, or apk's keys and the
+    # copied files would come from different builds.
+    refs = {
+        STAGE[alias][0].split()[-3]
+        for alias in ("nginx-base", "nginx-updated", "production")
+    }
+    assert len(refs) == 1
+    assert re.fullmatch(r"nginx:alpine-slim@sha256:[0-9a-f]{64}", refs.pop())
 
 
 def test_upgrade_stage_when_read_then_copies_the_image_platform_files():

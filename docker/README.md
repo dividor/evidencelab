@@ -10,6 +10,7 @@ This image runs the API, the MCP server and the document pipeline. One image run
 - **Setup guide:** https://github.com/dividor/evidencelab/blob/main/docs/admin/docker-images.md
 - **Demo:** https://evidencelab.ai
 - **Mirror without Docker Hub pull limits:** `ghcr.io/dividor/evidencelab`
+- **Service images:** [`astrobagel/evidencelab-qdrant`](https://hub.docker.com/r/astrobagel/evidencelab-qdrant) and [`astrobagel/evidencelab-embedding`](https://hub.docker.com/r/astrobagel/evidencelab-embedding) carry the same tags. The cloud deployments run them; built from the repository's `docker/` folder.
 
 ## Tags
 

@@ -30,7 +30,7 @@ TRIGGERS = CI["on"]
 JOBS = CI["jobs"]
 DEMO_TRIGGERS = _load("demo-e2e.yml")["on"]
 
-DAILY_JOBS = ["code-quality", "security-scan", "container-scan"]
+DAILY_JOBS = ["code-quality", "security-scan", "container-scan", "service-images"]
 PUSH_OR_PULL_REQUEST = (
     "github.event_name == 'push' || github.event_name == 'pull_request'"
 )
@@ -78,10 +78,26 @@ def test_demo_e2e_when_read_then_runs_only_for_a_release_or_by_hand():
     assert "pull_request" not in DEMO_TRIGGERS
 
 
-def test_container_scan_when_read_then_skips_only_merges_to_main():
-    assert JOBS["container-scan"]["if"] == (
+@pytest.mark.parametrize("job", ["container-scan", "service-images"])
+def test_image_scan_when_read_then_skips_only_merges_to_main(job):
+    assert JOBS[job]["if"] == (
         "github.event_name != 'push' || github.ref != 'refs/heads/main'"
     )
+
+
+def test_service_images_when_read_then_scan_steps_follow_the_image_inputs():
+    steps = {s.get("name"): s for s in JOBS["service-images"]["steps"]}
+    decide = steps["Decide whether to scan the image"]
+    assert 'scripts/ci/image_inputs.py --service "$IMAGE"' in decide["run"]
+    assert "scan=true" in decide["run"]  # everything but a pull request
+    for name in (
+        "Set up Docker Buildx",
+        "Build the service image for scanning",
+        "Run Trivy on the service image",
+    ):
+        assert steps[name]["if"] == "steps.inputs.outputs.scan == 'true'"
+    # The lint is quick, so it runs every time.
+    assert "if" not in steps["Run Hadolint on the service image's Dockerfile"]
 
 
 def test_container_scan_when_read_then_api_image_steps_follow_its_inputs():
@@ -100,3 +116,4 @@ def test_security_jobs_when_read_then_need_only_each_other():
     assert JOBS["security-scan"]["needs"] == "code-quality"
     assert JOBS["sbom"]["needs"] == "security-scan"
     assert JOBS["container-scan"]["needs"] == "security-scan"
+    assert JOBS["service-images"]["needs"] == "security-scan"
