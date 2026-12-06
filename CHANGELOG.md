@@ -79,6 +79,7 @@ Evidence Lab 1.7.0 is mostly about security. Every service it runs is now built 
 
 ### Development and CI
 
+- Publish images waits for a release candidate's tests again. GitHub runs the waiting step with `bash -e`, so the first "still running" answer ended it as a failure, and `v1.7.0-rc.1` was refused while its tests were still running. A test now runs the step's own script the way GitHub does (#840).
 - SECURITY.md says what happens when a new advisory is published (who is told, what stops passing, and that a running server is updated only by a new deploy) and lists what the scans don't cover. `docker/README.qdrant.md` and `docker/README.embedding.md` are the Docker Hub overviews of the two service images (#836).
 - Dependabot's auto-merge works again. GitHub began blocking `pull_request_target` on public repositories by default, and from 3 December every run failed to start. The workflow now runs on `pull_request`, as GitHub's Dependabot guide shows, and acts only on Dependabot's own pull requests. A guard test fails if any workflow uses `pull_request_target` again (#833).
 - CI also runs the security scans on `main` on a schedule, every day at 05:00 UTC, so new advisories show up even when nothing merges (#661, #830).
