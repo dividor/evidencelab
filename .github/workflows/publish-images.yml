@@ -504,9 +504,12 @@ jobs:
           while true; do
             gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${COMMIT}&per_page=100" \
               > "${RUNNER_TEMP}/commit-runs.json" || exit 1
+            # GitHub runs this step with `bash -e`, which would end it on the
+            # first "still running" answer (exit 3); `|| code=$?` keeps it going.
+            code=0
             python3 scripts/release/release_tags.py check-tested \
-              --sha "$COMMIT" --runs "${RUNNER_TEMP}/commit-runs.json" $pending_flag
-            code=$?
+              --sha "$COMMIT" --runs "${RUNNER_TEMP}/commit-runs.json" $pending_flag \
+              || code=$?
             if [ "$code" -ne 3 ]; then exit "$code"; fi
             if [ "$(date +%s)" -ge "$deadline" ]; then
               echo "::error::The release tests had not finished after 150 minutes"
