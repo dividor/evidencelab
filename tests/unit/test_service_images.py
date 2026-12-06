@@ -180,3 +180,12 @@ def test_prod_compose_when_read_then_qdrant_memory_limit_is_a_setting_above_its_
     assert match, limit
     assert int(match.group(1)) >= 20
     assert "QDRANT_MEMORY_LIMIT=" in (ROOT / ".env.example").read_text()
+
+
+def test_publish_when_read_then_every_service_image_has_its_docker_hub_overview():
+    # Each published repository's overview page is pasted from docker/README.<name>.md.
+    published = PUBLISH["jobs"]["service-build"]["strategy"]["matrix"]["image"]
+    for name in published:
+        overview = DOCKER / f"README.{name}.md"
+        assert overview.is_file(), overview
+        assert f"evidencelab-{name}" in overview.read_text()

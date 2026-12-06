@@ -756,11 +756,15 @@ the image that was tested, with the same digest under every name.
    Hub personal access token (Read & Write) for `astrobagel`, store it with
    `gh secret set DOCKERHUB_TOKEN --env dockerhub`, and re-run the failed jobs.
 
-   The Docker Hub overview page (screenshot, tags, quick start) is
-   [`docker/README.md`](docker/README.md). It is not synced automatically, because
-   that needs a token with delete rights. If the file changed in this release,
-   paste it into the repository's overview on Docker Hub, and keep the two
-   identical. Its screenshot loads from `main`.
+   Each image's overview page on Docker Hub comes from a file here:
+   [`docker/README.md`](docker/README.md) for `evidencelab` (screenshot, tags,
+   quick start), [`docker/README.qdrant.md`](docker/README.qdrant.md) for
+   `evidencelab-qdrant` and [`docker/README.embedding.md`](docker/README.embedding.md)
+   for `evidencelab-embedding`. They are not synced automatically, because
+   that needs a token with delete rights. If a file changed in this release,
+   paste its raw text (the Raw button on GitHub, not the rendered page) into
+   that repository's overview on Docker Hub, and keep the two identical. The
+   main overview's screenshot loads from `main`.
 
 There is nothing else to do: no branch to create, no PRs to retarget and no
 Dependabot setting to change. The next release starts from `main` as it is.
