@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { Packer } from 'docx';
 import { buildExportDocument } from '../utils/exportResultsToDocx';
 import type { SearchResult } from '../types/api';
+import { wordText } from './helpers/wordText';
 
 const result = (chunkId: string, docId: string, title: string, score: number, year: string, extra: Partial<SearchResult> = {}): SearchResult => ({
   chunk_id: chunkId, doc_id: docId, text: `Excerpt ${chunkId}`, page_num: 4, headings: [], score, title, organization: 'WFP', year, metadata: {}, ...extra,
@@ -29,7 +30,7 @@ const buildXml = async (opts: Parameters<typeof buildExportDocument>[0]) => {
 };
 
 const cellTexts = (xml: string): string[] =>
-  Array.from(xml.matchAll(/<w:tc>.*?<\/w:tc>/gs)).map((m) => m[0].replace(/<[^>]+>/g, ''));
+  Array.from(xml.matchAll(/<w:tc>.*?<\/w:tc>/gs)).map((m) => wordText(m[0]));
 
 describe('Word export Document List', () => {
   test('is absent unless the export is in group-by-document mode', async () => {

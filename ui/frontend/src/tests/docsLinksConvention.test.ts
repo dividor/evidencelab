@@ -55,11 +55,21 @@ test('the docs tree was found', () => {
   expect(pages.length).toBeGreaterThan(10);
 });
 
+// A GitHub link pinned to a release tag (github.com/<owner>/<repo>/blob/v1.2.3/...).
+const pinnedToRelease = (target: string): boolean => {
+  if (!URL.canParse(target)) return false;
+  const url = new URL(target);
+  return (
+    url.hostname === 'github.com' &&
+    /^\/[^/]+\/[^/]+\/(blob|tree|raw)\/v\d/i.test(url.pathname)
+  );
+};
+
 describe.each(pages)('$docPath', ({ docPath, targets }) => {
   test('has no app-route, /docs/-rooted or release-pinned links', () => {
     const offenders = targets.filter(
       (t) =>
-        t.startsWith('/') || /github\.com\/[^/]+\/[^/]+\/(blob|tree|raw)\/v\d/i.test(t)
+        t.startsWith('/') || pinnedToRelease(t)
     );
     expect(offenders).toEqual([]);
   });

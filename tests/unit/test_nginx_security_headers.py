@@ -86,7 +86,7 @@ def test_page_when_read_then_loads_its_script_from_a_file():
     # script-src 'self' blocks inline scripts. The page's only script is the
     # app's entry module, which Vite replaces with the built file's address.
     page = (FRONTEND / "index.html").read_text()
-    assert re.findall(r"<script\b[^>]*>", page) == [
+    assert re.findall(r"<script\b[^>]*>", page, re.IGNORECASE) == [
         '<script type="module" src="/src/index.tsx">'
     ]
 

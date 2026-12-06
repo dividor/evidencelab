@@ -26,6 +26,15 @@ def _make_app():
     return app
 
 
+def _csp_sources(csp: str) -> dict[str, set[str]]:
+    """Each directive of a Content-Security-Policy, with its set of sources."""
+    directives = {}
+    for directive in csp.split(";"):
+        name, *sources = directive.split()
+        directives[name] = set(sources)
+    return directives
+
+
 def _client(app):
     """Create an httpx.AsyncClient for testing the ASGI app."""
     transport = httpx.ASGITransport(app=app)
@@ -184,9 +193,13 @@ class TestCSPHeader:
         app = _make_app()
         async with _client(app) as client:
             response = await client.get("/test")
-        csp = response.headers["Content-Security-Policy"]
-        assert "https://www.googletagmanager.com" in csp
-        assert "https://www.google-analytics.com" in csp
+        script_src = _csp_sources(response.headers["Content-Security-Policy"])[
+            "script-src"
+        ]
+        assert {
+            "https://www.googletagmanager.com",
+            "https://www.google-analytics.com",
+        } <= script_src
 
     @pytest.mark.asyncio
     async def test_csp_connect_src_allows_google_analytics(self):
@@ -194,13 +207,10 @@ class TestCSPHeader:
         app = _make_app()
         async with _client(app) as client:
             response = await client.get("/test")
-        csp = response.headers["Content-Security-Policy"]
-        for directive in csp.split(";"):
-            if "connect-src" in directive:
-                assert "https://www.google-analytics.com" in directive
-                break
-        else:
-            pytest.fail("connect-src directive not found in CSP")
+        connect_src = _csp_sources(response.headers["Content-Security-Policy"])[
+            "connect-src"
+        ]
+        assert {"https://www.google-analytics.com"} <= connect_src
 
     @pytest.mark.asyncio
     async def test_csp_style_src_allows_unsafe_inline(self):

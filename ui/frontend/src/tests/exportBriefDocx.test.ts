@@ -3,6 +3,7 @@ import { Packer } from 'docx';
 import { buildExportDocument } from '../utils/exportResultsToDocx';
 import type { SearchResult } from '../types/api';
 import { wordLinks } from './helpers/wordLinks';
+import { wordText } from './helpers/wordText';
 
 const TOPIC = 'girls education in Kenya';
 const REF_EXCERPTS = 'Reference Excerpts';
@@ -237,7 +238,7 @@ describe('brief Word export — references list layouts', () => {
   test('grouped: one line per document, laid out as on screen — "Title, [1] p. 26, [2] p. 40"', async () => {
     const refs = await referencesXml(withList('grouped'));
     // The visible text of the row, in order, with the XML stripped.
-    const text = refs.replace(/<[^>]+>/g, '');
+    const text = wordText(refs);
     expect(text).toContain(`${DOC_TITLE}, [1] p. 26, [2] p. 40`);
     // Neither the flat "1. " label nor the flat ", p.26" form appears.
     expect(refs).not.toContain('1. ');
@@ -283,7 +284,7 @@ describe('brief Word export — document year in the references list', () => {
   });
   const referencesText = async (opts: ReturnType<typeof withList>): Promise<string> => {
     const xml = await documentXml(opts);
-    return xml.slice(xml.lastIndexOf(REFERENCES)).replace(/<[^>]+>/g, '');
+    return wordText(xml.slice(xml.lastIndexOf(REFERENCES)));
   };
 
   test('flat: the year follows the title, before the page — "Title, 2021, p.26"', async () => {

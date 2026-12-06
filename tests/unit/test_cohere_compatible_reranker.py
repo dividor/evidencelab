@@ -50,8 +50,9 @@ class TestEndpoint:
 
     def test_custom_env_name(self, monkeypatch):
         monkeypatch.setenv("MY_URL", "https://custom.example.com")
-        assert mod._get_endpoint({"base_url_env": "MY_URL"}).startswith(
-            "https://custom.example.com"
+        assert (
+            mod._get_endpoint({"base_url_env": "MY_URL"})
+            == "https://custom.example.com/rerank"
         )
 
     def test_missing_endpoint_raises(self, monkeypatch):
