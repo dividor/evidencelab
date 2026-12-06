@@ -146,7 +146,7 @@ pytest-asyncio==1.5.0
 pytest-playwright==0.10.0
 playwright==1.65.3
 axe-playwright-python==0.1.8
-types-requests==2.33.0.20260906
+types-requests==2.33.0.20261030
 types-beautifulsoup4==4.12.0.7
 types-html5lib==1.1.11.20251117
 types-openpyxl==3.1.5.20261122
