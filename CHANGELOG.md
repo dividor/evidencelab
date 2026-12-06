@@ -6,6 +6,15 @@ All notable changes to Evidence Lab will be documented in this file.
 
 Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
 
+### Security
+
+- CodeQL, GitHub's code analysis, checks the Python code, the JavaScript and TypeScript code and the GitHub workflows on every pull request, every release and every day. A high or critical finding fails the build (#842).
+- zizmor checks the GitHub workflows on every pull request, release and daily scan, and any finding fails the build. To pass it, no checkout keeps the GitHub token, nothing is cached between runs, every permission is documented, and only jobs in the `ENV1` environment read secrets. Dependabot waits 7 days after a release before it proposes a version update; security updates are not delayed (#842).
+
+### Upgrade Notes
+
+- **Repository maintainers:** move the repository secrets the CI jobs read (`API_SECRET_KEY`, `AUTH_SECRET_KEY`, `KEY_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `AZURE_FOUNDRY_KEY`, `HUGGINGFACE_API_KEY`, `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`) into the `ENV1` environment, then delete the repository-level copies. Until then the jobs still read them, but any job can.
+
 ## [1.7.0] - 2026-12-06
 
 Evidence Lab 1.7.0 is mostly about security. Every service it runs is now built from this repository, pinned to an exact version and scanned every day, and every security check must pass before a change can merge or a release can be published. A group's Dataset Access now applies to every API route and every MCP and A2A tool, a sign-in lasts at most 12 hours, and the database keeps only a fingerprint of each API key. Briefs keep their own search settings and follow their writing rules more closely. Document processing uses a much newer version of the Docling parser and keeps footnotes and tables in the right passages. The web app runs on React 19, built with Vite. Read the Upgrade Notes before you upgrade: several changes need a setting, a command or a decision from people already running Evidence Lab.

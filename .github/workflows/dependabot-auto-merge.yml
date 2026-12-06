@@ -11,13 +11,21 @@ name: Dependabot auto-merge
 # requests in this repository; the job is skipped for everyone else.
 on: pull_request
 
-permissions:
-  contents: write
-  pull-requests: write
+# Nothing by default; the job below asks for what it needs.
+permissions: {}
+
+# One run per pull request; a newer push cancels the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   auto-merge:
+    name: auto-merge
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # auto-merge merges into main when the checks pass
+      pull-requests: write  # turning on auto-merge for the pull request
     if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'dividor/evidencelab'
     steps:
       - name: Fetch Dependabot metadata

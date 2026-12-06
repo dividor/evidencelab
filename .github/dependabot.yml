@@ -6,11 +6,16 @@ updates:
   # Every dependency file in the repository has an entry here
   # (tests/unit/test_ci_scanners_block.py checks), and Dependabot security
   # updates are on, so a new advisory gets a fix pull request within hours.
+  # Version updates wait 7 days after a release (cooldown), so a hijacked
+  # release is usually caught and pulled before it reaches a pull request here.
+  # Security updates ignore the cooldown and still arrive at once.
   # Python dependencies
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
@@ -27,6 +32,8 @@ updates:
     directory: "/ui/backend"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "python"
@@ -39,6 +46,8 @@ updates:
     directory: "/notebooks"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "python"
@@ -51,6 +60,8 @@ updates:
     directory: "/ui/frontend"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
@@ -61,6 +72,8 @@ updates:
     directory: "/mcp_server/resources/heatmap"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "javascript"
@@ -70,6 +83,8 @@ updates:
     directory: "/.github/review/ux"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "javascript"
@@ -79,6 +94,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "docker"
@@ -96,6 +113,8 @@ updates:
     directory: "/ui/frontend"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "docker"
@@ -110,6 +129,8 @@ updates:
     directory: "/docker/caddy"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "docker"
@@ -122,6 +143,8 @@ updates:
     directory: "/docker/embedding"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "docker"
@@ -135,6 +158,8 @@ updates:
     directory: "/docker/mailpit"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "docker"
@@ -149,6 +174,8 @@ updates:
     directory: "/docker/postgres"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "docker"
@@ -163,6 +190,8 @@ updates:
     directory: "/docker/qdrant"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "docker"
@@ -176,6 +205,8 @@ updates:
     directory: "/docker/redis"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "docker"
@@ -188,6 +219,8 @@ updates:
     directory: "/docker/embedding"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "python"
@@ -200,6 +233,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "github-actions"

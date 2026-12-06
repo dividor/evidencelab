@@ -27,8 +27,17 @@ on:
 
 permissions: {}
 
+# One run at a time for each branch, pull request and event. A newer push to a
+# branch or pull request cancels the older run, which its result would replace.
+# Tag runs are release tests, so they are never cancelled; each tag is its own
+# group, so they never wait on each other either.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   code-quality:
+    name: code-quality
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,16 +53,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-          cache: "npm"
-          cache-dependency-path: ui/frontend/package-lock.json
-
-      - name: Cache pip packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
+          package-manager-cache: false
 
       - name: Install dependencies
         run: |
@@ -69,11 +69,11 @@ jobs:
           pre-commit run --all-files
 
   security-scan:
+    name: security-scan
     runs-on: ubuntu-latest
     needs: code-quality
     permissions:
-      security-events: write
-      contents: read
+      contents: read  # checking out the code; Gitleaks lists the pull request's commits
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,8 +89,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-          cache: "npm"
-          cache-dependency-path: ui/frontend/package-lock.json
+          package-manager-cache: false
 
       # The scanners, at the versions in security-requirements.txt
       - name: Install scanners
@@ -161,6 +160,18 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: gitleaks.toml
 
+      # Security problems in the workflows themselves, found by zizmor. It
+      # finds tokens left in checkouts, caches a pull request could poison,
+      # untrusted text run as shell, write permissions a job doesn't need,
+      # secrets outside an environment, and actions with known
+      # vulnerabilities. Every audit is on (the auditor persona), and any
+      # finding fails the build. The online audits read GitHub with the job's
+      # own token.
+      - name: Run zizmor on the workflows (fails on any finding)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: zizmor --persona auditor --format plain .github/
+
   # GitHub's code analysis (CodeQL). It follows data from requests and other
   # inputs to database queries, file paths, commands and web pages, which
   # Bandit and ESLint, checking one line at a time, cannot. The results go to
@@ -205,6 +216,7 @@ jobs:
 
   # The list of everything in the images, made for each release.
   sbom:
+    name: sbom
     if: github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release-')
     runs-on: ubuntu-latest
     needs: security-scan
@@ -224,8 +236,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-          cache: "npm"
-          cache-dependency-path: ui/frontend/package-lock.json
+          package-manager-cache: false
 
       # Python SBOM (CycloneDX format)
       - name: Install cyclonedx-bom
@@ -261,12 +272,15 @@ jobs:
   # of main and a run by hand scan both. A merge to main skips the job: its
   # pull request ran it.
   container-scan:
+    name: container-scan
     if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: security-scan
+    # Secrets come from the ENV1 environment, so a job without it can't read them.
+    environment: ENV1
     permissions:
-      contents: read
-      pull-requests: read
+      contents: read  # checking out the code
+      pull-requests: read  # the pull request's changed files decide what to scan
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -371,12 +385,15 @@ jobs:
   # file (scripts/ci/image_inputs.py); a release, the daily scan of main and
   # a run by hand build and scan all of them.
   service-images:
+    name: service-images (${{ matrix.image }})
     if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: security-scan
+    # Secrets come from the ENV1 environment, so a job without it can't read them.
+    environment: ENV1
     permissions:
-      contents: read
-      pull-requests: read
+      contents: read  # checking out the code
+      pull-requests: read  # the pull request's changed files decide what to scan
     strategy:
       fail-fast: false
       matrix:
@@ -450,12 +467,13 @@ jobs:
   # becomes an issue someone must close: a failure opens one (or adds the run
   # to the one already open), and a pass closes it. scripts/ci/scan_issue.py.
   scan-issue:
+    name: scan-issue
     if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: [code-quality, security-scan, codeql, container-scan, service-images]
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      issues: write
+      contents: read  # checking out the code
+      issues: write  # opening and closing the failed-scan issue
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -477,9 +495,12 @@ jobs:
           fi
 
   tests:
+    name: tests
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     needs: code-quality
+    # Secrets come from the ENV1 environment, so a job without it can't read them.
+    environment: ENV1
     env:
       HUGGINGFACE_API_KEY: ${{ secrets.HUGGINGFACE_API_KEY }}
       # The TOC classification tests call the uneg tag model (Azure Foundry)
@@ -498,14 +519,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-
-      - name: Cache pip packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
 
       - name: Install dependencies
         run: |
@@ -527,6 +540,7 @@ jobs:
           path: coverage.xml
 
   integration-tests:
+    name: integration-tests
     # A release test: the whole Docker stack with real AI calls, about half
     # an hour. It runs for a release candidate tag (vX.Y.Z-rc.N) or a push to
     # a release-X.Y patch branch, not on pull requests or merges to main, and
@@ -541,10 +555,10 @@ jobs:
     # reports its own "UX review" check, and signs in to the model with the
     # job's OIDC token (id-token); the rest of the job only reads.
     permissions:
-      contents: read
-      pull-requests: write
-      checks: write
-      id-token: write
+      contents: read  # checking out the code
+      pull-requests: write  # the UX review's comment
+      checks: write  # the UX review's own check
+      id-token: write  # signing in to the model
     env:
       API_BASE_URL: ${{ vars.API_BASE_URL }}
       UI_BASE_URL: ${{ vars.UI_BASE_URL }}
@@ -761,6 +775,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
+          package-manager-cache: false
 
       - name: Install the UX review's browser tool
         id: ux-tool
@@ -810,7 +825,7 @@ jobs:
         id: ux
         # Paused while the review workspace is out of API credits.
         # if: steps.ui-changes.outputs.scope != '' && steps.ux-browser.outcome == 'success'
-        if: ${{ false }}
+        if: false
         continue-on-error: true
         timeout-minutes: 30
         uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
@@ -850,7 +865,7 @@ jobs:
 
       - name: Keep the UX review's screenshots
         # if: always() && steps.ui-changes.outputs.scope != ''
-        if: ${{ false }}
+        if: false
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -860,7 +875,7 @@ jobs:
 
       - name: Post the UX review
         # if: always() && steps.ui-changes.outputs.scope != ''
-        if: ${{ false }}
+        if: false
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -885,6 +900,7 @@ jobs:
         working-directory: ${{ github.workspace }}
 
   ux-fix:
+    name: ux-fix
     # After a UX review with findings, the model fixes them on the pull
     # request's branch and scripts/ci/fix_pr.py opens the fix as a pull request
     # into that branch, for its author to review and merge. Its own job, so the
@@ -902,9 +918,9 @@ jobs:
     # contents and pull-requests: the fix branch and its pull request.
     # id-token: signing in to the model.
     permissions:
-      contents: write
-      pull-requests: write
-      id-token: write
+      contents: write  # pushing the fix branch
+      pull-requests: write  # opening the fix pull request
+      id-token: write  # signing in to the model
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -951,6 +967,7 @@ jobs:
         run: python3 scripts/ci/fix_pr.py ux
 
   terraform:
+    name: terraform (${{ matrix.template }})
     # Checks the cloud deployment templates: formatting, validity, and the
     # plan-only tests in deploy/<cloud>/tests (mocked providers, no cloud
     # account).
@@ -988,6 +1005,7 @@ jobs:
         run: terraform test
 
   ui-tests:
+    name: ui-tests
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     needs: tests
@@ -1000,15 +1018,14 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-          cache: "npm"
-          cache-dependency-path: ui/frontend/package-lock.json
+          package-manager-cache: false
 
       - name: Install frontend dependencies
         run: npm ci
         working-directory: ui/frontend
 
       - name: Copy UI config.json
-        run: cp "${{ github.workspace }}/config.json" "${{ github.workspace }}/ui/frontend/src/config.json"
+        run: cp "$GITHUB_WORKSPACE/config.json" "$GITHUB_WORKSPACE/ui/frontend/src/config.json"
 
       - name: Run UI unit tests
         run: npm test

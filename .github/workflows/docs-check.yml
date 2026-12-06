@@ -29,7 +29,7 @@ jobs:
     #   github.event.pull_request.head.repo.full_name == github.repository &&
     #   github.actor != 'dependabot[bot]' &&
     #   !github.event.pull_request.draft
-    if: ${{ false }}
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -89,6 +89,7 @@ jobs:
         run: python3 scripts/ci/review_comment.py docs
 
   docs-fix:
+    name: docs-fix
     # Only after a verdict that docs are missing, and never on a fix pull
     # request itself.
     needs: docs-check
@@ -104,9 +105,9 @@ jobs:
     # contents and pull-requests: the fix branch and its pull request.
     # id-token: signing in to the model.
     permissions:
-      contents: write
-      pull-requests: write
-      id-token: write
+      contents: write  # pushing the fix branch
+      pull-requests: write  # opening the fix pull request
+      id-token: write  # signing in to the model
     steps:
       # The pull request's own branch, with its base, so the model can read the
       # change and the fix goes on top of it.
