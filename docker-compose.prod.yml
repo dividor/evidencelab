@@ -99,10 +99,11 @@ services:
       - INFINITY_MODEL_ID=${DENSE_EMBEDDING_MODEL:-intfloat/multilingual-e5-large}
       - INFINITY_BATCH_SIZE=32
       - PYTHONUNBUFFERED=1
-    volumes:
-      - ./logs:/logs
-    entrypoint: []
-    command: [ "/bin/sh", "-c", "infinity_emb v2 2>&1 | tee -a /logs/embedding_server.log" ]
+    # The image's own start command (infinity_emb v2). Its output goes to the
+    # container's log (docker logs embedding-server). It used to be copied to
+    # ./logs/embedding_server.log, but the server runs as user 1000, not root,
+    # and could not write to that root-owned file.
+    command: [ "v2" ]
     networks:
       - app-network
     restart: unless-stopped

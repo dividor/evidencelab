@@ -109,8 +109,7 @@ services:
       - INFINITY_MODEL_ID=${DENSE_EMBEDDING_MODEL:-intfloat/multilingual-e5-large}
       - INFINITY_BATCH_SIZE=8
       - PYTHONUNBUFFERED=1
-    entrypoint: []
-    command: ["infinity_emb", "v2"]
+    command: ["v2"]
     restart: unless-stopped
     networks:
       - app-network

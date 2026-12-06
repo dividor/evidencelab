@@ -159,3 +159,13 @@ def test_aws_qdrant_start_when_read_then_installs_security_updates_nightly():
     assert "systemctl enable --now dnf-automatic-install.timer" in script
     # Before Docker and Qdrant start, so this boot runs patched.
     assert script.index("dnf upgrade -y --security") < script.index("docker pull")
+
+
+@pytest.mark.parametrize("compose", COMPOSE_FILES, ids=lambda p: p.name)
+def test_compose_when_read_then_embedding_server_runs_its_own_start_command(compose):
+    # No shell around it: in December 2026 its output was piped through tee
+    # into a root-owned file, which the server (user 1000) can't write, and
+    # the pipe hid the failure.
+    service = yaml.safe_load(compose.read_text())["services"]["embedding-server"]
+    assert "entrypoint" not in service
+    assert service["command"] == ["v2"]
