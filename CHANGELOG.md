@@ -72,6 +72,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Development and CI
 
+- Dependabot's auto-merge works again. GitHub began blocking `pull_request_target` on public repositories by default, and from 3 December every run failed to start. The workflow now runs on `pull_request`, as GitHub's Dependabot guide shows, and acts only on Dependabot's own pull requests. A guard test fails if any workflow uses `pull_request_target` again (#833).
 - CI also runs the security scans on `main` every Monday, so new advisories show up even when nothing merges (#661).
 - The web image installs Alpine's fixed openssl and BusyBox packages before its base image has them (#769, #773). Demo E2E's Azure job is reliable again (#771).
 - The README has a walkthrough and a feature gallery (#732, #748, #753).

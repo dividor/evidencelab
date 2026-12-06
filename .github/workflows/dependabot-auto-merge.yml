@@ -1,6 +1,15 @@
 name: Dependabot auto-merge
 
-on: pull_request_target
+# Turns on auto-merge for Dependabot's patch and minor updates. GitHub then
+# merges one only after every required check passes.
+#
+# This runs on pull_request, as GitHub's Dependabot guide shows. It used
+# pull_request_target until December 2026, when GitHub began blocking that
+# event on public repositories by default: every run failed to start from
+# 3 December, and Dependabot's pull requests waited for a person instead.
+# The token has the write permissions below only on Dependabot's own pull
+# requests in this repository; the job is skipped for everyone else.
+on: pull_request
 
 permissions:
   contents: write
@@ -9,11 +18,13 @@ permissions:
 jobs:
   auto-merge:
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'dividor/evidencelab'
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: "${{ secrets.GITHUB_TOKEN }}"
 
       - name: Enable auto-merge for patch and minor bumps
         if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
