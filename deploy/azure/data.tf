@@ -198,7 +198,8 @@ resource "azurerm_linux_virtual_machine" "qdrant" {
   # disk, so a new qdrant_image applies to new machines only. To move an
   # existing machine to it, run on the machine (Azure portal, Run command):
   # docker pull <image>, then docker rm -f qdrant and the docker run line above
-  # with the new image. Its storage folder keeps the index.
+  # with the new image. Its storage folder keeps the index. A new Qdrant key
+  # needs the same step, with the new key.
   lifecycle {
     ignore_changes = [custom_data]
   }

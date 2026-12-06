@@ -36,10 +36,27 @@ Internet → Caddy (:443) → nginx in ui (:80) ─┬─ static assets (1yr cac
 Key files: `docker-compose.prod.yml`, `Caddyfile`, `ui/frontend/Dockerfile.prod`, `ui/frontend/nginx.conf`.
 
 Notes:
-- Frontend is a multi-stage build: `node:22-alpine` (pinned by digest) builds React with Vite → `nginx:alpine-slim` serves static files. `REACT_APP_*` env vars are **baked in at build time** (Vite's `envPrefix`, read through `src/config.ts` with `import.meta.env`) — Docker rebuild required to change.
-- Qdrant runs on the host via systemd (not in Docker) — containers connect via `host.docker.internal:6333`.
+- Frontend is a multi-stage build: `node:22-alpine` (pinned by digest) builds React with Vite → `nginx:alpine-slim` (pinned by digest) serves static files. `REACT_APP_*` env vars are **baked in at build time** (Vite's `envPrefix`, read through `src/config.ts` with `import.meta.env`) — Docker rebuild required to change.
+- Qdrant, Postgres, the embedding server and Caddy run in Docker from Evidence Lab's own builds in `docker/<name>/` (see Service images below). Qdrant and Postgres publish only on `127.0.0.1`; containers reach Qdrant at `http://qdrant:6333`. Until December 2026 Qdrant ran on the host via systemd.
 - Pipeline service is commented out in prod compose by default.
 - API binds to `127.0.0.1:8000` — never publicly exposed.
+
+### Service images (`docker/`)
+
+Every service runs Evidence Lab's own build, never an upstream image by name. Each `docker/<name>/Dockerfile` starts from the official image pinned by digest, installs its operating-system updates and, where needed, rebuilds Go programs with a current Go:
+
+| Folder | Service | Runs in |
+|---|---|---|
+| `docker/caddy` | Caddy, HTTPS in front of everything | prod compose |
+| `docker/postgres` | Postgres 16 + pgvector, Debian bookworm (glibc collation 2.36, so don't change the Debian release without a reindex plan) | every compose file |
+| `docker/qdrant` | Qdrant, web dashboard removed | every compose file; the Qdrant VM in each cloud |
+| `docker/embedding` | Evidence Lab's sentence-transformers server with infinity's interface (`infinity_emb v2`, `INFINITY_*` settings) | every compose file; the embedding service in each cloud |
+| `docker/redis`, `docker/mailpit` | development only | dev compose |
+
+- CI's `service-images` job lints, builds and Trivy-scans each one (pull requests that change its folder, releases, the daily scan). Dependabot moves the pins; Qdrant only between patch releases, because Qdrant can't skip a minor version when it opens its data.
+- Publish images publishes `evidencelab-qdrant` and `evidencelab-embedding` with the Python image's tags, before the Python image. Terraform runs `<evidencelab_image>-qdrant` and `-embedding` at the tag in front of `evidencelab_version`'s digest. A moving tag (`main`) gives a moving Qdrant: the AWS instance pulls at every start.
+- The embedding server's `requirements.txt` pins `torch==2.15.0` without `+cpu` so pip-audit can look it up (`--strict`); pip still installs the CPU build, and the Dockerfile fails if it doesn't.
+- Changing the Qdrant start script stops and starts the AWS instance (index kept). On Azure and GCP a new script would replace the VM and delete the index, so their VMs ignore script changes: a new Qdrant image applies to new VMs only.
 
 ### Published Images (Docker Hub + GHCR)
 
@@ -63,7 +80,7 @@ Notes:
 
 - **Every PR, and every merge to `main`:** the quick checks, about ten minutes, all required: `code-quality`, `security-scan` (pip-audit, npm audit, Bandit, Hadolint, Gitleaks), `tests`, `ui-tests`, `terraform`, `docs-check`, `build (amd64)`/`build (arm64)`, and `container-scan` (PRs only: the web image always, the API image only when `scripts/ci/image_inputs.py` says the PR changes its inputs).
 - **A release** (`vX.Y.Z-rc.N` tag or `release-X.Y` push): the quick checks plus `integration-tests` (~30 min), the full `container-scan`, `sbom`, and Demo E2E (~30 min, two providers). These block the release, not PRs. Never move them back onto PRs or Dependabot PRs: the owner decided this on 5 December 2026.
-- **Every day at 05:00 UTC and by hand:** `code-quality`, `security-scan` and the full `container-scan` on `main`; a failure opens an issue via `scan-issue`.
+- **Every day at 05:00 UTC and by hand:** `code-quality`, `security-scan`, the full `container-scan` and `service-images` on `main`; a failure opens an issue via `scan-issue`.
 - Every scanner fails its job on high and critical findings. No report-only steps, ever (`tests/unit/test_ci_scanners_block.py` guards this; `tests/unit/test_ci_schedule.py` guards what runs where).
 - The supported quick start for the published image is `python3 scripts/demo/run_demo.py --mode hub` (stdlib only on the host): it writes `.env` (keeping existing secrets, since a new `POSTGRES_PASSWORD` locks out an existing database), sets `EVIDENCELAB_VERSION`, adds the demo data source, downloads and processes the documents inside the image, rebuilds the UI and waits on `/api/health`. It checks Docker before asking anything. Before the pipeline it starts Postgres, Qdrant and the embedding server and shows the embedding server's log until all are healthy (a first start spent about 6 minutes loading the model with no output, which looked like a hang), then runs `alembic upgrade head`, because the API that normally migrates has not started yet and the pipeline logged a `user_activity` traceback per document. The pipeline's output goes through `run_streaming`, which prints a still-working line after 60 s of silence (converting one document was silent for 185 s). Keep it working when changing `docker-compose.hub.yml`. That file keeps Postgres and Qdrant in named volumes on purpose: on Docker Desktop for Mac a bind-mounted Postgres data folder failed with "wrong ownership" on first start, which leaves the cluster without its database permanently.
 - The Docker Hub overview is `docker/README.md`, pasted into Docker Hub by hand (syncing needs a delete-scope token). Keep the two identical.
@@ -223,7 +240,7 @@ Follow `SECURITY.md` protocols. Key rules:
 - Password history enforcement, account lockout after N failures, email domain whitelist for registration.
 
 ### Dependency Advisories
-- **A critical or high advisory must never reach `main`.** Every dependency and image scanner fails CI on critical and high findings: pip-audit, Trivy on both images, npm audit of the Heatmapper app, and npm audit of the web app. `tests/unit/test_ci_scanners_block.py` fails if one goes back to only reporting. SECURITY.md's "Which checks block a merge" table must match.
+- **A critical or high advisory must never reach `main`.** Every dependency and image scanner fails CI on critical and high findings: pip-audit, Trivy on the API, web and six service images, npm audit of the Heatmapper app, and npm audit of the web app. `tests/unit/test_ci_scanners_block.py` fails if one goes back to only reporting. SECURITY.md's "Which checks block a merge" table must match.
 - **A scanner that only reports is a defect, fixed at once.** Never add `|| true`, `continue-on-error`, `--exit-zero` or a "reports only" step, and never leave one in place. Until December 2026 the web app's npm audit only reported, and a critical advisory in plotly.js, a library shipped to every user, sat unread with an ordinary fix available.
 - **Fix findings with real upgrades.** No npm `overrides` or `resolutions`, no `--force`, no audit exceptions or ignore-lists. If no fixed version exists upstream, stop and tell the user which advisory and package chain it is.
 - **Read the scan before describing it.** Run the scanner and read each finding's package chain and fixed version before saying it "comes from" a package, "has no fix" or "is build-time only". Use `npm audit --package-lock-only --json` and `pip-audit -r requirements.txt` (never `npm install` on the host).
@@ -291,4 +308,4 @@ Before submitting, verify: no hardcoded secrets, input validation in place, no d
 - The charts use `src/components/charts/Plot.tsx`, a plotly.js bundle with only the chart types the app draws; register a new type there. The full bundle's map charts call `eval`, which the CSP blocks.
 - nginx proxies `/mcp/*` and `/a2a/*` with 300s timeouts and disabled buffering — required for streaming connections.
 - The web pages have a strict Content-Security-Policy (`UI_CSP_POLICY`, filled in by `ui/frontend/render-nginx-conf.sh`): scripts and workers from the site only, plus Google Analytics. Never load a script, font or style from a CDN; bundle it (fonts come from `@fontsource`), or serve it from the site as `ui/frontend/scripts/copy-pdfjs.js` does for PDF.js (`/pdfjs/<version>/`, copied into `build/` by `postbuild` and served from `node_modules` by the development server, `scripts/dev-server.js`; `useWasm: false`). Don't copy vendor files into `public/` or `src/`: the code-metrics hook scans them and lizard crashes on minified PDF.js. A deployment that needs an outside asset sets `UI_CSP_POLICY`.
-- Qdrant runs on the host in production (systemd), not in Docker — connection is via `host.docker.internal:6333`.
+- Every service runs Evidence Lab's own build from `docker/<name>/`, never an upstream image by name (`tests/unit/test_service_images.py`). Qdrant can't skip a minor version when it opens its data: move it one minor version per release, with an upgrade note.

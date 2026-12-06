@@ -178,7 +178,8 @@ resource "google_compute_instance" "qdrant" {
   # disk, so a new qdrant_image applies to new machines only. To move an
   # existing machine to it: gcloud compute ssh into it, docker pull <image>,
   # then docker rm -f qdrant and the docker run line above with the new image.
-  # Its storage folder keeps the index.
+  # Its storage folder keeps the index. A new Qdrant key
+  # needs the same step, with the new key.
   lifecycle {
     ignore_changes = [metadata_startup_script]
   }
