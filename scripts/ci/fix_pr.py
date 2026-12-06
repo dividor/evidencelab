@@ -204,6 +204,10 @@ def open_fix_pr(kind: str, env: dict[str, str], run: Runner = subprocess.run) ->
         ],
         run,
     )
+    # The checkout keeps no token (persist-credentials: false), so the model
+    # step before this one could not push. Git gets GH_TOKEN only now, through
+    # the GitHub CLI's credential helper.
+    run_cmd(["gh", "auth", "setup-git"], run)
     run_cmd(["git", "push", "origin", branch], run)
     body = fix_body(kind, verdict, pr, env["RUN_URL"])
     command = ["gh", "pr", "create", "--repo", repo, "--base", head, "--head", branch]

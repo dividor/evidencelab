@@ -242,7 +242,7 @@ pipeline/download.py
 ./tmp
 
 # Integration repositories (checked out separately, kept private)
-integration/evidencelab-ai-integration/
+pipeline/integration/evidencelab-ai-integration/
 pipeline/integration/wfp-evaluation-ai/
 
 # Debug artifacts
