@@ -73,6 +73,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Development and CI
 
+- SECURITY.md says what happens when a new advisory is published (who is told, what stops passing, and that a running server is updated only by a new deploy) and lists what the scans don't cover. `docker/README.qdrant.md` and `docker/README.embedding.md` are the Docker Hub overviews of the two service images.
 - Dependabot's auto-merge works again. GitHub began blocking `pull_request_target` on public repositories by default, and from 3 December every run failed to start. The workflow now runs on `pull_request`, as GitHub's Dependabot guide shows, and acts only on Dependabot's own pull requests. A guard test fails if any workflow uses `pull_request_target` again (#833).
 - CI also runs the security scans on `main` on a schedule, every day at 05:00 UTC, so new advisories show up even when nothing merges (#661, #830).
 - The web image installs Alpine's fixed openssl and BusyBox packages before its base image has them (#769, #773). Demo E2E's Azure job is reliable again (#771).
