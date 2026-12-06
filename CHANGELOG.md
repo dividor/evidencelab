@@ -104,6 +104,7 @@ Evidence Lab 1.7.0 is mostly about security. Every service it runs is now built 
 - The Mailpit image's build check no longer asks GitHub for Mailpit's latest version. GitHub's rate limit refused it on 6 December, which failed the first daily scan of the six service images (#838).
 - The embedding server is Evidence Lab's own small server in place of Infinity, which can't run on the library versions that fix its advisories. It answers the same requests with the same vectors and takes the same settings, so deployments run it unchanged. (#832)
 - The production compose file runs Qdrant in Docker, so it is scanned and updated like everything else. Postgres and the embedding server listen only on the server's own address. Qdrant's web dashboard is removed. `docker-compose.prod.override.yml` and the Caddyfile's unused `/db/` route are removed. (#832)
+- The UI layout test names the control a too-small button is too close to, with its size and the distance between them. Before, a failure said only "too close to others" (#841).
 
 ### Upgrade Notes
 

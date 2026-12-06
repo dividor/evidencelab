@@ -179,15 +179,21 @@ MEASURE_JS = """
     // WCAG 2.5.8's spacing exception: a 24 px circle centred on the target
     // touches no other target, nor another small target's circle.
     const c = centre(target.box);
-    const crowded = targets.some((other) => other !== target && (
+    const crowding = targets.filter((other) => other !== target && (
       undersized.includes(other)
         ? Math.hypot(c[0] - centre(other.box)[0], c[1] - centre(other.box)[1]) < minTarget
         : distanceToBox(c, other.box) < minTarget / 2));
-    if (crowded) {
+    if (crowding.length) {
+      // Name what it is too close to, so a failure says what to move.
+      const near = crowding[0];
       smallTargets.push({
         element: describe(target.el),
         size: Math.round(target.box.width) + '×' + Math.round(target.box.height),
         text: label(target.el),
+        near: describe(near.el) + ' "' + label(near.el) + '" '
+          + Math.round(near.box.width) + '×' + Math.round(near.box.height)
+          + ' px, ' + Math.round(Math.hypot(c[0] - centre(near.box)[0], c[1] - centre(near.box)[1]))
+          + ' px centre to centre',
       });
     }
   }
@@ -326,7 +332,7 @@ def layout_problems(page: Any) -> list[str]:
     ]
     problems += [
         f"control {t['size']} px (under {MIN_TARGET_PX}, too close to others): "
-        f"{t['element']} \"{t['text']}\""
+        f"{t['element']} \"{t['text']}\", near {t['near']}"
         for t in measured["smallTargets"]
     ]
     problems += [
