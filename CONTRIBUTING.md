@@ -218,6 +218,8 @@ The GitHub Actions CI pipeline includes dedicated security jobs:
 - **Hadolint**: Dockerfile linting for all Dockerfiles
 - **Gitleaks**: Repository-wide secret scanning
 - **Trivy**: Container image vulnerability scanning, for the API and web images and the six service images in `docker/`
+- **CodeQL**: GitHub's code analysis of the Python code, the JavaScript and TypeScript code and the workflows. It follows data from where it enters to where it is used, across functions and files
+- **zizmor**: Security checks of the GitHub Actions workflows themselves
 
 Which of these fail the build today, and how the actions and scanners are pinned, is in [SECURITY.md](SECURITY.md#which-checks-block-a-merge). A new action goes in pinned to a full commit, with its version in a comment.
 
@@ -455,7 +457,8 @@ The CI workflow is `.github/workflows/ci.yml`. What runs depends on why it runs.
 quick checks, in about ten minutes. Each one blocks the merge when it fails:
 
 - **code-quality**: the pre-commit hooks (formatting, linting, type checks, code complexity, Bandit, Gitleaks, Hadolint, detect-secrets).
-- **security-scan**: dependency audits (pip-audit of every requirements file, npm audit of the web app and the Heatmapper app, failing on high and critical), Bandit, Hadolint and Gitleaks.
+- **security-scan**: dependency audits (pip-audit of every requirements file, npm audit of the web app and the Heatmapper app, failing on high and critical), Bandit, Hadolint, Gitleaks, and zizmor on the workflows, which fails on any finding.
+- **codeql** (python, javascript-typescript, actions): GitHub's code analysis. A finding scored 7.0 or more (high or critical) fails it, and every finding is listed in the job's log.
 - **container-scan**: Trivy on the production web image, always. Trivy on the API image only when the pull request changes what goes into it (the Dockerfile, the requirements files, the Heatmapper app's packages or `ci.yml`), because building and scanning it takes about 13 minutes.
 - **service-images** (caddy, embedding, mailpit, postgres, qdrant, redis): Hadolint on each service image's Dockerfile, always. Each image is built and scanned with Trivy only when the pull request changes its folder in `docker/` or `ci.yml`.
 - **tests**: the Python unit tests (`pytest tests/unit/`).
@@ -476,7 +479,7 @@ big tests are:
 - **Demo E2E** (`.github/workflows/demo-e2e.yml`): the demo set up and run end to end with two model providers, about 30 minutes. You can also start it by hand (Actions → Demo E2E → Run workflow).
 
 **Every day at 05:00 UTC**, and by hand from Actions → CI → Run workflow,
-code-quality, security-scan, the full container-scan and service-images run on `main`. A new
+code-quality, security-scan, codeql, the full container-scan and service-images run on `main`. A new
 advisory against code that hasn't changed fails the run and opens an issue
 assigned to the repository's owner. The next passing scan closes it.
 
@@ -484,6 +487,28 @@ The integration tests and Demo E2E need API keys, set as GitHub Actions
 secrets (`HUGGINGFACE_API_KEY`, `AZURE_FOUNDRY_KEY` and others). Pull requests
 don't run them, so pull requests from forks and from Dependabot need no
 secrets.
+
+Jobs that read a secret run in the `ENV1` environment, so the secrets they
+need belong there, not at repository level.
+
+**Changing a workflow.** zizmor checks every file in `.github/` and fails on
+any finding. Run it before you push:
+
+```bash
+GH_TOKEN=$(gh auth token) uvx zizmor@1.33.1 --persona auditor .github/
+```
+
+What it most often finds, and the fix:
+
+- A checkout that keeps the GitHub token: add `persist-credentials: false`.
+- A cache: don't add one. Packages are downloaded fresh in every run, so a pull request can't plant something a release then uses.
+- A permission without a reason: add a comment saying what the job uses it for. A workflow grants nothing (`permissions: {}`), and each job asks for what it needs.
+- A secret read outside an environment: add `environment: ENV1` to the job.
+- `${{ ... }}` inside a `run:` script: pass the value through `env:` and use the variable.
+- A job without a name: add `name:` with the check's current name, since required checks are matched by name.
+
+zizmor can't be told to ignore a finding here: `tests/unit/test_ci_scanners_block.py`
+fails on a `zizmor.yml` file or an ignore comment.
 
 **Publish images** (`.github/workflows/publish-images.yml`) builds the Python
 image on every PR without publishing it, publishes it on every merge to
