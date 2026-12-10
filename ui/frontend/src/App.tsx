@@ -27,7 +27,7 @@ import {
   DrilldownNode,
 } from './types/api';
 import { useDrilldownTree, AiSummarySnapshot } from './hooks/useDrilldownTree';
-import { requestTranslation, translationErrorMessage } from './utils/translation';
+import { requestTranslation, translateParts, translationErrorMessage } from './utils/translation';
 import { Documents } from './components/Documents';
 import { Stats } from './components/Stats';
 import { Pipeline, Processing } from './components/Pipeline';
@@ -164,17 +164,6 @@ const buildChunkTextForTranslation = (result: SearchResult): string => {
       .join('\n\n');
   }
   return result.text;
-};
-
-const translateHeadings = async (
-  headings: string[],
-  targetLanguage: string,
-  sourceLanguage?: string
-): Promise<string | undefined> => {
-  if (!headings.length) {
-    return undefined;
-  }
-  return requestTranslation(headings.join(' > '), targetLanguage, sourceLanguage);
 };
 
 const updateResultsForChunk = (
@@ -2610,13 +2599,15 @@ function App() {
 
     try {
       const textToTranslate = buildChunkTextForTranslation(result);
-      const [translatedTitle, translatedText, translatedQuery, translatedHeadings] =
-        await Promise.all([
-          requestTranslation(result.title, newLang, originalLanguage),
-          requestTranslation(textToTranslate, newLang, originalLanguage),
-          query.trim() ? requestTranslation(query, newLang) : Promise.resolve(null),
-          translateHeadings(result.headings ?? [], newLang, originalLanguage)
-        ]);
+      const [translated, translatedQuery] = await Promise.all([
+        translateParts(
+          { title: result.title, text: textToTranslate, headings: result.headings ?? [] },
+          newLang,
+          originalLanguage
+        ),
+        query.trim() ? requestTranslation(query, newLang) : Promise.resolve(null)
+      ]);
+      const translatedText = translated.text;
 
       const translatedSemanticMatches = await computeTranslatedSemanticMatches({
         translatedText,
@@ -2629,9 +2620,9 @@ function App() {
         setResults,
         result,
         newLang,
-        translatedTitle,
+        translated.title,
         translatedText,
-        translatedHeadings,
+        translated.headings,
         translatedSemanticMatches
       );
     } catch (error) {
