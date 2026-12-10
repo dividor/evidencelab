@@ -14,4 +14,4 @@ pandas==3.1.2
 openpyxl==3.1.5
 psycopg2-binary==2.9.13
 # LLM judge (Azure Foundry / OpenAI-compatible chat completions).
-openai==3.62.2
+openai==3.63.0
