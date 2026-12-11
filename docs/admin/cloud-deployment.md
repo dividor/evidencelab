@@ -371,7 +371,7 @@ It lists the export's tables and row counts, its extensions, and the roles its o
 deploy/aws/scripts/restore-data.sh restore postgres-evidencelab.sql.gz reports-data.tar.gz reports
 ```
 
-The restore task unpacks the archive onto the file share (links the old machine wrote as its own absolute paths into the folder, such as the parsed folders' links to their original files, are made to point at the same files here; any other absolute link stops the restore), loads the export into a new database in one transaction that stops at the first error, and only then swaps it in. The previous database is kept, renamed `evidencelab_before_<time>` and closed to connections, so nothing is lost if the load fails. The script then runs the migrations, empties the data source's search index and marks its documents for indexing.
+The restore task unpacks the archive onto the file share (links the old machine wrote as its own absolute paths into the folder, such as the parsed folders' links to their original files, are made to point at the same files here; any other absolute link stops the restore), loads the export into a new database in one transaction that stops at the first error, and only then swaps it in. If the load fails, the running database is left as it was. Once the new database is in, the one it replaced is dropped. No copy of it is kept, so back the deployment up first if you may need its data again. The script then runs the migrations, empties the data source's search index and marks its documents for indexing.
 
 4. Rebuild the search index, a few documents first:
 
@@ -434,7 +434,7 @@ To bring in a dump you have downloaded instead, upload its folder to `s3://<buck
 deploy/aws/scripts/restore-data.sh load-dump dumps/<time>/manifest.json
 ```
 
-The restore task checks every file against the manifest again, and then loads the Postgres export and the folder archive, as `restore` does (the previous database is kept, renamed and closed to connections). The migrations run next. Last, Qdrant replaces each of the data source's collections with its snapshot: it downloads the snapshot through a link that lasts an hour, checks its SHA-256 before loading it, and the task prints each collection's point count. A dump made by another minor version of Qdrant is refused before anything in Qdrant changes.
+The restore task checks every file against the manifest again, and then loads the Postgres export and the folder archive, as `restore` does: the database it replaces is dropped, and no copy is kept. The migrations run next. Last, Qdrant replaces each of the data source's collections with its snapshot: it downloads the snapshot through a link that lasts an hour, checks its SHA-256 before loading it, and the task prints each collection's point count. A dump made by another minor version of Qdrant is refused before anything in Qdrant changes.
 
 Users, groups and sign-in settings come with the database, as in any restore. A test site's dump gives the new site the test site's users and passwords.
 

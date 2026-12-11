@@ -20,8 +20,8 @@
 #
 # restore, after you confirm:
 #   1. unpacks the archive into the file share, then loads the export into a
-#      new database and swaps it in for the running one, which is kept,
-#      renamed, closed to connections (restore task,
+#      new database, swaps it in for the running one and drops the one it
+#      replaced; no copy of the old database is kept (restore task,
 #      scripts/sync/db/restore_from_s3.py);
 #   2. runs the database migrations (migrate task);
 #   3. empties the data source's search index and marks its documents for
@@ -140,7 +140,7 @@ if [ "$1" = load-dump ]; then
     if [ "${3:-}" != --yes ]; then
         echo "This replaces the deployment's database '$database', the data source's folder"
         echo "on the file share and its search index with the dump s3://$bucket/$manifest."
-        echo "The current database is kept, renamed and closed to connections."
+        echo "The current database is dropped once the new one is in: no copy of it is kept."
         confirm
     fi
     echo "==> 1/4 Checking every file against the manifest (restore task)"
@@ -161,7 +161,8 @@ data_source="$4"
 if [ "${5:-}" != --yes ]; then
     echo "This replaces the deployment's database '$database' with s3://$bucket/$postgres_key,"
     echo "unpacks s3://$bucket/$data_key into the file share, and empties the search index"
-    echo "of '$data_source'. The current database is kept, renamed and closed to connections."
+    echo "of '$data_source'. The current database is dropped once the new one is in: no copy"
+    echo "of it is kept."
     confirm
 fi
 

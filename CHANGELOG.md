@@ -12,8 +12,13 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - Reading footnote numbers during document processing no longer slows down sharply on text that starts with many `[^`. A crafted document could stall a pipeline worker for minutes (#842).
 - zizmor checks the GitHub workflows on every pull request, release and daily scan, and any finding fails the build. To pass it, no checkout keeps the GitHub token, nothing is cached between runs, every permission is documented, and only jobs in the `ENV1` environment read secrets. Dependabot waits 7 days after a release before it proposes a version update; security updates are not delayed (#842).
 
+### AWS deployment
+
+- `restore-data.sh restore` and `load-dump` drop the database they replace once the new one is in. They used to keep it, renamed `evidencelab_before_<time>`, which took space on the database server and was never used again. Back the deployment up first if you may need the old data.
+
 ### Upgrade Notes
 
+- **AWS deployments:** a restore or load no longer keeps the database it replaces. Databases named `evidencelab_before_<time>` that earlier restores left behind stay until you drop them.
 - **Repository maintainers:** move the repository secrets the CI jobs read (`API_SECRET_KEY`, `AUTH_SECRET_KEY`, `KEY_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `AZURE_FOUNDRY_KEY`, `HUGGINGFACE_API_KEY`, `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`) into the `ENV1` environment, then delete the repository-level copies. Until then the jobs still read them, but any job can.
 
 ## [1.7.0] - 2026-12-06
