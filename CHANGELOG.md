@@ -14,7 +14,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### AWS deployment
 
-- `restore-data.sh restore` and `load-dump` drop the database they replace once the new one is in. They used to keep it, renamed `evidencelab_before_<time>`, which took space on the database server and was never used again. Back the deployment up first if you may need the old data.
+- `restore-data.sh restore` and `load-dump` drop the database they replace once the new one is in. They used to keep it, renamed `evidencelab_before_<time>`, which took space on the database server and was never used again. Back the deployment up first if you may need the old data (#857).
 
 ### Upgrade Notes
 
