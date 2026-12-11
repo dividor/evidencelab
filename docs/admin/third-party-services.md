@@ -4,7 +4,7 @@ Evidence Lab's core runs entirely on open-source components: FastAPI, React, Pos
 
 | Feature | Default | Switch | Open alternatives |
 |---------|---------|--------|-------------------|
-| Translation of results and summaries | Google Translate (free endpoint, no key) | `TRANSLATION_PROVIDER` | LibreTranslate (self-hosted), the deployment's own LLM, or off |
+| Translation of results, summaries and citation cards | Google Translate (free endpoint, no key) | `TRANSLATION_PROVIDER` | LibreTranslate (self-hosted), the deployment's own LLM, or off |
 | LLM tracing | Off | `TRACING_PROVIDER` | OpenTelemetry (any collector), self-hosted LangSmith, or off |
 | Web analytics | Off | `REACT_APP_GA_MEASUREMENT_ID` (unset = off) | Off, or another provider via the analytics module |
 
@@ -12,7 +12,7 @@ The LLM and embedding models themselves are chosen in `config.json` and can be c
 
 ## Translation
 
-Search results, AI summaries and document text can be translated into the reader's language on request. The provider that performs the translation is selected with `TRANSLATION_PROVIDER` in `.env`:
+Search results, AI summaries, citation cards in the Research Assistant and Brief, and document text can be translated into the reader's language on request. The provider that performs the translation is selected with `TRANSLATION_PROVIDER` in `.env`:
 
 | Value | What it does | Extra settings |
 |-------|--------------|----------------|

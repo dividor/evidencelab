@@ -8,7 +8,14 @@ import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { SourceReference } from '../../types/api';
+import { LanguageSelector } from '../LanguageSelector';
+import { TranslationErrorNotice } from '../TranslationErrorNotice';
 import { CitationExcerpt } from './CitationExcerpt';
+import {
+  CitationTranslationContext,
+  ORIGINAL_LANGUAGE,
+  useCitationTranslations,
+} from './useCitationTranslations';
 
 const CITATION_REGEX = /\[(\d+(?:,\s*\d+)*)\]/g;
 // A citation the API could not match to a source is written `[?n]` (n = the
@@ -162,6 +169,12 @@ const InlineCitation: React.FC<{
   const cardRef = useRef<HTMLDivElement>(null);
   // Whether this card's on-screen placement has been settled for this open.
   const placedRef = useRef(false);
+  // The language list opens outside the card (the browser draws it), so the
+  // pointer "leaves" the card while the reader is choosing. From opening the
+  // list until the pointer is back on the card, leaving does not close it.
+  const pickerHeld = useRef(false);
+  const pickedSinceHeld = useRef(false);
+  const translations = React.useContext(CitationTranslationContext);
 
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -193,13 +206,62 @@ const InlineCitation: React.FC<{
     placedRef.current = false;
     setCard({ top: r.bottom + 6, left: Math.min(r.left, window.innerWidth - CARD_W - 12) });
   };
-  const scheduleHide = () => {
-    hideTimer.current = setTimeout(() => {
-      setCard(null);
-      setExpanded(false);
-      placedRef.current = false;
-    }, 120);
+  const hide = () => {
+    setCard(null);
+    setExpanded(false);
+    placedRef.current = false;
+    pickerHeld.current = false;
   };
+  const scheduleHide = () => {
+    if (pickerHeld.current) return;
+    hideTimer.current = setTimeout(hide, 120);
+  };
+  const holdForPicker = () => {
+    pickerHeld.current = true;
+    pickedSinceHeld.current = false;
+  };
+  // The pointer is on the card again, so leaving it closes the card as usual.
+  // Movement on the dropdown itself before a choice is the reader opening it.
+  const releasePickerHold = (event: React.MouseEvent) => {
+    if (!pickerHeld.current) return;
+    const onPicker = (event.target as Element).closest?.('select');
+    if (onPicker && !pickedSinceHeld.current) return;
+    pickerHeld.current = false;
+  };
+
+  const translationKey = shown
+    ? shown.source.chunkId || `${shown.source.docId}:${shown.source.page ?? ''}:${num}`
+    : '';
+  const translation = translations?.byKey.get(translationKey);
+  const translated = translation?.body !== undefined;
+  const changeLanguage = (newLang: string) => {
+    if (!shown || !translations) return;
+    pickedSinceHeld.current = true;
+    void translations.changeLanguage(
+      translationKey,
+      {
+        title: shown.source.title || '',
+        text: excerptBody,
+        headings: breadcrumb ? [breadcrumb] : [],
+      },
+      newLang,
+    );
+  };
+  const shownBody = translated ? translation?.body || '' : excerptBody;
+
+  // While the language list holds the card open, a press anywhere else is the
+  // reader moving on.
+  useEffect(() => {
+    if (!card) return undefined;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!pickerHeld.current) return;
+      const target = event.target as Node;
+      if (cardRef.current?.contains(target) || ref.current?.contains(target)) return;
+      hide();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [card]);
 
   // Is there more text than the collapsed height shows? Measured after the
   // card renders, so "Show more" only appears when it would do something.
@@ -207,7 +269,7 @@ const InlineCitation: React.FC<{
     const el = bodyRef.current;
     if (!card || !el) return;
     setClipped(el.scrollHeight > el.clientHeight + 4);
-  }, [card, excerptBody, expanded]);
+  }, [card, shownBody, expanded]);
 
   // Highlight enrichment re-renders these badges constantly. If the pointer is
   // already resting on one, no pointer event fires for the new node, so the
@@ -262,12 +324,28 @@ const InlineCitation: React.FC<{
             className="citation-hover-card"
             style={{ top: card.top, left: card.left }}
             onMouseEnter={show}
+            onMouseMove={releasePickerHold}
             onMouseLeave={scheduleHide}
           >
-            <div className="citation-hover-title">{shown.source.title || `Source ${num}`}</div>
-            {typeof shown.source.page === 'number' && (
-              <div className="citation-hover-meta">Page {shown.source.page}</div>
-            )}
+            <div className="citation-hover-title">
+              {(translated && translation?.title) || shown.source.title || `Source ${num}`}
+            </div>
+            <div className="citation-hover-meta-row">
+              {typeof shown.source.page === 'number' && (
+                <div className="citation-hover-meta">Page {shown.source.page}</div>
+              )}
+              {shown.source.text && translations && (
+                <LanguageSelector
+                  value={translation?.language || ORIGINAL_LANGUAGE}
+                  isTranslating={Boolean(translation?.isTranslating)}
+                  translatingLang={translation?.language}
+                  onChange={changeLanguage}
+                  onOpen={holdForPicker}
+                  style={{ marginLeft: 'auto', flexShrink: 0 }}
+                />
+              )}
+            </div>
+            <TranslationErrorNotice message={translation?.error} />
             {shown.source.text && (
               <div
                 ref={bodyRef}
@@ -275,14 +353,24 @@ const InlineCitation: React.FC<{
                   expanded ? ' citation-hover-excerpt-open' : ''
                 }`}
               >
-                {breadcrumb && <div className="citation-hover-section">{breadcrumb}</div>}
-                {!shown.matches?.length && highlighting && (
+                {breadcrumb && (
+                  <div className="citation-hover-section">
+                    {(translated && translation?.section) || breadcrumb}
+                  </div>
+                )}
+                {!translated && !shown.matches?.length && highlighting && (
                   <div className="citation-hover-pending">
                     <span className="brief-spinner citation-hover-spinner" />
                     Highlighting relevant text …
                   </div>
                 )}
-                <CitationExcerpt text={excerptBody} claim={claim} matches={shown.matches} />
+                {/* The highlighted spans were found in the original text, so a
+                    translation is shown without them. */}
+                <CitationExcerpt
+                  text={shownBody}
+                  claim={claim}
+                  matches={translated ? undefined : shown.matches}
+                />
               </div>
             )}
             {shown.source.text && (clipped || expanded) && (
@@ -414,10 +502,14 @@ export const CitedMarkdown: React.FC<{
     [sourceByIndex, onSourceClick, onRequestHighlight],
   );
 
+  const translations = useCitationTranslations();
+
   return (
-    <UnmatchedClick.Provider value={onUnmatchedClick}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
-    </UnmatchedClick.Provider>
+    <CitationTranslationContext.Provider value={translations}>
+      <UnmatchedClick.Provider value={onUnmatchedClick}>
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
+      </UnmatchedClick.Provider>
+    </CitationTranslationContext.Provider>
   );
 };
 
