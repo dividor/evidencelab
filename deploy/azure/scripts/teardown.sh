@@ -30,6 +30,19 @@ if [ -f "$here/.demo/config.json" ]; then
     destroy_vars=(-var "config_json_path=.demo/config.json")
 fi
 
+# Azure Backup puts a delete lock, AzureBackupProtectionLock, on the storage
+# account whose file share it backs up (backups_enabled). Terraform did not
+# make it, so it would stop the destroy. Only that lock is removed: the
+# deletion_protection lock is Terraform's and stops the destroy on purpose.
+# If the destroy is then cancelled, the share is still backed up; only the
+# lock is gone.
+backup_locks="$(az lock list --subscription "$subscription" --resource-group "$group" \
+    --query "[?name=='AzureBackupProtectionLock'].id" --output tsv)"
+for lock in $backup_locks; do
+    echo "Removing Azure Backup's lock: $lock"
+    az lock delete --ids "$lock"
+done
+
 $tf -chdir="$here" destroy -input=false ${auto_approve[@]+"${auto_approve[@]}"} \
     ${destroy_vars[@]+"${destroy_vars[@]}"}
 

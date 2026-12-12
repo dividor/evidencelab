@@ -45,6 +45,23 @@ resource "azurerm_postgresql_flexible_server_configuration" "extensions" {
   value     = "VECTOR,PG_TRGM"
 }
 
+# Close connections whose client has gone, end sessions left idle inside a
+# transaction, refuse connections without TLS, and log who connects.
+resource "azurerm_postgresql_flexible_server_configuration" "settings" {
+  for_each = {
+    tcp_keepalives_idle                 = "60"
+    tcp_keepalives_interval             = "10"
+    tcp_keepalives_count                = "6"
+    idle_in_transaction_session_timeout = tostring(var.db_idle_in_transaction_timeout_minutes * 60000)
+    require_secure_transport            = "on"
+    log_connections                     = "on"
+    log_disconnections                  = "on"
+  }
+  name      = each.key
+  server_id = azurerm_postgresql_flexible_server.main.id
+  value     = each.value
+}
+
 resource "azurerm_postgresql_flexible_server_database" "main" {
   name      = "evidencelab"
   server_id = azurerm_postgresql_flexible_server.main.id
@@ -99,8 +116,22 @@ resource "azurerm_storage_account" "data" {
   account_tier                    = "Standard"
   account_replication_type        = "LRS"
   min_tls_version                 = "TLS1_2"
+  https_traffic_only_enabled      = true
   allow_nested_items_to_be_public = false
-  tags                            = local.tags
+  # Container Apps mounts the share with the account key.
+  shared_access_key_enabled = true
+  large_file_share_enabled  = var.data_share_size_gb > 5120
+  tags                      = local.tags
+
+  # A deleted file share can be recovered for 7 days, or 14 with backups:
+  # Azure Backup set the share to 14 days when backup was switched on (seen on
+  # a test deployment in December 2026), and each deploy setting it back to 7
+  # would undo that.
+  share_properties {
+    retention_policy {
+      days = var.backups_enabled ? 14 : 7
+    }
+  }
 
   network_rules {
     default_action             = "Deny"
@@ -112,7 +143,7 @@ resource "azurerm_storage_account" "data" {
 resource "azurerm_storage_share" "data" {
   name               = "data"
   storage_account_id = azurerm_storage_account.data.id
-  quota              = 100
+  quota              = var.data_share_size_gb
 }
 
 # Qdrant needs block storage, which Container Apps does not offer, so it runs
@@ -151,14 +182,25 @@ resource "azurerm_network_interface" "qdrant" {
 }
 
 resource "azurerm_linux_virtual_machine" "qdrant" {
-  count                 = local.qdrant_on_vm ? 1 : 0
-  name                  = "${var.name}-qdrant"
-  resource_group_name   = azurerm_resource_group.main.name
-  location              = azurerm_resource_group.main.location
-  size                  = var.qdrant_vm_size
-  admin_username        = "evidencelab"
-  network_interface_ids = [azurerm_network_interface.qdrant[0].id]
-  tags                  = local.tags
+  count                           = local.qdrant_on_vm ? 1 : 0
+  name                            = "${var.name}-qdrant"
+  resource_group_name             = azurerm_resource_group.main.name
+  location                        = azurerm_resource_group.main.location
+  size                            = var.qdrant_vm_size
+  disk_controller_type            = var.qdrant_disk_controller_type
+  admin_username                  = "evidencelab"
+  disable_password_authentication = true
+  network_interface_ids           = [azurerm_network_interface.qdrant[0].id]
+  # Trusted Launch: the machine only boots signed software, and keeps a
+  # virtual TPM.
+  secure_boot_enabled = true
+  vtpm_enabled        = true
+  tags                = local.tags
+
+  # Reads Qdrant's key from Key Vault; nothing else.
+  identity {
+    type = "SystemAssigned"
+  }
 
   admin_ssh_key {
     username   = "evidencelab"
@@ -167,7 +209,7 @@ resource "azurerm_linux_virtual_machine" "qdrant" {
 
   os_disk {
     caching              = "ReadWrite"
-    storage_account_type = "StandardSSD_LRS"
+    storage_account_type = var.qdrant_disk_type
     disk_size_gb         = var.qdrant_disk_gb
   }
 
@@ -178,33 +220,37 @@ resource "azurerm_linux_virtual_machine" "qdrant" {
     version   = "latest"
   }
 
-  # Docker runs Qdrant with its storage on the machine's disk, restarting it
-  # with the machine. The script runs only when the machine is created.
-  custom_data = base64encode(<<-EOT
-    #!/bin/bash
-    set -euo pipefail
-    apt-get update
-    apt-get install -y docker.io
-    systemctl enable --now docker
-    mkdir -p /var/lib/qdrant/storage
-    docker run -d --name qdrant --restart always -p 6333:6333 \
-      -v /var/lib/qdrant/storage:/qdrant/storage \
-      -e QDRANT__SERVICE__API_KEY='${random_password.qdrant_api_key.result}' \
-      ${local.qdrant_image}
-  EOT
-  )
+  boot_diagnostics {}
 
-  # Changing custom_data would replace the machine and delete the index on its
-  # disk, so a new qdrant_image applies to new machines only. To move an
-  # existing machine to it, run on the machine (Azure portal, Run command):
-  # docker pull <image>, then docker rm -f qdrant and the docker run line above
-  # with the new image. Its storage folder keeps the index. A new Qdrant key
-  # needs the same step, with the new key.
   lifecycle {
-    ignore_changes = [custom_data]
+    # A new Ubuntu image must not replace the machine: the index is on its
+    # disk. Ubuntu updates itself in place. Machines made by earlier versions
+    # of this template carry a start-up script (custom_data); the run command
+    # below takes over from it without replacing the machine.
+    ignore_changes = [source_image_reference, custom_data]
   }
 
   depends_on = [azurerm_subnet_nat_gateway_association.this]
+}
+
+# Installs Docker and a service that starts Qdrant at every boot, reading its
+# key from Key Vault (qdrant-start.sh.tftpl). Runs again when the script or
+# qdrant_image changes, restarting Qdrant with its index kept on the disk.
+resource "azurerm_virtual_machine_run_command" "qdrant" {
+  count              = local.qdrant_on_vm ? 1 : 0
+  name               = "start-qdrant"
+  location           = azurerm_resource_group.main.location
+  virtual_machine_id = azurerm_linux_virtual_machine.qdrant[0].id
+  tags               = local.tags
+
+  source {
+    script = templatefile("${path.module}/qdrant-start.sh.tftpl", {
+      image      = local.qdrant_image
+      secret_url = "${azurerm_key_vault.main.vault_uri}secrets/${azurerm_key_vault_secret.this["QDRANT_API_KEY"].name}"
+    })
+  }
+
+  depends_on = [azurerm_role_assignment.qdrant_key_reader, time_sleep.key_vault_roles]
 }
 
 # The keys the api signs and encrypts with. They live in Terraform's state
@@ -231,8 +277,10 @@ resource "azurerm_container_registry" "main" {
   resource_group_name = azurerm_resource_group.main.name
   location            = azurerm_resource_group.main.location
   sku                 = "Basic"
-  admin_enabled       = false
-  tags                = local.tags
+  # Images are pushed with Entra ID (az acr login) and pulled with the apps'
+  # managed identity; there is no registry password.
+  admin_enabled = false
+  tags          = local.tags
 }
 
 resource "azurerm_user_assigned_identity" "apps" {
@@ -250,20 +298,66 @@ resource "azurerm_role_assignment" "registry_pull" {
 
 # The models in config.json's "Azure Foundry" set, in a Foundry resource of
 # the deployment's own. The containers call it with its key.
+#
+# The models only answer inside the deployment's network, through a private
+# endpoint, so their key is no use anywhere else. Terraform still manages
+# them, through Azure's management API.
 resource "azurerm_cognitive_account" "models" {
-  name                  = local.unique_name
-  resource_group_name   = azurerm_resource_group.main.name
-  location              = azurerm_resource_group.main.location
-  kind                  = "AIServices"
-  sku_name              = "S0"
-  custom_subdomain_name = local.unique_name
-  tags                  = local.tags
+  name                          = local.unique_name
+  resource_group_name           = azurerm_resource_group.main.name
+  location                      = azurerm_resource_group.main.location
+  kind                          = "AIServices"
+  sku_name                      = "S0"
+  custom_subdomain_name         = local.unique_name
+  public_network_access_enabled = false
+  local_auth_enabled            = true
+  tags                          = local.tags
+
+  network_acls {
+    default_action = "Deny"
+  }
+
+  lifecycle {
+    # The spending stops switch the key off (local_auth_enabled false), and a
+    # deploy must not switch it back on: scripts/start.sh does that.
+    ignore_changes = [local_auth_enabled]
+  }
 }
 
+resource "azurerm_private_endpoint" "models" {
+  name                = "${var.name}-models"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = azurerm_resource_group.main.location
+  subnet_id           = azurerm_subnet.data.id
+  tags                = local.tags
+
+  private_service_connection {
+    name                           = "models"
+    private_connection_resource_id = azurerm_cognitive_account.models.id
+    subresource_names              = ["account"]
+    is_manual_connection           = false
+  }
+
+  private_dns_zone_group {
+    name = "models"
+    private_dns_zone_ids = [
+      azurerm_private_dns_zone.this["openai"].id,
+      azurerm_private_dns_zone.this["services_ai"].id,
+      azurerm_private_dns_zone.this["cognitiveservice"].id,
+    ]
+  }
+}
+
+# Every model answers through the content filter model_content_filter names.
+# Azure's default, Microsoft.DefaultV2, blocks hate, sexual content, violence
+# and self-harm at medium severity in both the question and the answer, blocks
+# jailbreak attempts in the question, and blocks copyrighted text in the
+# answer. It flags copyrighted code without blocking it.
 resource "azurerm_cognitive_deployment" "this" {
   for_each             = var.model_deployments
   name                 = each.key
   cognitive_account_id = azurerm_cognitive_account.models.id
+  rai_policy_name      = var.model_content_filter
 
   model {
     format  = each.value.format

@@ -1,0 +1,76 @@
+#!/bin/bash
+# Sets up Qdrant on its virtual machine (data.tf). Terraform runs it once
+# through a run command, and again whenever it or the image changes; it also
+# installs itself as a service that runs at every boot.
+#
+# The key comes from Key Vault, read with the machine's own managed identity,
+# and goes to Docker through a file only root can read. It is fetched before
+# the running container is touched: if that fails, the old container keeps
+# running and this script stops with an error. Nothing here prints the key.
+set -euo pipefail
+
+script=/usr/local/sbin/qdrant-start.sh
+if [ "$(readlink -f "$0")" != "$script" ]; then
+    install -m 700 "$0" "$script"
+    cat >/etc/systemd/system/qdrant-start.service <<'UNIT'
+[Unit]
+Description=Start Qdrant with its key from Key Vault
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/qdrant-start.sh
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable qdrant-start.service
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+    apt-get update
+    apt-get install -y docker.io
+fi
+systemctl enable --now docker
+mkdir -p /var/lib/qdrant/storage
+
+# Just after the machine's identity is given access, the grant can take a few
+# minutes to arrive.
+read_key() {
+    local token
+    token="$(curl -fsS -H Metadata:true \
+        'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net' |
+        python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')"
+    curl -fsS -H "Authorization: Bearer $token" '${secret_url}?api-version=7.4' |
+        python3 -c 'import json, sys; print(json.load(sys.stdin)["value"])'
+}
+key=""
+for attempt in $(seq 1 30); do
+    if key="$(read_key)" && [ -n "$key" ]; then
+        break
+    fi
+    key=""
+    echo "Could not read Qdrant's key (attempt $attempt of 30); trying again in 10 seconds." >&2
+    sleep 10
+done
+if [ -z "$key" ]; then
+    echo "Could not read Qdrant's key from Key Vault. Qdrant was not (re)started." >&2
+    exit 1
+fi
+
+umask 077
+printf 'QDRANT__SERVICE__API_KEY=%s\n' "$key" >/var/lib/qdrant/env
+chmod 600 /var/lib/qdrant/env
+unset key
+
+docker pull '${image}'
+if docker container inspect qdrant >/dev/null 2>&1; then
+    docker rm -f qdrant
+fi
+docker run -d --name qdrant --restart always -p 6333:6333 \
+    -v /var/lib/qdrant/storage:/qdrant/storage \
+    --env-file /var/lib/qdrant/env \
+    '${image}'
+echo "Qdrant started from ${image}."
