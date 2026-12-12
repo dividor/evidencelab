@@ -33,6 +33,8 @@ from typing import Any, Dict, List, Set, Tuple
 # Add repo root to path
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 
+from psycopg2 import sql  # noqa: E402
+
 from pipeline.db import get_db  # noqa: E402
 
 logging.basicConfig(
@@ -257,6 +259,121 @@ def fix_qdrant_collection(
     return points_scanned, points_fixed
 
 
+def taxonomy_code_to_name(code_map: Dict[str, str]) -> Dict[str, str]:
+    """Code -> the name part of its tag ("sdg1 - SDG1 - No Poverty" -> "SDG1 - No Poverty")."""
+    code_to_name: Dict[str, str] = {}
+    for code, tag_value in code_map.items():
+        sep = tag_value.find(" - ")
+        code_to_name[code] = tag_value[sep + 3 :] if sep != -1 else tag_value
+    return code_to_name
+
+
+def taxonomy_fix_clauses(
+    code_to_name: Dict[str, str],
+) -> Tuple[sql.Composed, List[Any], sql.Composed, List[Any]]:
+    """The CASE branches and EXISTS test that correct each code's name.
+
+    Returns (case_sql, case_params, exists_sql, exists_params). Codes and names
+    are parameters; only fixed SQL text goes into the clauses.
+    """
+    case_clauses: List[sql.Composable] = []
+    exists_clauses: List[sql.Composable] = []
+    case_params: List[Any] = []
+    exists_params: List[Any] = []
+
+    for code, name in code_to_name.items():
+        case_clauses.append(
+            sql.SQL(
+                "WHEN elem->>'code' = %s "
+                "THEN jsonb_set(elem, '{name}', to_jsonb(%s::text))"
+            )
+        )
+        case_params.extend([code, name])
+        exists_clauses.append(sql.SQL("(elem->>'code' = %s AND elem->>'name' != %s)"))
+        exists_params.extend([code, name])
+
+    return (
+        sql.SQL(" ").join(case_clauses),
+        case_params,
+        sql.SQL(" OR ").join(exists_clauses),
+        exists_params,
+    )
+
+
+def taxonomy_rows_query(
+    table_name: str, tax_key: str
+) -> Tuple[sql.Composed, List[Any]]:
+    """Count the rows that have a non-empty list for one taxonomy."""
+    query = sql.SQL(
+        "SELECT COUNT(*) FROM {} "
+        "WHERE sys_taxonomies->%s IS NOT NULL "
+        "AND jsonb_array_length(sys_taxonomies->%s) > 0"
+    ).format(sql.Identifier(table_name))
+    return query, [tax_key, tax_key]
+
+
+def taxonomy_rows_to_fix_query(
+    table_name: str,
+    tax_key: str,
+    exists_sql: sql.Composable,
+    exists_params: List[Any],
+) -> Tuple[sql.Composed, List[Any]]:
+    """Count the rows with at least one wrongly named tag in one taxonomy."""
+    query = sql.SQL(
+        "SELECT COUNT(*) FROM {} "
+        "WHERE sys_taxonomies->%s IS NOT NULL "
+        "AND EXISTS ("
+        "  SELECT 1 FROM jsonb_array_elements("
+        "sys_taxonomies->%s) AS elem "
+        "  WHERE {}"
+        ")"
+    ).format(sql.Identifier(table_name), exists_sql)
+    return query, [tax_key, tax_key, *exists_params]
+
+
+def taxonomy_sample_query(
+    table_name: str,
+    tax_key: str,
+    exists_sql: sql.Composable,
+    exists_params: List[Any],
+) -> Tuple[sql.Composed, List[Any]]:
+    """Up to three wrongly named tags, to log before and after."""
+    query = sql.SQL(
+        "SELECT elem->>'code', elem->>'name' "
+        "FROM {}, "
+        "jsonb_array_elements(sys_taxonomies->%s) AS elem "
+        "WHERE {} LIMIT 3"
+    ).format(sql.Identifier(table_name), exists_sql)
+    return query, [tax_key, *exists_params]
+
+
+def taxonomy_update_query(
+    table_name: str,
+    tax_key: str,
+    clauses: Tuple[sql.Composed, List[Any], sql.Composed, List[Any]],
+) -> Tuple[sql.Composed, List[Any]]:
+    """One UPDATE that rebuilds the taxonomy list with corrected names."""
+    case_sql, case_params, exists_sql, exists_params = clauses
+    query = sql.SQL(
+        "UPDATE {} SET sys_taxonomies = jsonb_set("
+        "  sys_taxonomies,"
+        "  ARRAY[%s]::text[],"
+        "  (SELECT jsonb_agg("
+        "    CASE {} ELSE elem END"
+        "  ) FROM jsonb_array_elements("
+        "sys_taxonomies->%s) AS elem)"
+        ") "
+        "WHERE sys_taxonomies->%s IS NOT NULL "
+        "AND EXISTS ("
+        "  SELECT 1 FROM jsonb_array_elements("
+        "sys_taxonomies->%s) AS elem "
+        "  WHERE {}"
+        ")"
+    ).format(sql.Identifier(table_name), case_sql, exists_sql)
+    params = [tax_key, *case_params, tax_key, tax_key, tax_key, *exists_params]
+    return query, params
+
+
 def fix_postgres_table(
     db: Any,
     table_name: str,
@@ -278,53 +395,22 @@ def fix_postgres_table(
 
     for tag_field, code_map in mappings.items():
         tax_key = tag_field.removeprefix("tag_")
-
-        # Build code -> correct_name (just the name portion, not full tag string)
-        # e.g., "sdg1 - SDG1 - No Poverty" -> "SDG1 - No Poverty"
-        code_to_name: Dict[str, str] = {}
-        for code, tag_value in code_map.items():
-            sep = tag_value.find(" - ")
-            code_to_name[code] = tag_value[sep + 3 :] if sep != -1 else tag_value
-
-        # Build dynamic CASE and EXISTS clauses with %s placeholders
-        case_clauses: List[str] = []
-        exists_clauses: List[str] = []
-        case_params: List[Any] = []
-        exists_params: List[Any] = []
-
-        for code, name in code_to_name.items():
-            case_clauses.append(
-                "WHEN elem->>'code' = %s "
-                "THEN jsonb_set(elem, '{name}', to_jsonb(%s::text))"
-            )
-            case_params.extend([code, name])
-            exists_clauses.append("(elem->>'code' = %s AND elem->>'name' != %s)")
-            exists_params.extend([code, name])
-
-        case_sql = " ".join(case_clauses)
-        exists_sql = " OR ".join(exists_clauses)
+        code_to_name = taxonomy_code_to_name(code_map)
+        clauses = taxonomy_fix_clauses(code_to_name)
+        _, _, exists_sql, exists_params = clauses
 
         with db.pg._get_conn() as conn:
             with conn.cursor() as cur:
                 # Count rows with this taxonomy
-                cur.execute(
-                    f"SELECT COUNT(*) FROM {table_name} "
-                    f"WHERE sys_taxonomies->'{tax_key}' IS NOT NULL "
-                    f"AND jsonb_array_length(sys_taxonomies->'{tax_key}') > 0",
-                )
+                cur.execute(*taxonomy_rows_query(table_name, tax_key))
                 scanned = cur.fetchone()[0]
                 total_scanned += scanned
 
                 # Count rows needing fix
                 cur.execute(
-                    f"SELECT COUNT(*) FROM {table_name} "
-                    f"WHERE sys_taxonomies->'{tax_key}' IS NOT NULL "
-                    f"AND EXISTS ("
-                    f"  SELECT 1 FROM jsonb_array_elements("
-                    f"sys_taxonomies->'{tax_key}') AS elem "
-                    f"  WHERE {exists_sql}"
-                    f")",
-                    exists_params,
+                    *taxonomy_rows_to_fix_query(
+                        table_name, tax_key, exists_sql, exists_params
+                    )
                 )
                 to_fix = cur.fetchone()[0]
 
@@ -341,11 +427,9 @@ def fix_postgres_table(
 
                 # Log sample before/after
                 cur.execute(
-                    f"SELECT elem->>'code', elem->>'name' "
-                    f"FROM {table_name}, "
-                    f"jsonb_array_elements(sys_taxonomies->'{tax_key}') AS elem "
-                    f"WHERE {exists_sql} LIMIT 3",
-                    exists_params,
+                    *taxonomy_sample_query(
+                        table_name, tax_key, exists_sql, exists_params
+                    )
                 )
                 for row in cur.fetchall():
                     correct = code_to_name.get(row[0], row[1])
@@ -358,23 +442,7 @@ def fix_postgres_table(
                     continue
 
                 # Single UPDATE: rebuild the taxonomy array with corrected names
-                cur.execute(
-                    f"UPDATE {table_name} SET sys_taxonomies = jsonb_set("
-                    f"  sys_taxonomies,"
-                    f"  ARRAY['{tax_key}']::text[],"
-                    f"  (SELECT jsonb_agg("
-                    f"    CASE {case_sql} ELSE elem END"
-                    f"  ) FROM jsonb_array_elements("
-                    f"sys_taxonomies->'{tax_key}') AS elem)"
-                    f") "
-                    f"WHERE sys_taxonomies->'{tax_key}' IS NOT NULL "
-                    f"AND EXISTS ("
-                    f"  SELECT 1 FROM jsonb_array_elements("
-                    f"sys_taxonomies->'{tax_key}') AS elem "
-                    f"  WHERE {exists_sql}"
-                    f")",
-                    case_params + exists_params,
-                )
+                cur.execute(*taxonomy_update_query(table_name, tax_key, clauses))
                 rows_updated = cur.rowcount
                 conn.commit()
                 total_fixed += rows_updated

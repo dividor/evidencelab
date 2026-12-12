@@ -252,6 +252,10 @@ run "the_ui_reaches_the_backend_apps_over_tcp" {
     )
     error_message = "nginx and the api should take the visitor's address from the environment's proxies."
   }
+  assert {
+    condition     = anytrue([for e in azurerm_container_app.backend["mcp"].template[0].container[0].env : e.name == "MCP_HOST" && e.value == "0.0.0.0"])
+    error_message = "The mcp server has no default address, so the app must listen on all of them for the ui to reach it."
+  }
 }
 
 run "the_site_is_served_over_https_on_the_environment_domain" {
@@ -504,7 +508,7 @@ run "qdrant_reads_its_key_from_key_vault_at_boot" {
     condition = (
       strcontains(one(azurerm_virtual_machine_run_command.qdrant[0].source).script, "https://evidencelababc123.vault.azure.net/secrets/qdrant-api-key") &&
       strcontains(one(azurerm_virtual_machine_run_command.qdrant[0].source).script, "--env-file /var/lib/qdrant/env") &&
-      strcontains(one(azurerm_virtual_machine_run_command.qdrant[0].source).script, "'qdrant/qdrant:v1.18.3'")
+      strcontains(one(azurerm_virtual_machine_run_command.qdrant[0].source).script, "'${local.qdrant_image}'")
     )
     error_message = "Qdrant should start from its image with the key read from Key Vault into a root-only file."
   }
@@ -1362,4 +1366,21 @@ run "a_sleep_time_under_15_minutes_is_refused" {
   }
 
   expect_failures = [var.sleep_after_idle_minutes]
+}
+
+run "qdrant_and_embedding_run_evidence_labs_builds_at_the_python_images_tag" {
+  command = plan
+
+  variables {
+    evidencelab_version = "sha-1234567@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  assert {
+    condition     = local.qdrant_image == "docker.io/astrobagel/evidencelab-qdrant:sha-1234567"
+    error_message = "Qdrant should run Evidence Lab's build with the Python image's tag, without its digest."
+  }
+  assert {
+    condition     = local.embedding_image == "docker.io/astrobagel/evidencelab-embedding:sha-1234567"
+    error_message = "The embedding server should run Evidence Lab's build with the Python image's tag."
+  }
 }

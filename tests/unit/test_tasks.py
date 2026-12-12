@@ -5,7 +5,7 @@ import pytest
 from pipeline.utilities import tasks
 
 
-def test_reprocess_document_runs_orchestrator(monkeypatch):
+def test_reprocess_document_runs_orchestrator(monkeypatch, tmp_path):
     mock_db = MagicMock()
 
     def fake_get_db(_):
@@ -26,7 +26,7 @@ def test_reprocess_document_runs_orchestrator(monkeypatch):
     monkeypatch.setattr(tasks.reprocess_document, "update_state", MagicMock())
 
     result = tasks.reprocess_document.run(
-        doc_id="doc-1", filepath="/tmp/doc.pdf", data_source="uneg"
+        doc_id="doc-1", filepath=str(tmp_path / "doc.pdf"), data_source="uneg"
     )
 
     assert result["success"] is True
@@ -37,7 +37,7 @@ def test_reprocess_document_runs_orchestrator(monkeypatch):
     )
 
 
-def test_reprocess_document_updates_error_state(monkeypatch):
+def test_reprocess_document_updates_error_state(monkeypatch, tmp_path):
     mock_db = MagicMock()
 
     def fake_get_db(_):
@@ -55,7 +55,7 @@ def test_reprocess_document_updates_error_state(monkeypatch):
 
     with pytest.raises(RuntimeError):
         tasks.reprocess_document.run(
-            doc_id="doc-2", filepath="/tmp/doc.pdf", data_source="uneg"
+            doc_id="doc-2", filepath=str(tmp_path / "doc.pdf"), data_source="uneg"
         )
 
     mock_db.update_document.assert_any_call(

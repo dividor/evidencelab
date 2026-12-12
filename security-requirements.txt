@@ -10,3 +10,6 @@ bandit==1.9.4
 
 # Python software bill of materials
 cyclonedx-bom==9.0.0
+
+# Security problems in the GitHub Actions workflows (.github/)
+zizmor==1.33.1

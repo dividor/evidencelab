@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import React from 'react';
 import axios from 'axios';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
@@ -11,15 +12,19 @@ import {
 } from '../components/documents/documentsUtils';
 import { useDocumentsState } from '../components/documents/useDocumentsState';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined, USER_FEEDBACK: false }));
-jest.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: null }) }));
-jest.mock('axios', () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn() } }));
+vi.mock('../config', () => ({ __esModule: true, default: '/api', API_KEY: undefined, USER_FEEDBACK: false }));
+vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('axios', () => ({ __esModule: true, default: { get: vi.fn(), post: vi.fn() } }));
 
 const PER_PAGE = 'Documents per page';
 
 const setUrl = (search: string) => window.history.replaceState({}, '', `/${search}`);
 
-beforeEach(() => setUrl(''));
+beforeEach(() => {
+
+  setUrl('');
+
+});
 
 describe('page size options', () => {
   test('are 5, 10, 50 and 100, starting at 10', () => {
@@ -63,12 +68,12 @@ describe('page size options', () => {
 
 describe('the paging bar', () => {
   test('offers the page sizes and reports a choice', () => {
-    const onPageSizeChange = jest.fn();
+    const onPageSizeChange = vi.fn();
     render(
       <DocumentsPagination
         currentPage={1}
         totalPages={5}
-        onPageChange={jest.fn()}
+        onPageChange={vi.fn()}
         pageSize={10}
         onPageSizeChange={onPageSizeChange}
       />,
@@ -86,9 +91,9 @@ describe('the paging bar', () => {
       <DocumentsPagination
         currentPage={1}
         totalPages={1}
-        onPageChange={jest.fn()}
+        onPageChange={vi.fn()}
         pageSize={100}
-        onPageSizeChange={jest.fn()}
+        onPageSizeChange={vi.fn()}
       />,
     );
     expect(screen.queryByText('Next »')).toBeNull();
@@ -99,19 +104,19 @@ describe('the paging bar', () => {
 describe('changing the page size in the Documents Library', () => {
   test('reloads with the new size from the first page', async () => {
     setUrl('?page=3');
-    (axios.get as jest.Mock).mockResolvedValue({ data: { documents: [], total_pages: 1, total: 0 } });
+    (axios.get as Mock).mockResolvedValue({ data: { documents: [], total_pages: 1, total: 0 } });
     const { result } = renderHook(() => useDocumentsState('wfp'));
     await waitFor(() => expect(axios.get).toHaveBeenCalled());
     expect(result.current.currentPage).toBe(3);
     expect(result.current.pageSize).toBe(DEFAULT_PAGE_SIZE);
 
-    (axios.get as jest.Mock).mockClear();
+    (axios.get as Mock).mockClear();
     act(() => result.current.handlePageSizeChange(100));
 
     expect(result.current.pageSize).toBe(100);
     expect(result.current.currentPage).toBe(1);
     await waitFor(() => {
-      const urls = (axios.get as jest.Mock).mock.calls.map((c) => String(c[0]));
+      const urls = (axios.get as Mock).mock.calls.map((c) => String(c[0]));
       const listing = urls.find((u) => u.includes('/documents?'));
       expect(listing).toBeDefined();
       const query = new URLSearchParams(listing!.split('?')[1]);
@@ -121,7 +126,7 @@ describe('changing the page size in the Documents Library', () => {
   });
 
   test('reloads when already on the first page', async () => {
-    (axios.get as jest.Mock).mockResolvedValue({ data: { documents: [], total_pages: 1, total: 0 } });
+    (axios.get as Mock).mockResolvedValue({ data: { documents: [], total_pages: 1, total: 0 } });
     const { result } = renderHook(() => useDocumentsState('wfp'));
     await waitFor(() => expect(axios.get).toHaveBeenCalled());
     // Let the load-time reloads (including the 500 ms debounced filter reload) finish first,
@@ -129,12 +134,12 @@ describe('changing the page size in the Documents Library', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 800)));
     expect(result.current.currentPage).toBe(1);
 
-    (axios.get as jest.Mock).mockClear();
+    (axios.get as Mock).mockClear();
     act(() => result.current.handlePageSizeChange(50));
 
     await waitFor(
       () => {
-        const listing = (axios.get as jest.Mock).mock.calls
+        const listing = (axios.get as Mock).mock.calls
           .map((c) => String(c[0]))
           .find((u) => u.includes('/documents?'));
         expect(listing).toBeDefined();

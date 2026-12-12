@@ -7,9 +7,10 @@ import subprocess
 import sys
 import time
 import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 from typing import TypedDict
+
+import requests
 
 # Add project root to path to allow importing pipeline modules
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
@@ -18,6 +19,34 @@ from dotenv import load_dotenv  # noqa: E402
 
 # Import UI_MODEL_COMBOS to get configured model suites
 from pipeline.db import UI_MODEL_COMBOS  # noqa: E402
+
+# The longest wait for each step of a request (connecting, then each read).
+# The earlier urllib call had no limit; a first search on a cold stack can
+# spend minutes loading models, so the limit is generous.
+REQUEST_TIMEOUT_SECONDS = 300.0
+
+
+def open_get(url: str, headers: dict[str, str]) -> requests.Response:
+    """Send a GET and return once the headers arrive; the body is read later.
+
+    Raises ``requests.HTTPError`` for any answer outside 200-299, as urllib
+    did, so the caller reports the request as failed.
+    """
+    # Ask for an uncompressed answer, as the earlier urllib client did, so the
+    # read time stays comparable.
+    response = requests.get(
+        url,
+        headers={"Accept-Encoding": "identity", **headers},
+        stream=True,
+        timeout=REQUEST_TIMEOUT_SECONDS,
+    )
+    if not 200 <= response.status_code < 300:
+        response.close()
+        response.raise_for_status()
+        raise requests.HTTPError(
+            f"Unexpected HTTP {response.status_code}", response=response
+        )
+    return response
 
 
 def load_env():
@@ -273,10 +302,9 @@ def test_endpoint(
             if log_reader:
                 log_reader.snapshot()
             start_time = time.time()
-            request = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(request) as response:
+            with open_get(url, headers) as response:
                 header_time = time.time()
-                content = response.read()
+                content = response.content
                 read_time = time.time()
                 _ = json.loads(content)
                 data = _ if isinstance(_, dict) else {}
@@ -319,7 +347,7 @@ def test_endpoint(
                     )
 
             if i == 0:
-                print(f"Status Code: {response.getcode()}")
+                print(f"Status Code: {response.status_code}")
 
         if counts:
             print(f"Results Found: {counts[-1]}")

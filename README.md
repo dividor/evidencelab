@@ -1,7 +1,7 @@
 # Evidence Lab
 
 [![CI](https://github.com/dividor/evidencelab/actions/workflows/ci.yml/badge.svg)](https://github.com/dividor/evidencelab/actions/workflows/ci.yml)
-[![Python Version](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Python Version](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/12335/badge)](https://www.bestpractices.dev/projects/12335)
 
@@ -294,6 +294,7 @@ Global application settings.
 | `search.short_query_dense_weight` | `float` | Dense weight override for short queries |
 | `search.highlight_threshold` | `float` | Minimum score for semantic highlights |
 | `search.page_size` | `int` | Default number of search results per page |
+| `search.heatmap_cell_limit` | `int` | Results one Heatmap cell asks for (at most `SEARCH_MAX_LIMIT`). Baked into the web app at build time. See [Performance & Scaling](docs/admin/performance-and-scaling.md#search-response-size) |
 | `search.rerank_model` | `string` | Default reranker model ID (must exist in `supported_rerank_models`) |
 | `search.default_dense_model` | `string` | Default dense embedding model key (must exist in `supported_embedding_models`) |
 

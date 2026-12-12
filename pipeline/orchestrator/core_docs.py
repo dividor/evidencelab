@@ -4,6 +4,8 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List
 
+from psycopg2 import sql
+
 from pipeline.processors.scanning.scanner import _make_relative_path
 
 logger = logging.getLogger(__name__)
@@ -68,7 +70,9 @@ def _collect_ocr_fallback_docs(db, recent_first: bool) -> list:
                 with db.pg._get_conn() as conn:
                     with conn.cursor() as cur:
                         cur.execute(
-                            f"UPDATE {db.pg.docs_table} SET sys_status = %s WHERE doc_id = %s",
+                            sql.SQL(
+                                "UPDATE {} SET sys_status = %s WHERE doc_id = %s"
+                            ).format(sql.Identifier(db.pg.docs_table)),
                             ("downloaded", doc_id),
                         )
                     conn.commit()

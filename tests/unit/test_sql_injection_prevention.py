@@ -10,10 +10,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from pipeline.db.postgres_client_docs import PostgresDocMixin
+from tests.support.sql_render import render
 
 
 @pytest.fixture()
-def client():
+def client(pg_render_conn):
     """Create a PostgresDocMixin with mocked DB connection."""
     with patch.object(PostgresDocMixin, "__init__", lambda self: None):
         c = PostgresDocMixin.__new__(PostgresDocMixin)
@@ -30,12 +31,13 @@ def client():
         mock_conn.__exit__ = MagicMock(return_value=False)
         c._get_conn = MagicMock(return_value=mock_conn)
         c._mock_cursor = mock_cursor
+        c._render_conn = pg_render_conn
         return c
 
 
 def _get_executed_sql(client):
-    """Return the SQL string from the last cur.execute call."""
-    return client._mock_cursor.execute.call_args[0][0]
+    """Return the SQL text the last cur.execute call would send."""
+    return render(client._mock_cursor.execute.call_args[0][0], client._render_conn)
 
 
 # -- sort_by whitelist tests --------------------------------------------------

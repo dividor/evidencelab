@@ -91,19 +91,26 @@ def _load_env() -> Path:
     return root_dir
 
 
-def _compose_base_command(use_dev: bool) -> str:
+def _compose_base_command(use_dev: bool) -> list[str]:
+    """The ``docker compose -f <file>`` words every command starts with."""
     if use_dev:
-        return "docker compose -f docker-compose.yml"
+        return ["docker", "compose", "-f", "docker-compose.yml"]
     compose_file = os.getenv("COMPOSE_FILE", "docker-compose.prod.yml")
-    return f"docker compose -f {compose_file}"
+    return ["docker", "compose", "-f", compose_file]
 
 
-def _run_command(cmd: str, cwd=None) -> bool:
+def _run_command(cmd: list[str], cwd=None) -> bool:
+    """Run ``cmd`` (an argument list, no shell); True when it exits 0."""
     try:
-        subprocess.run(cmd, shell=True, check=True, cwd=cwd)  # nosec B602
+        subprocess.run(cmd, check=True, cwd=cwd)
         return True
     except subprocess.CalledProcessError as exc:
         logger.error("Command failed: %s", exc)
+        return False
+    except OSError as exc:
+        # The program itself could not be started (for example docker is
+        # not installed). With a shell this was a non-zero exit as well.
+        logger.error("Command could not start: %s", exc)
         return False
 
 
@@ -114,8 +121,7 @@ def _resolve_db_mount(project_root: Path) -> Path:
 
     try:
         result = subprocess.run(
-            "docker inspect qdrant --format '{{json .Mounts}}'",
-            shell=True,
+            ["docker", "inspect", "qdrant", "--format", "{{json .Mounts}}"],
             check=True,
             cwd=project_root,
             capture_output=True,
@@ -178,25 +184,22 @@ def _run_in_worker(
     extra_mounts=None,
     use_dev: bool = False,
 ) -> bool:
+    """Run the shell script ``cmd`` inside a one-off worker container.
+
+    The host runs docker with an argument list and no shell; ``cmd`` is
+    handed to ``sh -c`` inside the container as a single argument.
+    """
     worker_service = os.getenv("RESTORE_WORKER_SERVICE", "api")
-    user_flag = f"--user {user} " if user else ""
-    quoted = shlex.quote(cmd)
     if not db_mount:
         raise RuntimeError("db_mount is required to run worker commands.")
-    db_volume = f"-v {shlex.quote(str(db_mount))}:/app/db "
-    extra = ""
-    if extra_mounts:
-        mounts = []
-        for host_path, container_path, mode in extra_mounts:
-            suffix = f":{mode}" if mode else ""
-            mounts.append(
-                f"-v {shlex.quote(str(host_path))}:{shlex.quote(container_path)}{suffix}"
-            )
-        extra = " ".join(mounts) + " "
-    full_cmd = (
-        f"{_compose_base_command(use_dev=use_dev)} run --rm --no-deps {user_flag}"
-        f"{db_volume}{extra}--entrypoint sh {worker_service} -c {quoted}"
-    )
+    full_cmd = [*_compose_base_command(use_dev=use_dev), "run", "--rm", "--no-deps"]
+    if user:
+        full_cmd += ["--user", str(user)]
+    full_cmd += ["-v", f"{db_mount}:/app/db"]
+    for host_path, container_path, mode in extra_mounts or []:
+        suffix = f":{mode}" if mode else ""
+        full_cmd += ["-v", f"{host_path}:{container_path}{suffix}"]
+    full_cmd += ["--entrypoint", "sh", worker_service, "-c", cmd]
     return _run_command(full_cmd, cwd=cwd)
 
 
@@ -432,7 +435,7 @@ def restore_qdrant(*, source: Path, use_dev: bool, skip_wait: bool) -> None:
         logger.info("Found snapshots: %s", [s.name for s in snapshots])
 
         logger.info("\n>>> STOPPING QDRANT SERVICE...")
-        _run_command(f"{_compose_base_command(use_dev)} stop qdrant", cwd=root_dir)
+        _run_command([*_compose_base_command(use_dev), "stop", "qdrant"], cwd=root_dir)
 
         success_count = 0
         for snap in snapshots:
@@ -440,7 +443,7 @@ def restore_qdrant(*, source: Path, use_dev: bool, skip_wait: bool) -> None:
                 success_count += 1
 
         logger.info("\n>>> RESTARTING QDRANT SERVICE...")
-        _run_command(f"{_compose_base_command(use_dev)} start qdrant", cwd=root_dir)
+        _run_command([*_compose_base_command(use_dev), "start", "qdrant"], cwd=root_dir)
 
         if success_count < len(snapshots):
             raise RuntimeError(

@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import axios from 'axios';
 import type {
@@ -15,37 +16,38 @@ import { useBrief } from '../components/brief/useBrief';
  * before it researches the first section. A failed save stops the run.
  */
 
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
+  SEARCH_SEMANTIC_HIGHLIGHTS: false,
   API_KEY: undefined,
   USER_MODULE: true,
 }));
-jest.mock('../components/brief/briefCitationsApi', () =>
-  require('./helpers/fakeBriefCitations').fakeCitationsApi(),
+vi.mock('../components/brief/briefCitationsApi', async () =>
+  (await import('./helpers/fakeBriefCitations')).fakeCitationsApi(),
 );
-jest.mock('axios', () => ({
+vi.mock('axios', () => ({
   __esModule: true,
-  default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 
-const mockResearchSection = jest.fn();
-jest.mock('../utils/briefStream', () => ({
+const mockResearchSection = vi.fn();
+vi.mock('../utils/briefStream', async () => ({
   __esModule: true,
-  ...jest.requireActual('../utils/briefStream'),
+  ...(await vi.importActual('../utils/briefStream')),
   researchBriefSection: (...args: unknown[]) => mockResearchSection(...args),
 }));
 
-const mockCreateBrief = jest.fn();
-const mockUpdateBrief = jest.fn();
-const mockListMyBriefs = jest.fn();
-jest.mock('../components/brief/briefCentralApi', () => ({
+const mockCreateBrief = vi.fn();
+const mockUpdateBrief = vi.fn();
+const mockListMyBriefs = vi.fn();
+vi.mock('../components/brief/briefCentralApi', () => ({
   __esModule: true,
   createBrief: (...args: unknown[]) => mockCreateBrief(...args),
   updateBrief: (...args: unknown[]) => mockUpdateBrief(...args),
   listMyBriefs: (...args: unknown[]) => mockListMyBriefs(...args),
-  getBrief: jest.fn(),
-  deleteBriefRemote: jest.fn(),
+  getBrief: vi.fn(),
+  deleteBriefRemote: vi.fn(),
 }));
 
 const KENYA: BriefSourceFilters = { version: 1, values: { country: ['Kenya'] }, ranges: {} };
@@ -100,9 +102,9 @@ const openSavedBrief = async () => {
 
 describe('regenerate all sections with changed filters', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     localStorage.clear();
-    (axios.post as jest.Mock).mockResolvedValue({ data: {} });
+    (axios.post as Mock).mockResolvedValue({ data: {} });
     mockListMyBriefs.mockResolvedValue([]);
     mockCreateBrief.mockImplementation(async (args: { content: SavedBrief }) => serverBrief(args.content));
     mockUpdateBrief.mockImplementation(async (_id: string, args: { content: SavedBrief }) => {

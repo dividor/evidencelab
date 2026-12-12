@@ -22,6 +22,7 @@ class TestComputeMaxEmbedTokens:
         """Create an IndexProcessor without triggering DB or model loading."""
         chunk_config = {
             "tokenizer": "intfloat/multilingual-e5-large",
+            "tokenizer_revision": "test-revision",
             "max_tokens": 450,
         }
         with patch("pipeline.processors.indexing.indexer.get_db"), patch(
@@ -74,6 +75,7 @@ class TestFilterValidChunks:
     def _make_processor(self, max_embed_tokens=None, strategy="truncate"):
         chunk_config = {
             "tokenizer": "intfloat/multilingual-e5-large",
+            "tokenizer_revision": "test-revision",
             "max_tokens": 450,
         }
         index_config = {"oversize_chunks_strategy": strategy}
@@ -190,6 +192,7 @@ class TestFilterValidChunks:
         """When index_config omits oversize_chunks_strategy, defaults to truncate."""
         chunk_config = {
             "tokenizer": "intfloat/multilingual-e5-large",
+            "tokenizer_revision": "test-revision",
             "max_tokens": 450,
         }
         with patch("pipeline.processors.indexing.indexer.get_db"), patch(

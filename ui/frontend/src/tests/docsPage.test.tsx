@@ -12,6 +12,7 @@ const ADMIN_ARTICLES = 'Admin articles';
 const DATA_SOURCES = 'Data sources';
 const SECTION_LENGTH = 'Section length';
 const ON_THIS_PAGE = 'On this page';
+const ADMIN_URL = '/?tab=docs&section=admin';
 const MANIFEST = {
   title: 'Evidence Lab Documentation',
   tree: [
@@ -54,7 +55,7 @@ const mockDocsFetch = (articles: Record<string, string> = {}) => {
     ...articles,
   }));
 
-  const fetchDocs = jest.fn(async (input: RequestInfo | URL) => {
+  const fetchDocs = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     const path = url.slice(url.indexOf('/docs/') + '/docs/'.length);
     return {
@@ -67,17 +68,17 @@ const mockDocsFetch = (articles: Record<string, string> = {}) => {
   return fetchDocs;
 };
 
-const scrollIntoView = jest.fn();
+const scrollIntoView = vi.fn();
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/');
-  window.scrollTo = jest.fn();
+  window.scrollTo = vi.fn();
   window.HTMLElement.prototype.scrollIntoView = scrollIntoView;
   scrollIntoView.mockClear();
-  window.IntersectionObserver = jest.fn(() => ({
-    observe: jest.fn(),
-    disconnect: jest.fn(),
-  })) as unknown as typeof IntersectionObserver;
+  // A function, not an arrow function: the page calls it with `new`.
+  window.IntersectionObserver = vi.fn(function () {
+    return { observe: vi.fn(), disconnect: vi.fn() };
+  }) as unknown as typeof IntersectionObserver;
   mockDocsFetch();
 });
 
@@ -86,12 +87,12 @@ describe('DocsPage', () => {
     const header = document.createElement('header');
     header.className = 'top-bar';
     document.body.append(header);
-    const bounds = jest.spyOn(header, 'getBoundingClientRect');
+    const bounds = vi.spyOn(header, 'getBoundingClientRect');
     bounds.mockReturnValue({ height: 200 } as DOMRect);
-    const disconnect = jest.fn();
+    const disconnect = vi.fn();
     let onResize: ResizeObserverCallback | undefined;
-    const observer = { observe: jest.fn(), disconnect, unobserve: jest.fn() };
-    window.ResizeObserver = jest.fn((callback: ResizeObserverCallback) => {
+    const observer = { observe: vi.fn(), disconnect, unobserve: vi.fn() };
+    window.ResizeObserver = vi.fn(function (callback: ResizeObserverCallback) {
       onResize = callback;
       return observer;
     });
@@ -123,8 +124,29 @@ describe('DocsPage', () => {
     expect(await screen.findByRole('heading', { name: 'Search' })).toBeInTheDocument();
   });
 
+  test('the folder holding the open article is never shown collapsed', async () => {
+    setDocsUrl(ADMIN_URL);
+    // Record the Admin folder each time the page changes, so a moment when it is
+    // drawn collapsed is caught even if it opens right after.
+    const expanded: string[] = [];
+    const observer = new MutationObserver(() => {
+      const header = Array.from(document.querySelectorAll('.docs-nav-folder-header'))
+        .find(button => button.textContent?.includes('Admin'));
+      if (header) expanded.push(header.getAttribute('aria-expanded') ?? '');
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+
+    render(<DocsPage />);
+    const sidebar = await screen.findByRole('navigation', { name: ADMIN_ARTICLES });
+    await within(sidebar).findByRole('button', { name: PIPELINE_TITLE });
+    observer.disconnect();
+
+    expect(expanded.length).toBeGreaterThan(0);
+    expect(expanded.every(value => value === 'true')).toBe(true);
+  });
+
   test('opens Admin and switches back to Docs while the viewer stays mounted', async () => {
-    setDocsUrl('/?tab=docs&section=admin');
+    setDocsUrl(ADMIN_URL);
     render(<DocsPage />);
 
     const sidebar = await screen.findByRole('navigation', { name: ADMIN_ARTICLES });
@@ -153,7 +175,7 @@ describe('DocsPage', () => {
     expect(within(docs).queryByRole('button', { name: PIPELINE_TITLE })).toBeNull();
     expect(fetchDocs).not.toHaveBeenCalledWith(expect.stringContaining('/docs/admin/'), expect.anything());
 
-    setDocsUrl('/?tab=docs&section=admin');
+    setDocsUrl(ADMIN_URL);
     fireEvent.change(await screen.findByRole('searchbox', { name: 'Search admin docs' }), {
       target: { value: 'term in both guides' },
     });

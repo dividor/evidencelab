@@ -2,26 +2,26 @@ import { act, renderHook } from '@testing-library/react';
 import { PROMPT_MAX_CHARS } from '../components/brief/briefTypes';
 import { useBrief } from '../components/brief/useBrief';
 
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
   API_KEY: undefined,
   USER_MODULE: false,
 }));
-jest.mock('../components/brief/briefCitationsApi', () =>
-  require('./helpers/fakeBriefCitations').fakeCitationsApi(),
+vi.mock('../components/brief/briefCitationsApi', async () =>
+  (await import('./helpers/fakeBriefCitations')).fakeCitationsApi(),
 );
 
-const mockStream = jest.fn();
-jest.mock('../utils/assistantStream', () => ({
+const mockStream = vi.fn();
+vi.mock('../utils/assistantStream', async () => ({
   __esModule: true,
-  ...jest.requireActual('../utils/assistantStream'),
+  ...(await vi.importActual('../utils/assistantStream')),
   streamAssistantChat: (...args: unknown[]) => mockStream(...args),
 }));
-const mockOutline = jest.fn();
-jest.mock('../utils/briefStream', () => ({
+const mockOutline = vi.fn();
+vi.mock('../utils/briefStream', async () => ({
   __esModule: true,
-  ...jest.requireActual('../utils/briefStream'),
+  ...(await vi.importActual('../utils/briefStream')),
   requestBriefOutline: (...args: unknown[]) => mockOutline(...args),
 }));
 
@@ -41,7 +41,7 @@ const generate = async (instructions: string) => {
 
 describe('the library survey before an outline', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     localStorage.clear();
     mockStream.mockResolvedValue(undefined);
     mockOutline.mockResolvedValue({ title: TOPIC, headings: [{ title: 'Context', level: 1 }] });
@@ -72,7 +72,7 @@ describe('the library survey before an outline', () => {
 
 describe('the survey uses the new brief sources', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     localStorage.clear();
     mockStream.mockResolvedValue(undefined);
     mockOutline.mockResolvedValue({ title: TOPIC, headings: [{ title: 'Context', level: 1 }] });

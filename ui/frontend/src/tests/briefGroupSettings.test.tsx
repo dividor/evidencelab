@@ -1,26 +1,27 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 
 // USER_MODULE on + an authenticated user => the brief is "logged in".
-jest.mock('../config', () => ({
+vi.mock('../config', () => ({
   __esModule: true,
   default: '/api',
   API_KEY: undefined,
   USER_MODULE: true,
 }));
-jest.mock('../components/brief/briefCitationsApi', () =>
-  require('./helpers/fakeBriefCitations').fakeCitationsApi(),
+vi.mock('../components/brief/briefCitationsApi', async () =>
+  (await import('./helpers/fakeBriefCitations')).fakeCitationsApi(),
 );
-jest.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
+vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
-const mockRunDeepResearch = jest.fn();
-const mockRequestOutline = jest.fn();
-const mockResearchSection = jest.fn();
-jest.mock('../utils/briefStream', () => ({
+const mockRunDeepResearch = vi.fn();
+const mockRequestOutline = vi.fn();
+const mockResearchSection = vi.fn();
+vi.mock('../utils/briefStream', () => ({
   __esModule: true,
   requestBriefOutline: (...a: unknown[]) => mockRequestOutline(...a),
   researchBriefSection: (...a: unknown[]) => mockResearchSection(...a),
@@ -31,7 +32,7 @@ import { BriefTab } from '../components/brief/BriefTab';
 
 describe('Brief uses the group search settings when logged in', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     localStorage.clear();
     mockedAxios.get.mockImplementation(async (url) => ({
       data: url.endsWith('/fact-check') ? { check: null, legend: [], marks: [] } : [],

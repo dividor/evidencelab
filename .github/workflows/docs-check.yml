@@ -29,7 +29,7 @@ jobs:
     #   github.event.pull_request.head.repo.full_name == github.repository &&
     #   github.actor != 'dependabot[bot]' &&
     #   !github.event.pull_request.draft
-    if: ${{ false }}
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -45,11 +45,12 @@ jobs:
       # `git diff HEAD^1 HEAD` is exactly this pull request's change.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 2
 
       - name: Check the docs
         id: check
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
         with:
           # Workload identity federation: the job's GitHub OIDC token is
           # exchanged for a short-lived token, so no API key is stored.
@@ -88,6 +89,7 @@ jobs:
         run: python3 scripts/ci/review_comment.py docs
 
   docs-fix:
+    name: docs-fix
     # Only after a verdict that docs are missing, and never on a fix pull
     # request itself.
     needs: docs-check
@@ -103,19 +105,20 @@ jobs:
     # contents and pull-requests: the fix branch and its pull request.
     # id-token: signing in to the model.
     permissions:
-      contents: write
-      pull-requests: write
-      id-token: write
+      contents: write  # pushing the fix branch
+      pull-requests: write  # opening the fix pull request
+      id-token: write  # signing in to the model
     steps:
       # The pull request's own branch, with its base, so the model can read the
       # change and the fix goes on top of it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ github.head_ref }}
           fetch-depth: 0
 
       - name: Write the missing docs
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
         with:
           anthropic_federation_rule_id: ${{ vars.AI_REVIEW_FEDERATION_RULE_ID }}
           anthropic_organization_id: ${{ vars.AI_REVIEW_ORGANIZATION_ID }}

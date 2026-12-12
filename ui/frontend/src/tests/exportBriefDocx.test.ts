@@ -2,6 +2,8 @@ import JSZip from 'jszip';
 import { Packer } from 'docx';
 import { buildExportDocument } from '../utils/exportResultsToDocx';
 import type { SearchResult } from '../types/api';
+import { wordLinks } from './helpers/wordLinks';
+import { wordText } from './helpers/wordText';
 
 const TOPIC = 'girls education in Kenya';
 const REF_EXCERPTS = 'Reference Excerpts';
@@ -109,12 +111,10 @@ describe('brief Word export', () => {
   });
 });
 
-// Hyperlink targets live in the relationships part, not document.xml — read
-// them from there to assert where citations point.
-const relTargets = async (doc: ReturnType<typeof buildExportDocument>): Promise<string> => {
-  const zip = await JSZip.loadAsync(await Packer.toBuffer(doc));
-  return zip.file('word/_rels/document.xml.rels')!.async('string');
-};
+// The addresses the body's hyperlinks open, one per line, to assert where
+// citations point.
+const relTargets = async (doc: ReturnType<typeof buildExportDocument>): Promise<string> =>
+  (await wordLinks(await JSZip.loadAsync(await Packer.toBuffer(doc)))).join('\n');
 
 const PDF_URL = 'https://docs.wfp.org/api/documents/WFP-0000169328/download/';
 
@@ -143,7 +143,7 @@ describe('brief Word export — citation links point to the actual document', ()
   test('the Evidence Lab option links every citation to Evidence Lab at the cited page', async () => {
     const opts = { ...BRIEF_OPTS, linkTarget: 'evidence_lab' as const, results: [result({ report_url: PDF_URL })] };
     const rels = await relTargets(buildExportDocument(opts));
-    expect(rels).toMatch(/Target="[^"]*\/api\/pdf\/d1(\?data_source=[^"#]*)?#page=26"/);
+    expect(rels).toMatch(/^[^\n]*\/api\/pdf\/d1(\?data_source=[^\n#]*)?#page=26$/m);
     expect(rels).not.toContain(`${PDF_URL}#page=26`);
   });
 });
@@ -172,8 +172,7 @@ describe('brief Word export — footnote citation style', () => {
     expect(footnotes).toContain(DOC_TITLE);
     expect(footnotes).toContain('p.26');
     expect(footnotes).toContain('Open PDF');
-    const rels = await zip.file('word/_rels/footnotes.xml.rels')!.async('string');
-    expect(rels).toContain(`${PDF_URL}#page=26`);
+    expect(await wordLinks(zip, 'footnotes')).toContain(`${PDF_URL}#page=26`);
   });
 
   test('footnote mode still includes the reference excerpt section', async () => {
@@ -239,7 +238,7 @@ describe('brief Word export — references list layouts', () => {
   test('grouped: one line per document, laid out as on screen — "Title, [1] p. 26, [2] p. 40"', async () => {
     const refs = await referencesXml(withList('grouped'));
     // The visible text of the row, in order, with the XML stripped.
-    const text = refs.replace(/<[^>]+>/g, '');
+    const text = wordText(refs);
     expect(text).toContain(`${DOC_TITLE}, [1] p. 26, [2] p. 40`);
     // Neither the flat "1. " label nor the flat ", p.26" form appears.
     expect(refs).not.toContain('1. ');
@@ -251,10 +250,10 @@ describe('brief Word export — references list layouts', () => {
       ...withList('grouped'),
       results: two.map((r) => ({ ...r, report_url: PDF_URL })),
     };
-    const rels = await relTargets(buildExportDocument(opts));
-    expect(rels).toContain(`${PDF_URL}"`); // document link, no page anchor
-    expect(rels).toContain(`${PDF_URL}#page=26`);
-    expect(rels).toContain(`${PDF_URL}#page=40`);
+    const links = (await relTargets(buildExportDocument(opts))).split('\n');
+    expect(links).toContain(PDF_URL); // document link, no page anchor
+    expect(links).toContain(`${PDF_URL}#page=26`);
+    expect(links).toContain(`${PDF_URL}#page=40`);
   });
 
   test('document: one line per document-level citation and no page numbers', async () => {
@@ -285,7 +284,7 @@ describe('brief Word export — document year in the references list', () => {
   });
   const referencesText = async (opts: ReturnType<typeof withList>): Promise<string> => {
     const xml = await documentXml(opts);
-    return xml.slice(xml.lastIndexOf(REFERENCES)).replace(/<[^>]+>/g, '');
+    return wordText(xml.slice(xml.lastIndexOf(REFERENCES)));
   };
 
   test('flat: the year follows the title, before the page — "Title, 2021, p.26"', async () => {

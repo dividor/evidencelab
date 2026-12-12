@@ -38,9 +38,15 @@ variable "ui_image_tag" {
 }
 
 variable "embedding_image" {
-  description = "Embedding server image."
+  description = "Embedding server image. Leave it unset to run Evidence Lab's own build, published next to evidencelab_image as <evidencelab_image>-embedding with the same tag (docker/embedding/)."
   type        = string
-  default     = "docker.io/michaelf34/infinity:0.0.70"
+  default     = null
+}
+
+variable "qdrant_image" {
+  description = "Qdrant image for the virtual machine created when qdrant_url is empty. Leave it unset to run Evidence Lab's own build, published next to evidencelab_image as <evidencelab_image>-qdrant with the same tag (docker/qdrant/). Changing it restarts Qdrant on the new image, and the index stays on the disk. Move Qdrant one minor version at a time, and restore a snapshot with the Qdrant version it was made with."
+  type        = string
+  default     = null
 }
 
 variable "embedding_model" {
@@ -298,12 +304,6 @@ variable "customize_assets_dir" {
     condition     = var.customize_assets_dir == "" || length(fileset(var.customize_assets_dir, "**")) > 0
     error_message = "customize_assets_dir must be empty, or a folder that holds at least one file."
   }
-}
-
-variable "qdrant_image" {
-  description = "Qdrant image for the virtual machine. To restore a snapshot, use the Qdrant version the snapshot was made with. Changing it later restarts Qdrant on the new image; the index stays on the disk."
-  type        = string
-  default     = "qdrant/qdrant:v1.18.3"
 }
 
 variable "qdrant_disk_type" {

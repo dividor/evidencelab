@@ -115,6 +115,7 @@ class TestProcessorDataSourceIntegration:
 
         chunk_config = {
             "tokenizer": "intfloat/multilingual-e5-large",
+            "tokenizer_revision": "test-revision",
             "max_tokens": 450,
         }
         with patch("pipeline.db.QdrantClient") as mock_qdrant, patch(

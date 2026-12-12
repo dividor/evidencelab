@@ -23,7 +23,6 @@ export function useCarouselScroll(deps: unknown[] = []) {
       el.removeEventListener('scroll', update);
       ro.disconnect();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [update, ...deps]);
 
   const scroll = useCallback((direction: 'left' | 'right') => {

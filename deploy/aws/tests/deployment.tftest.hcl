@@ -207,6 +207,41 @@ run "without_a_qdrant_url_runs_qdrant_on_ec2" {
   }
 }
 
+run "qdrant_and_embedding_run_evidence_labs_builds_at_the_python_images_tag" {
+  command = plan
+
+  variables {
+    evidencelab_version = "sha-1234567@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  assert {
+    condition     = local.qdrant_image == "docker.io/astrobagel/evidencelab-qdrant:sha-1234567"
+    error_message = "Qdrant should run Evidence Lab's build with the Python image's tag, without its digest."
+  }
+  assert {
+    condition     = local.embedding_image == "docker.io/astrobagel/evidencelab-embedding:sha-1234567"
+    error_message = "The embedding server should run Evidence Lab's build with the Python image's tag."
+  }
+}
+
+run "qdrant_and_embedding_images_can_be_chosen" {
+  command = plan
+
+  variables {
+    qdrant_image    = "registry.example.org/qdrant:v1.19.2"
+    embedding_image = "registry.example.org/embedding:1"
+  }
+
+  assert {
+    condition     = local.qdrant_image == "registry.example.org/qdrant:v1.19.2"
+    error_message = "qdrant_image should replace the default."
+  }
+  assert {
+    condition     = local.embedding_image == "registry.example.org/embedding:1"
+    error_message = "embedding_image should replace the default."
+  }
+}
+
 run "with_a_qdrant_url_uses_it_and_creates_no_instance" {
   command = plan
 
@@ -265,6 +300,10 @@ run "containers_get_the_load_balancer_settings" {
   assert {
     condition     = local.app_containers["api"].env["FORWARDED_ALLOW_IPS"] == "10.0.0.0/16"
     error_message = "The api should trust nginx in the VPC for the visitor's address."
+  }
+  assert {
+    condition     = local.app_containers["mcp"].env["MCP_HOST"] == "0.0.0.0"
+    error_message = "The mcp server has no default address, so the task must listen on all of them for ui to reach it."
   }
   assert {
     condition     = local.app_environment["EVIDENCELAB_CONFIG_GZ"] == base64gzip(file("tests/fixtures/minimal-config.json"))
@@ -873,6 +912,10 @@ run "with_cloudfront_the_site_is_https_on_its_cloudfront_address" {
   assert {
     condition     = one(aws_cloudfront_distribution.site[0].default_cache_behavior).compress == false
     error_message = "Streamed answers should pass through uncompressed, as they are written."
+  }
+  assert {
+    condition     = [for b in aws_cloudfront_distribution.site[0].ordered_cache_behavior : b.path_pattern] == ["/assets/*"] && one(aws_cloudfront_distribution.site[0].ordered_cache_behavior).compress == true && one(aws_cloudfront_distribution.site[0].ordered_cache_behavior).cache_policy_id == data.aws_cloudfront_cache_policy.optimized[0].id
+    error_message = "CloudFront should cache and compress the web app's built files, which Vite writes to /assets/."
   }
 }
 

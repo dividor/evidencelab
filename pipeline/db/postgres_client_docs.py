@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from psycopg2 import sql
 from psycopg2.extras import Json
 
 from pipeline.db.moderation import HIDDEN_FIELD, HIDDEN_REASON_FIELD, HIDDEN_SQL_CLAUSE
@@ -93,24 +94,29 @@ def _build_doc_columns(
     return columns
 
 
-def _build_doc_assignments(
-    map_fields: Dict[str, Any],
-    extra_sys_columns: List[str],
-    include_qdrant_legacy: bool,
-) -> List[str]:
-    assignments = [
-        "src_doc_raw_metadata = EXCLUDED.src_doc_raw_metadata",
-        "sys_summary = EXCLUDED.sys_summary",
-        "sys_taxonomies = EXCLUDED.sys_taxonomies",
-        "sys_status = EXCLUDED.sys_status",
-        "sys_status_timestamp = EXCLUDED.sys_status_timestamp",
-        "sys_data = EXCLUDED.sys_data",
-    ]
-    assignments += [f"{key} = EXCLUDED.{key}" for key in sorted(map_fields.keys())]
-    assignments += [f"{key} = EXCLUDED.{key}" for key in sorted(extra_sys_columns)]
-    if include_qdrant_legacy:
-        assignments.append("sys_qdrant_legacy = EXCLUDED.sys_qdrant_legacy")
-    return assignments
+def _column_list(names: List[str]) -> sql.Composed:
+    """``a, b, c`` with each column name quoted as an identifier."""
+    return sql.SQL(", ").join(sql.Identifier(name) for name in names)
+
+
+def _param_assignments(names: List[str]) -> sql.Composed:
+    """``a = %s, b = %s``: each column set from a query parameter."""
+    return sql.SQL(", ").join(
+        sql.SQL("{} = %s").format(sql.Identifier(name)) for name in names
+    )
+
+
+def _excluded_assignments(names: List[str]) -> sql.Composed:
+    """``a = EXCLUDED.a, ...``: each column takes the row an upsert tried to insert."""
+    return sql.SQL(", ").join(
+        sql.SQL("{col} = EXCLUDED.{col}").format(col=sql.Identifier(name))
+        for name in names
+    )
+
+
+def _placeholders(count: int) -> sql.Composed:
+    """``%s, %s, ...``: one parameter placeholder per value."""
+    return sql.SQL(", ").join(sql.Placeholder() * count)
 
 
 class PostgresDocMixin:
@@ -205,18 +211,18 @@ class PostgresDocMixin:
         if sys_qdrant_legacy is not None:
             values.append(Json(sys_qdrant_legacy))
 
-        assignments = _build_doc_assignments(
-            map_fields,
-            extra_sys_columns,
-            include_qdrant_legacy=sys_qdrant_legacy is not None,
-        )
-
-        query = f"""
-            INSERT INTO {self.docs_table} ({", ".join(columns)})
-            VALUES ({", ".join(["%s"] * len(columns))})
+        # Every column but the conflict key (doc_id) takes the new value.
+        query = sql.SQL("""
+            INSERT INTO {table} ({columns})
+            VALUES ({values})
             ON CONFLICT (doc_id) DO UPDATE
-            SET {", ".join(assignments)}
-        """
+            SET {assignments}
+        """).format(
+            table=sql.Identifier(self.docs_table),
+            columns=_column_list(columns),
+            values=_placeholders(len(columns)),
+            assignments=_excluded_assignments(columns[1:]),
+        )
 
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -248,19 +254,19 @@ class PostgresDocMixin:
 
         merged = _normalize_sys_value(merged)
 
-        assignments = ["sys_data = %s"]
+        set_columns = ["sys_data"]
         values: List[Any] = [Json(merged)]
         if sys_summary is not None:
-            assignments.append("sys_summary = %s")
+            set_columns.append("sys_summary")
             values.append(sys_summary)
         if sys_taxonomies is not None:
-            assignments.append("sys_taxonomies = %s")
+            set_columns.append("sys_taxonomies")
             values.append(Json(sys_taxonomies))
         if "sys_status" in sys_fields:
-            assignments.append("sys_status = %s")
+            set_columns.append("sys_status")
             values.append(sys_fields.get("sys_status"))
         if update_status_timestamp:
-            assignments.append("sys_status_timestamp = %s")
+            set_columns.append("sys_status_timestamp")
             values.append(self._normalize_timestamp(resolved_timestamp))
         for key, value in sys_fields.items():
             if not key.startswith("sys_"):
@@ -273,7 +279,7 @@ class PostgresDocMixin:
                 "sys_taxonomies",
             }:
                 continue
-            assignments.append(f"{key} = %s")
+            set_columns.append(key)
             _append_sys_field_value(
                 values,
                 key,
@@ -282,11 +288,14 @@ class PostgresDocMixin:
             )
 
         values.append(doc_id)
-        query = f"""
-            UPDATE {self.docs_table}
-            SET {", ".join(assignments)}
+        query = sql.SQL("""
+            UPDATE {table}
+            SET {assignments}
             WHERE doc_id = %s
-        """
+        """).format(
+            table=sql.Identifier(self.docs_table),
+            assignments=_param_assignments(set_columns),
+        )
 
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -297,8 +306,7 @@ class PostgresDocMixin:
         ids = [str(doc_id) for doc_id in doc_ids if doc_id is not None]
         if not ids:
             return {}
-        placeholders = ", ".join(["%s"] * len(ids))
-        query = f"""
+        query = sql.SQL("""
             SELECT
                 doc_id,
                 src_doc_raw_metadata,
@@ -321,9 +329,11 @@ class PostgresDocMixin:
                 sys_parsed_folder,
                 sys_filepath,
                 sys_language
-            FROM {self.docs_table}
+            FROM {table}
             WHERE doc_id IN ({placeholders})
-        """
+        """).format(
+            table=sql.Identifier(self.docs_table), placeholders=_placeholders(len(ids))
+        )
         with self._get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(query, ids)
@@ -390,18 +400,19 @@ class PostgresDocMixin:
         self, doc_ids: Optional[Iterable[str]] = None
     ) -> Dict[str, Dict[str, Any]]:
         params: List[Any] = []
-        where_clause = ""
+        where_clause: sql.Composable = sql.SQL("")
         if doc_ids:
             ids = [str(doc_id) for doc_id in doc_ids if doc_id is not None]
             if ids:
-                placeholders = ", ".join(["%s"] * len(ids))
-                where_clause = f"WHERE doc_id IN ({placeholders})"
+                where_clause = sql.SQL("WHERE doc_id IN ({})").format(
+                    _placeholders(len(ids))
+                )
                 params = list(ids)
-        query = f"""
+        query = sql.SQL("""
             SELECT doc_id, sys_data
-            FROM {self.docs_table}
+            FROM {table}
             {where_clause}
-        """
+        """).format(table=sql.Identifier(self.docs_table), where_clause=where_clause)
         results: Dict[str, Dict[str, Any]] = {}
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -416,14 +427,17 @@ class PostgresDocMixin:
         Such a document is a silent failure: it answers no search and every
         later run skips it, because its status says the work is done.
         """
-        query = f"""
+        query = sql.SQL("""
             SELECT d.doc_id
-            FROM {self.docs_table} d
+            FROM {docs} d
             WHERE d.sys_status = 'indexed'
               AND NOT EXISTS (
-                  SELECT 1 FROM {self.chunks_table} c WHERE c.doc_id = d.doc_id
+                  SELECT 1 FROM {chunks} c WHERE c.doc_id = d.doc_id
               )
-        """
+        """).format(
+            docs=sql.Identifier(self.docs_table),
+            chunks=sql.Identifier(self.chunks_table),
+        )
         with self._get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(query)
@@ -433,18 +447,18 @@ class PostgresDocMixin:
         self, status: str, year: int | None = None
     ) -> List[Dict[str, Any]]:
         params: List[Any] = [status]
-        year_clause = ""
+        year_clause = sql.SQL("")
         if year is not None:
-            year_clause = "AND map_published_year = %s"
+            year_clause = sql.SQL("AND map_published_year = %s")
             params.append(str(year))
-        query = f"""
+        query = sql.SQL("""
             SELECT doc_id, sys_data, map_title, map_organization, map_published_year,
                    map_document_type, map_country, map_language, map_region, map_theme,
                    map_pdf_url, map_report_url, sys_status, sys_parsed_folder
-            FROM {self.docs_table}
+            FROM {table}
             WHERE sys_status = %s
             {year_clause}
-        """
+        """).format(table=sql.Identifier(self.docs_table), year_clause=year_clause)
         rows: List[tuple] = []
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -497,11 +511,11 @@ class PostgresDocMixin:
         return results
 
     def delete_docs_by_title(self, title: str) -> List[str]:
-        query = f"""
-            DELETE FROM {self.docs_table}
+        query = sql.SQL("""
+            DELETE FROM {}
             WHERE map_title = %s
             RETURNING doc_id
-        """
+        """).format(sql.Identifier(self.docs_table))
         with self._get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(query, (title,))
@@ -515,13 +529,15 @@ class PostgresDocMixin:
         """Fetch doc_ids matching any of the given ISO 639-1 language codes."""
         if not lang_codes:
             return []
-        placeholders = ", ".join(["%s"] * len(lang_codes))
-        query = f"""
+        query = sql.SQL("""
             SELECT doc_id
-            FROM {self.docs_table}
+            FROM {table}
             WHERE sys_language IN ({placeholders})
             LIMIT %s
-        """
+        """).format(
+            table=sql.Identifier(self.docs_table),
+            placeholders=_placeholders(len(lang_codes)),
+        )
         rows: List[tuple] = []
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -530,58 +546,53 @@ class PostgresDocMixin:
         return [str(row[0]) for row in rows]
 
     def fetch_doc_ids_by_region(
-        self, region_selection: str, limit: int = 5000
+        self, region_names: List[str], limit: int = 5000
     ) -> List[str]:
-        """Fetch doc_ids whose region matches the given filter selection.
+        """Fetch doc_ids of documents in any of the given regions.
 
         Region is a document-level field (it is not stored on chunks), held as a
         ``"; "``-joined string of one or more regions, e.g.
-        ``"Asia and the Pacific; Eastern and Southern Africa"``.
-
-        The frontend joins multi-select filter values with commas, but region
-        names themselves contain commas (e.g. ``"Middle East, Northern Africa,
-        and Eastern Europe"``), so the selection cannot be split on commas.
-        Instead each document's individual region segments are matched against
-        the raw selection string by containment. WFP region names are mutually
-        distinct (no name is a substring of another), so this is unambiguous and
-        works for both single- and multi-select.
+        ``"Asia and the Pacific; Eastern and Southern Africa"``. A document
+        matches when one of its region names equals one of ``region_names``
+        (ignoring case and surrounding spaces). Region names may contain commas
+        (``"Middle East, Northern Africa, and Eastern Europe"``); the request
+        parser keeps them whole.
 
         Args:
-            region_selection: Raw region filter value from the request.
+            region_names: Selected region names (values OR together).
             limit: Maximum number of doc_ids to return.
 
         Returns:
             List of matching doc_id strings.
         """
-        selection = (region_selection or "").strip()
-        if not selection:
+        wanted = [name.strip().lower() for name in region_names if name.strip()]
+        if not wanted:
             return []
-        query = f"""
+        query = sql.SQL("""
             SELECT doc_id
-            FROM {self.docs_table}
+            FROM {}
             WHERE map_region IS NOT NULL
               AND EXISTS (
                   SELECT 1
                   FROM unnest(string_to_array(map_region, '; ')) AS region_segment
-                  WHERE btrim(region_segment) <> ''
-                    AND %s ILIKE '%%' || btrim(region_segment) || '%%'
+                  WHERE lower(btrim(region_segment)) = ANY(%s)
               )
             LIMIT %s
-        """
+        """).format(sql.Identifier(self.docs_table))
         rows: List[tuple] = []
         with self._get_conn() as conn:
             with conn.cursor() as cur:
-                cur.execute(query, [selection, limit])
+                cur.execute(query, [wanted, limit])
                 rows = cur.fetchall()
         return [str(row[0]) for row in rows]
 
     def fetch_doc_ids_by_title(self, title: str, limit: int = 5000) -> List[str]:
-        query = f"""
+        query = sql.SQL("""
             SELECT doc_id
-            FROM {self.docs_table}
+            FROM {}
             WHERE map_title ILIKE %s
             LIMIT %s
-        """
+        """).format(sql.Identifier(self.docs_table))
         rows: List[tuple] = []
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -609,12 +620,12 @@ class PostgresDocMixin:
         normalized = [t.strip().lower() for t in titles if t and t.strip()]
         if not normalized:
             return []
-        query = f"""
+        query = sql.SQL("""
             SELECT doc_id
-            FROM {self.docs_table}
+            FROM {}
             WHERE LOWER(map_title) = ANY(%s)
             LIMIT %s
-        """
+        """).format(sql.Identifier(self.docs_table))
         rows: List[tuple] = []
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -624,11 +635,11 @@ class PostgresDocMixin:
 
     def fetch_indexed_doc_ids(self) -> List[str]:
         """Fetch all indexed document IDs."""
-        query = f"""
+        query = sql.SQL("""
             SELECT doc_id
-            FROM {self.docs_table}
+            FROM {}
             WHERE sys_status = 'indexed'
-        """
+        """).format(sql.Identifier(self.docs_table))
         rows: List[tuple] = []
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -637,7 +648,7 @@ class PostgresDocMixin:
         return [str(row[0]) for row in rows]
 
     def fetch_all_docs(self) -> List[Dict[str, Any]]:
-        query = f"""
+        query = sql.SQL("""
             SELECT
                 doc_id,
                 src_doc_raw_metadata,
@@ -656,8 +667,8 @@ class PostgresDocMixin:
                 map_theme,
                 map_pdf_url,
                 map_report_url
-            FROM {self.docs_table}
-        """
+            FROM {}
+        """).format(sql.Identifier(self.docs_table))
         rows: List[tuple] = []
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -715,13 +726,13 @@ class PostgresDocMixin:
         return results
 
     def fetch_years_for_status(self, status: str) -> List[str]:
-        query = f"""
+        query = sql.SQL("""
             SELECT DISTINCT map_published_year
-            FROM {self.docs_table}
+            FROM {}
             WHERE sys_status = %s
               AND map_published_year IS NOT NULL
               AND map_published_year <> ''
-        """
+        """).format(sql.Identifier(self.docs_table))
         rows: List[tuple] = []
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -749,12 +760,14 @@ class PostgresDocMixin:
             "map_pdf_url",
             "map_report_url",
         ]
-        query = f"""
-            SELECT {", ".join(columns)}
-            FROM {self.docs_table}
+        query = sql.SQL("""
+            SELECT {columns}
+            FROM {table}
             WHERE sys_data ->> 'sys_file_checksum' = %s
             LIMIT %s
-        """
+        """).format(
+            columns=_column_list(columns), table=sql.Identifier(self.docs_table)
+        )
         rows: List[tuple] = []
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -802,16 +815,16 @@ class PostgresDocMixin:
 
     def fetch_doc_by_sys_filepath(self, sys_filepath: str) -> Optional[Dict[str, Any]]:
 
-        query = f"""
+        query = sql.SQL("""
             SELECT
                 doc_id, src_doc_raw_metadata, sys_summary, sys_taxonomies, sys_data,
                 map_title, map_organization, map_published_year, map_document_type,
                 map_country, map_language, map_region, map_theme, map_pdf_url,
                 map_report_url
-            FROM {self.docs_table}
+            FROM {}
             WHERE sys_data ->> 'sys_filepath' = %s
             LIMIT 1
-        """
+        """).format(sql.Identifier(self.docs_table))
         row = None
         with self._get_conn() as conn:
             with conn.cursor() as cur:
@@ -953,8 +966,9 @@ class PostgresDocMixin:
         by ``_column_clause``) or unknown.
         """
         if key == "title":
-            params.append(f"%{value}%")
-            return "map_title ILIKE %s"
+            titles = value if isinstance(value, list) else [value]
+            params.extend(f"%{title}%" for title in titles)
+            return "(" + " OR ".join(["map_title ILIKE %s"] * len(titles)) + ")"
         if key == "search":
             params.extend([f"%{value}%", f"%{value}%"])
             return "(map_title ILIKE %s OR sys_summary ILIKE %s)"
@@ -1019,9 +1033,14 @@ class PostgresDocMixin:
 
         where_clauses, params = self._build_filter_clauses(filters, filter_map)
 
-        where_sql = " AND ".join(where_clauses)
-        if where_sql:
-            where_sql = "WHERE " + where_sql
+        # Each clause is built only from the fixed fragments above (filter_map
+        # values, sort_map, the clause helpers) and %s placeholders; the
+        # filter values themselves travel as parameters.
+        where_sql: sql.Composable = sql.SQL("")
+        if where_clauses:
+            where_sql = sql.SQL("WHERE ") + sql.SQL(" AND ").join(
+                sql.SQL(clause) for clause in where_clauses
+            )
 
         # Sort mapping — all values are hardcoded SQL fragments, never user input
         sort_map = {
@@ -1041,12 +1060,16 @@ class PostgresDocMixin:
         # Handle sort order
         order_direction = "DESC" if sort_order.lower() == "desc" else "ASC"
 
+        table = sql.Identifier(self.docs_table)
+
         # Count query
-        count_query = f"SELECT COUNT(*) FROM {self.docs_table} {where_sql}"
+        count_query = sql.SQL("SELECT COUNT(*) FROM {table} {where_sql}").format(
+            table=table, where_sql=where_sql
+        )
 
         # Data query
         offset = (page - 1) * page_size
-        query = f"""
+        query = sql.SQL("""
             SELECT
                 doc_id,
                 src_doc_raw_metadata,
@@ -1074,11 +1097,16 @@ class PostgresDocMixin:
                 map_pdf_url,
                 map_report_url,
                 sys_ocr_applied
-            FROM {self.docs_table}
+            FROM {table}
             {where_sql}
             ORDER BY {sort_col} {order_direction}
             LIMIT %s OFFSET %s
-        """
+        """).format(
+            table=table,
+            where_sql=where_sql,
+            sort_col=sql.SQL(sort_col),
+            order_direction=sql.SQL(order_direction),
+        )
 
         total = 0
         documents = []

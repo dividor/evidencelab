@@ -1,46 +1,59 @@
 name: CI
 
+# What runs where:
+# - Every pull request and every push: the quick checks. code-quality,
+#   security-scan (dependency audits, Bandit, Hadolint, Gitleaks), the unit
+#   and web tests, Terraform, and container-scan (the web image always; the
+#   API image only when the pull request changes what goes into it). About
+#   ten minutes. A merge to main skips container-scan: its pull request ran it.
+# - A release: pushing a vX.Y.Z-rc.N tag, or pushing to a release-X.Y patch
+#   branch, runs everything above plus the release jobs: integration-tests,
+#   the full container-scan and sbom. Demo E2E (demo-e2e.yml) runs then too.
+#   Publish images adds the release's names only once these have passed.
+# - Every day at 05:00 UTC, and by hand (Actions, CI, Run workflow): code-quality,
+#   security-scan and the full container-scan on main, with the same rules
+#   that block a pull request. A new advisory against code that hasn't changed
+#   then fails a run, and the scan-issue job opens an issue assigned to the
+#   repository's owner; the next passing scan closes it.
 on:
   push:
     branches: [ main, 'release-*', copilot/** ]
+    tags: [ 'v*-rc.*' ]
   pull_request:
     branches: [ main, 'release-*' ]
-  # Every Monday, and by hand (Actions, CI, Run workflow), the security jobs
-  # scan main again: code-quality, security-scan, sbom and container-scan, with
-  # the same rules that block a pull request. A new advisory against code that
-  # hasn't changed then fails a run, and GitHub emails whoever last changed this
-  # schedule. The tests run only on pushes and pull requests.
   schedule:
-    - cron: '0 5 * * 1'
+    - cron: '0 5 * * *'
   workflow_dispatch:
 
 permissions: {}
 
+# One run at a time for each branch, pull request and event. A newer push to a
+# branch or pull request cancels the older run, which its result would replace.
+# Tag runs are release tests, so they are never cancelled; each tag is its own
+# group, so they never wait on each other either.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   code-quality:
+    name: code-quality
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "18"
-          cache: "npm"
-          cache-dependency-path: ui/frontend/package-lock.json
-
-      - name: Cache pip packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
+          node-version: "22"
+          package-manager-cache: false
 
       - name: Install dependencies
         run: |
@@ -56,88 +69,89 @@ jobs:
           pre-commit run --all-files
 
   security-scan:
+    name: security-scan
     runs-on: ubuntu-latest
     needs: code-quality
     permissions:
-      security-events: write
-      contents: read
+      contents: read  # checking out the code; Gitleaks lists the pull request's commits
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "18"
-          cache: "npm"
-          cache-dependency-path: ui/frontend/package-lock.json
+          node-version: "22"
+          package-manager-cache: false
 
       # The scanners, at the versions in security-requirements.txt
       - name: Install scanners
         run: pip install -r security-requirements.txt
 
       # Python dependency vulnerability scanning. Any known advisory against a
-      # package the requirements files install fails the build.
+      # package in any of the repository's requirements files fails the build.
+      # The notebooks are a separate environment with their own pins, so they
+      # are audited on their own. So is the embedding server image: its file
+      # lists every package at an exact version, so pip-audit checks the list
+      # as written without installing it, and --strict fails the step if any
+      # package could not be looked up.
       - name: Run pip-audit
         run: |
           pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt --desc on
+          pip-audit -r notebooks/requirements.txt --desc on
+          pip-audit -r docker/embedding/requirements.txt --no-deps --disable-pip --strict --desc on
 
-      # Python SAST with Bandit. Any high-severity finding fails the build,
-      # with every check on. (pre-commit also fails on medium findings, with
-      # the checks it skips listed in .pre-commit-config.yaml.)
-      - name: Run Bandit (fails on high severity)
-        run: bandit -r pipeline/ ui/backend/ -lll
-
-      # The full list down to medium severity, kept as a report.
-      - name: Bandit report, medium and above
-        run: bandit -r pipeline/ ui/backend/ -ll --exit-zero -f json -o bandit-report.json
-        if: always()
-
-      - name: Upload Bandit Report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bandit-report
-          path: bandit-report.json
-        if: always()
+      # Python code security scan with Bandit. Any medium or high severity
+      # finding in these folders fails the build. Every check is on.
+      - name: Run Bandit (fails on medium and high severity)
+        run: bandit -r pipeline/ ui/backend/ mcp_server/ a2a_server/ scripts/ -ll
 
       # JavaScript dependency vulnerability scanning
       - name: Install frontend dependencies
         working-directory: ui/frontend
         run: npm ci
 
-      - name: Run npm audit
+      # Fails on a high or critical advisory, dev dependencies included, the
+      # same level as the other scanners.
+      - name: Audit the web app dependencies
         working-directory: ui/frontend
-        run: |
-          npm audit --audit-level=high || true
-        continue-on-error: true
+        run: npm audit --audit-level=high
 
       - name: Audit the Heatmapper app dependencies
         run: npm audit --prefix mcp_server/resources/heatmap --audit-level=high
 
-      # Dockerfile linting. Any warning fails the build.
+      - name: Audit the UX review tool's dependencies
+        run: npm audit --prefix .github/review/ux --audit-level=high
+
+      # Dockerfile linting. Any warning fails the build. One rule is off, and
+      # only for the Python image: DL3008 asks for every Debian package to be
+      # pinned to an exact version. Pinned versions would stop the image
+      # taking Debian's security fixes, and old versions vanish from Debian's
+      # servers, which breaks the build. Instead the base image is pinned by
+      # digest (Dependabot moves it), and Trivy below fails the build on any
+      # fixable high or critical advisory in the installed packages.
       - name: Run Hadolint on the Python image's Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: Dockerfile
-          ignore: DL3008,DL3013,DL3042
+          ignore: DL3008
 
       - name: Run Hadolint on the web image's Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: ui/frontend/Dockerfile.prod
-          ignore: DL3008,DL3013,DL3042
 
       - name: Run Hadolint on the development web Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: ui/frontend/Dockerfile
-          ignore: DL3008,DL3013,DL3042
 
       # Secret scanning with Gitleaks
       - name: Run Gitleaks
@@ -146,25 +160,83 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: gitleaks.toml
 
+      # Security problems in the workflows themselves, found by zizmor. It
+      # finds tokens left in checkouts, caches a pull request could poison,
+      # untrusted text run as shell, write permissions a job doesn't need,
+      # secrets outside an environment, and actions with known
+      # vulnerabilities. Every audit is on (the auditor persona), and any
+      # finding fails the build. The online audits read GitHub with the job's
+      # own token.
+      - name: Run zizmor on the workflows (fails on any finding)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: zizmor --persona auditor --format plain .github/
+
+  # GitHub's code analysis (CodeQL). It follows data from requests and other
+  # inputs to database queries, file paths, commands and web pages, which
+  # Bandit and ESLint, checking one line at a time, cannot. The results go to
+  # the repository's Security tab, and scripts/ci/codeql_gate.py fails the job
+  # on any high or critical finding. "actions" analyses the workflows in
+  # .github/workflows themselves.
+  codeql:
+    name: codeql (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    needs: code-quality
+    permissions:
+      actions: read          # the analysis reads this run's workflow details
+      contents: read         # check out the code
+      security-events: write # upload the results to the Security tab
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+
+      # Pull requests from forks get a read-only token, so their results are
+      # kept in the run instead of uploaded; the gate below reads them either way.
+      - name: Analyse with CodeQL
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+          output: codeql-results
+          upload: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'always' || 'never' }}
+
+      - name: Fail on high and critical CodeQL findings
+        run: python3 scripts/ci/codeql_gate.py codeql-results
+
+  # The list of everything in the images, made for each release.
   sbom:
+    name: sbom
+    if: github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release-')
     runs-on: ubuntu-latest
     needs: security-scan
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "18"
-          cache: "npm"
-          cache-dependency-path: ui/frontend/package-lock.json
+          node-version: "22"
+          package-manager-cache: false
 
       # Python SBOM (CycloneDX format)
       - name: Install cyclonedx-bom
@@ -193,12 +265,41 @@ jobs:
             sbom-javascript.json
         if: always()
 
+  # Builds and scans the production images. On a pull request (Dependabot's
+  # included) the web image always, and the API image only when the pull
+  # request changes what goes into it (scripts/ci/image_inputs.py); building
+  # the API image is most of this job's 13 minutes. A release, the daily scan
+  # of main and a run by hand scan both. A merge to main skips the job: its
+  # pull request ran it.
   container-scan:
-    if: github.actor != 'dependabot[bot]'
+    name: container-scan
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: security-scan
+    # Secrets come from the ENV1 environment, so a job without it can't read them.
+    environment: ENV1
+    permissions:
+      contents: read  # checking out the code
+      pull-requests: read  # the pull request's changed files decide what to scan
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Decide whether to scan the API image
+        id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            api=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate \
+              --jq '.[].filename' | python3 scripts/ci/image_inputs.py)
+          else
+            api=true
+          fi
+          echo "Scan the API image: $api"
+          echo "api=$api" >> "$GITHUB_OUTPUT"
 
       - name: Free disk space
         run: |
@@ -208,8 +309,10 @@ jobs:
           docker system prune -af
           df -h /
 
+      # Only for Docker Hub's pull rate limits. Dependabot and fork pull
+      # requests get no repository secrets, so they pull without logging in.
       - name: Log in to Docker Hub
-        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -223,6 +326,7 @@ jobs:
       # Scan the images production runs and publish-images.yml publishes:
       # the Python runtime target and the nginx UI build.
       - name: Build API image for scanning
+        if: steps.inputs.outputs.api == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -245,9 +349,10 @@ jobs:
       # secrets (GHSA-69fq-xp46-6x23). Use an immutable release's commit.
       # A high or critical finding in the API image that has a fixed version
       # fails the build. Findings Debian has not fixed yet are listed in the
-      # log but cannot be acted on, so they do not fail it; the weekly run
+      # log but cannot be acted on, so they do not fail it; the daily run
       # picks them up as soon as a fix is published.
       - name: Run Trivy on API image
+        if: steps.inputs.outputs.api == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: 'v0.76.2'
@@ -267,10 +372,135 @@ jobs:
           severity: 'CRITICAL,HIGH'
           exit-code: '1'
 
+  # Builds and scans the images of the services Evidence Lab runs beside its
+  # own code: Caddy, Postgres, Qdrant, the embedding server, Redis and
+  # Mailpit. Each is built from docker/<name>/Dockerfile: the official image,
+  # pinned by digest, with its operating-system packages upgraded (and, for
+  # Caddy and Postgres, their Go programs rebuilt with a current Go). Every
+  # compose file and every cloud deployment runs these builds, never the
+  # upstream images, so this job sees everything production runs.
+  #
+  # Each Dockerfile is linted on every run. On a pull request an image is
+  # built and scanned only when the pull request changes its folder or this
+  # file (scripts/ci/image_inputs.py); a release, the daily scan of main and
+  # a run by hand build and scan all of them.
+  service-images:
+    name: service-images (${{ matrix.image }})
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    needs: security-scan
+    # Secrets come from the ENV1 environment, so a job without it can't read them.
+    environment: ENV1
+    permissions:
+      contents: read  # checking out the code
+      pull-requests: read  # the pull request's changed files decide what to scan
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [caddy, embedding, mailpit, postgres, qdrant, redis]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # DL3008 is off for the same reason as for the Python image (see the
+      # security-scan job): pinned Debian package versions would block
+      # Debian's security fixes.
+      - name: Run Hadolint on the service image's Dockerfile
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: docker/${{ matrix.image }}/Dockerfile
+          ignore: DL3008
+
+      - name: Decide whether to scan the image
+        id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            scan=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate \
+              --jq '.[].filename' | python3 scripts/ci/image_inputs.py --service "$IMAGE")
+          else
+            scan=true
+          fi
+          echo "Scan the ${IMAGE} image: $scan"
+          echo "scan=$scan" >> "$GITHUB_OUTPUT"
+
+      # Only for Docker Hub's pull rate limits, as in container-scan.
+      - name: Log in to Docker Hub
+        if: steps.inputs.outputs.scan == 'true' && github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        if: steps.inputs.outputs.scan == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker
+
+      - name: Build the service image for scanning
+        if: steps.inputs.outputs.scan == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: docker/${{ matrix.image }}
+          tags: evidencelab-${{ matrix.image }}:scan
+
+      # A high or critical finding with a fixed version fails the build, the
+      # same rule as the API image. Findings upstream has not fixed are listed
+      # in the log; the daily run fails as soon as a fix is published.
+      - name: Run Trivy on the service image
+        if: steps.inputs.outputs.scan == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: 'v0.76.2'
+          image-ref: 'evidencelab-${{ matrix.image }}:scan'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: '1'
+
+  # The daily scan of main has no pull request to block, so its result
+  # becomes an issue someone must close: a failure opens one (or adds the run
+  # to the one already open), and a pass closes it. scripts/ci/scan_issue.py.
+  scan-issue:
+    name: scan-issue
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: [code-quality, security-scan, codeql, container-scan, service-images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read  # checking out the code
+      issues: write  # opening and closing the failed-scan issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open, update or close the scan issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          failed=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")')
+          if [ -n "$failed" ]; then
+            FAILED_JOBS="$failed" python3 scripts/ci/scan_issue.py failed
+          else
+            python3 scripts/ci/scan_issue.py passed
+          fi
+
   tests:
+    name: tests
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     needs: code-quality
+    # Secrets come from the ENV1 environment, so a job without it can't read them.
+    environment: ENV1
     env:
       HUGGINGFACE_API_KEY: ${{ secrets.HUGGINGFACE_API_KEY }}
       # The TOC classification tests call the uneg tag model (Azure Foundry)
@@ -282,19 +512,13 @@ jobs:
       POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
-
-      - name: Cache pip packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
+          python-version: '3.12'
 
       - name: Install dependencies
         run: |
@@ -316,9 +540,12 @@ jobs:
           path: coverage.xml
 
   integration-tests:
-    # Fork PRs receive no repository or environment secrets, so the compose
-    # stack cannot start; maintainers run this suite on a same-repo branch.
-    if: github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    name: integration-tests
+    # A release test: the whole Docker stack with real AI calls, about half
+    # an hour. It runs for a release candidate tag (vX.Y.Z-rc.N) or a push to
+    # a release-X.Y patch branch, not on pull requests or merges to main, and
+    # Publish images adds the release's names only once it has passed.
+    if: github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release-')
     runs-on: ubuntu-latest
     needs: [tests, ui-tests]
     environment: ENV1
@@ -328,18 +555,13 @@ jobs:
     # reports its own "UX review" check, and signs in to the model with the
     # job's OIDC token (id-token); the rest of the job only reads.
     permissions:
-      contents: read
-      pull-requests: write
-      checks: write
-      id-token: write
+      contents: read  # checking out the code
+      pull-requests: write  # the UX review's comment
+      checks: write  # the UX review's own check
+      id-token: write  # signing in to the model
     env:
       API_BASE_URL: ${{ vars.API_BASE_URL }}
       UI_BASE_URL: ${{ vars.UI_BASE_URL }}
-      API_SECRET_KEY: ${{ secrets.API_SECRET_KEY || 'ci-integration-test-key' }}
-      # The web interface's key is public, so it differs from API_SECRET_KEY:
-      # the MCP and A2A tests use API_SECRET_KEY, which MCP refuses when it is
-      # also the key built into the page.
-      REACT_APP_API_KEY: ${{ format('{0}-web', secrets.API_SECRET_KEY || 'ci-integration-test-key') }}
       DENSE_EMBEDDING_MODEL: ${{ vars.DENSE_EMBEDDING_MODEL }}
       QDRANT_HOST: ${{ vars.QDRANT_HOST }}
       CELERY_BROKER_URL: ${{ vars.CELERY_BROKER_URL }}
@@ -354,14 +576,51 @@ jobs:
       DATA_MOUNT_PATH: ${{ vars.DATA_MOUNT_PATH }}
       SHORT_QUERY_DENSE_WEIGHT: ${{ vars.SHORT_QUERY_DENSE_WEIGHT }}
       HUGGINGFACE_API_KEY: ${{ secrets.HUGGINGFACE_API_KEY }}
-      AUTH_SECRET_KEY: ${{ secrets.AUTH_SECRET_KEY }}
-      KEY_ENCRYPTION_KEY: ${{ secrets.KEY_ENCRYPTION_KEY }}
-      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+      # Translation in this stack uses the project's Azure Foundry model
+      # (gpt-4.1-mini), not Google. The translation step below says why.
+      TRANSLATION_PROVIDER: llm
+      TRANSLATION_LLM_MODEL: gpt-4.1-mini
     steps:
+      - name: Check the model keys are set
+        run: |
+          missing=""
+          [ -n "$AZURE_FOUNDRY_KEY" ] || missing="$missing AZURE_FOUNDRY_KEY"
+          [ -n "$HUGGINGFACE_API_KEY" ] || missing="$missing HUGGINGFACE_API_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::These secrets are empty for this run:$missing. Add them under Settings, Secrets and variables, Actions."
+            exit 1
+          fi
+
+      # The test stack is thrown away after the run, so its own secrets are
+      # made fresh for each run rather than stored: the API key, the sign-in
+      # signing key, the key that encrypts stored keys (a Fernet key, 32
+      # random bytes in URL-safe base64) and the database password. The web
+      # interface's key is public, so it differs from API_SECRET_KEY: the MCP
+      # and A2A tests use API_SECRET_KEY, which MCP refuses when it is also
+      # the key built into the page.
+      - name: Make this run's test-stack secrets
+        run: |
+          api_key=$(openssl rand -hex 32)
+          web_key=$(openssl rand -hex 32)
+          auth_key=$(openssl rand -hex 32)
+          fernet_key=$(openssl rand -base64 32 | tr '+/' '-_')
+          db_password=$(openssl rand -hex 16)
+          for value in "$api_key" "$web_key" "$auth_key" "$fernet_key" "$db_password"; do
+            echo "::add-mask::$value"
+          done
+          {
+            echo "API_SECRET_KEY=$api_key"
+            echo "REACT_APP_API_KEY=$web_key"
+            echo "AUTH_SECRET_KEY=$auth_key"
+            echo "KEY_ENCRYPTION_KEY=$fernet_key"
+            echo "POSTGRES_PASSWORD=$db_password"
+          } >> "$GITHUB_ENV"
+
       # Two commits deep, so the UX review can see this pull request's change
       # (`git diff HEAD^1 HEAD` on the pull request merged into its base).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 2
 
       - name: Free disk space
@@ -406,6 +665,8 @@ jobs:
           AUTH_SECRET_KEY=${AUTH_SECRET_KEY}
           KEY_ENCRYPTION_KEY=${KEY_ENCRYPTION_KEY}
           POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+          TRANSLATION_PROVIDER=${TRANSLATION_PROVIDER}
+          TRANSLATION_LLM_MODEL=${TRANSLATION_LLM_MODEL}
           EOF
         working-directory: ${{ github.workspace }}
 
@@ -414,8 +675,10 @@ jobs:
           test -f .env || touch .env
         working-directory: ${{ github.workspace }}
 
+      # Only for Docker Hub's pull rate limits. Dependabot and fork pull
+      # requests get no repository secrets, so they pull without logging in.
       - name: Log in to Docker Hub
-        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -471,13 +734,19 @@ jobs:
         run: |
           docker compose exec -T pipeline /bin/bash -lc "API_BASE_URL=http://api:8000 UI_BASE_URL=http://ui:3000 pytest tests/integration -v -s --ignore=tests/integration/test_translation_integration.py"
 
-      # The translation tests call Google's free translate endpoint, which
-      # intermittently answers CI runners with an error page for hours at a
-      # time. They still run on every PR and report their result here, but a
-      # third-party outage must not block a merge, so this step cannot fail
-      # the job. A failure shows as a warning annotation on the run.
-      - name: Run translation integration tests (external service, non-blocking)
-        continue-on-error: true
+      # The translation tests send real text, including one over 5000
+      # characters that has to be split into pieces, to a real translation
+      # service and check that French comes back with the citation numbers
+      # intact. A failure here fails the job.
+      #
+      # The stack uses the LLM translation provider with gpt-4.1-mini on the
+      # project's Azure Foundry (TRANSLATION_PROVIDER and
+      # TRANSLATION_LLM_MODEL in the job's env above), using the
+      # AZURE_FOUNDRY_KEY the job already has. It does not use the stock
+      # default, Google's free translate page: Google refuses requests from
+      # GitHub's runners with "too many requests", so with Google these tests
+      # failed on every run.
+      - name: Run translation integration tests
         run: |
           docker compose exec -T pipeline /bin/bash -lc "API_BASE_URL=http://api:8000 UI_BASE_URL=http://ui:3000 pytest tests/integration/test_translation_integration.py -v -s"
 
@@ -487,6 +756,10 @@ jobs:
       # Chrome through Playwright MCP. scripts/ci/review_comment.py posts its
       # findings on the pull request and reports them as a separate "UX review"
       # check; none of these steps can fail this job.
+      # Paused while the review service has no API credits. This job now runs
+      # only for releases, which have no pull request, so these steps find
+      # nothing to review: the review needs a pull-request job of its own
+      # before it is switched back on.
       - name: Find web app changes
         id: ui-changes
         if: github.event_name == 'pull_request'
@@ -499,9 +772,10 @@ jobs:
       - name: Set up Node.js for the UX review
         if: steps.ui-changes.outputs.scope != ''
         continue-on-error: true
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
+          package-manager-cache: false
 
       - name: Install the UX review's browser tool
         id: ux-tool
@@ -551,10 +825,10 @@ jobs:
         id: ux
         # Paused while the review workspace is out of API credits.
         # if: steps.ui-changes.outputs.scope != '' && steps.ux-browser.outcome == 'success'
-        if: ${{ false }}
+        if: false
         continue-on-error: true
         timeout-minutes: 30
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
         with:
           # Workload identity federation: the job's GitHub OIDC token is
           # exchanged for a short-lived token, so no API key is stored.
@@ -591,7 +865,7 @@ jobs:
 
       - name: Keep the UX review's screenshots
         # if: always() && steps.ui-changes.outputs.scope != ''
-        if: ${{ false }}
+        if: false
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -601,7 +875,7 @@ jobs:
 
       - name: Post the UX review
         # if: always() && steps.ui-changes.outputs.scope != ''
-        if: ${{ false }}
+        if: false
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -626,6 +900,7 @@ jobs:
         working-directory: ${{ github.workspace }}
 
   ux-fix:
+    name: ux-fix
     # After a UX review with findings, the model fixes them on the pull
     # request's branch and scripts/ci/fix_pr.py opens the fix as a pull request
     # into that branch, for its author to review and merge. Its own job, so the
@@ -643,17 +918,18 @@ jobs:
     # contents and pull-requests: the fix branch and its pull request.
     # id-token: signing in to the model.
     permissions:
-      contents: write
-      pull-requests: write
-      id-token: write
+      contents: write  # pushing the fix branch
+      pull-requests: write  # opening the fix pull request
+      id-token: write  # signing in to the model
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ github.head_ref }}
           fetch-depth: 0
 
       - name: Fix the UX review's findings
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
         with:
           anthropic_federation_rule_id: ${{ vars.AI_REVIEW_FEDERATION_RULE_ID }}
           anthropic_organization_id: ${{ vars.AI_REVIEW_ORGANIZATION_ID }}
@@ -691,6 +967,7 @@ jobs:
         run: python3 scripts/ci/fix_pr.py ux
 
   terraform:
+    name: terraform (${{ matrix.template }})
     # Checks the cloud deployment templates: formatting, validity, and the
     # plan-only tests in deploy/<cloud>/tests (mocked providers, no cloud
     # account).
@@ -706,6 +983,8 @@ jobs:
         working-directory: deploy/${{ matrix.template }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -726,26 +1005,38 @@ jobs:
         run: terraform test
 
   ui-tests:
+    name: ui-tests
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     needs: tests
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "18"
-          cache: "npm"
-          cache-dependency-path: ui/frontend/package-lock.json
+          node-version: "22"
+          package-manager-cache: false
 
       - name: Install frontend dependencies
         run: npm ci
         working-directory: ui/frontend
 
       - name: Copy UI config.json
-        run: cp "${{ github.workspace }}/config.json" "${{ github.workspace }}/ui/frontend/src/config.json"
+        run: cp "$GITHUB_WORKSPACE/config.json" "$GITHUB_WORKSPACE/ui/frontend/src/config.json"
 
       - name: Run UI unit tests
-        run: npm test -- --watchAll=false
+        run: npm test
+        working-directory: ui/frontend
+
+      - name: Lint the web app
+        run: npm run lint
+        working-directory: ui/frontend
+
+      # Type check, production build, and the build's own checks (no inline
+      # script, source map, inline font or eval: scripts/check-build.js).
+      - name: Build the web app
+        run: npm run build
         working-directory: ui/frontend

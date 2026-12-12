@@ -15,6 +15,153 @@ branch_labels = None
 depends_on = None
 
 
+# The SQL for each table is fixed text: the table names are part of this
+# migration, not values passed in.
+_CREATE_INDEXES = {
+    "docs_uneg": """
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT FROM pg_tables
+                    WHERE schemaname = 'public' AND tablename = 'docs_uneg'
+                ) THEN
+                    CREATE INDEX IF NOT EXISTS ix_docs_uneg_title_trgm
+                        ON docs_uneg USING gin (map_title gin_trgm_ops);
+                    CREATE INDEX IF NOT EXISTS ix_docs_uneg_summary_trgm
+                        ON docs_uneg USING gin (sys_summary gin_trgm_ops);
+                    CREATE INDEX IF NOT EXISTS ix_docs_uneg_file_format
+                        ON docs_uneg((sys_data->>'sys_file_format'));
+                    CREATE INDEX IF NOT EXISTS ix_docs_uneg_toc_approved
+                        ON docs_uneg(((sys_data->>'sys_toc_approved')::boolean));
+                    -- sys_taxonomies is added dynamically by the pipeline;
+                    -- only create index if column exists
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'docs_uneg'
+                          AND column_name = 'sys_taxonomies'
+                    ) THEN
+                        CREATE INDEX IF NOT EXISTS ix_docs_uneg_taxonomies
+                            ON docs_uneg USING gin (sys_taxonomies);
+                    END IF;
+                END IF;
+            END
+            $$;
+        """,
+    "docs_wb": """
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT FROM pg_tables
+                    WHERE schemaname = 'public' AND tablename = 'docs_wb'
+                ) THEN
+                    CREATE INDEX IF NOT EXISTS ix_docs_wb_title_trgm
+                        ON docs_wb USING gin (map_title gin_trgm_ops);
+                    CREATE INDEX IF NOT EXISTS ix_docs_wb_summary_trgm
+                        ON docs_wb USING gin (sys_summary gin_trgm_ops);
+                    CREATE INDEX IF NOT EXISTS ix_docs_wb_file_format
+                        ON docs_wb((sys_data->>'sys_file_format'));
+                    CREATE INDEX IF NOT EXISTS ix_docs_wb_toc_approved
+                        ON docs_wb(((sys_data->>'sys_toc_approved')::boolean));
+                    -- sys_taxonomies is added dynamically by the pipeline;
+                    -- only create index if column exists
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'docs_wb'
+                          AND column_name = 'sys_taxonomies'
+                    ) THEN
+                        CREATE INDEX IF NOT EXISTS ix_docs_wb_taxonomies
+                            ON docs_wb USING gin (sys_taxonomies);
+                    END IF;
+                END IF;
+            END
+            $$;
+        """,
+    "docs_gcf": """
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT FROM pg_tables
+                    WHERE schemaname = 'public' AND tablename = 'docs_gcf'
+                ) THEN
+                    CREATE INDEX IF NOT EXISTS ix_docs_gcf_title_trgm
+                        ON docs_gcf USING gin (map_title gin_trgm_ops);
+                    CREATE INDEX IF NOT EXISTS ix_docs_gcf_summary_trgm
+                        ON docs_gcf USING gin (sys_summary gin_trgm_ops);
+                    CREATE INDEX IF NOT EXISTS ix_docs_gcf_file_format
+                        ON docs_gcf((sys_data->>'sys_file_format'));
+                    CREATE INDEX IF NOT EXISTS ix_docs_gcf_toc_approved
+                        ON docs_gcf(((sys_data->>'sys_toc_approved')::boolean));
+                    -- sys_taxonomies is added dynamically by the pipeline;
+                    -- only create index if column exists
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'docs_gcf'
+                          AND column_name = 'sys_taxonomies'
+                    ) THEN
+                        CREATE INDEX IF NOT EXISTS ix_docs_gcf_taxonomies
+                            ON docs_gcf USING gin (sys_taxonomies);
+                    END IF;
+                END IF;
+            END
+            $$;
+        """,
+}
+
+_DROP_INDEXES = {
+    "docs_uneg": """
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT FROM pg_tables
+                    WHERE schemaname = 'public' AND tablename = 'docs_uneg'
+                ) THEN
+                    DROP INDEX IF EXISTS ix_docs_uneg_title_trgm;
+                    DROP INDEX IF EXISTS ix_docs_uneg_summary_trgm;
+                    DROP INDEX IF EXISTS ix_docs_uneg_taxonomies;
+                    DROP INDEX IF EXISTS ix_docs_uneg_file_format;
+                    DROP INDEX IF EXISTS ix_docs_uneg_toc_approved;
+                END IF;
+            END
+            $$;
+        """,
+    "docs_wb": """
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT FROM pg_tables
+                    WHERE schemaname = 'public' AND tablename = 'docs_wb'
+                ) THEN
+                    DROP INDEX IF EXISTS ix_docs_wb_title_trgm;
+                    DROP INDEX IF EXISTS ix_docs_wb_summary_trgm;
+                    DROP INDEX IF EXISTS ix_docs_wb_taxonomies;
+                    DROP INDEX IF EXISTS ix_docs_wb_file_format;
+                    DROP INDEX IF EXISTS ix_docs_wb_toc_approved;
+                END IF;
+            END
+            $$;
+        """,
+    "docs_gcf": """
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT FROM pg_tables
+                    WHERE schemaname = 'public' AND tablename = 'docs_gcf'
+                ) THEN
+                    DROP INDEX IF EXISTS ix_docs_gcf_title_trgm;
+                    DROP INDEX IF EXISTS ix_docs_gcf_summary_trgm;
+                    DROP INDEX IF EXISTS ix_docs_gcf_taxonomies;
+                    DROP INDEX IF EXISTS ix_docs_gcf_file_format;
+                    DROP INDEX IF EXISTS ix_docs_gcf_toc_approved;
+                END IF;
+            END
+            $$;
+        """,
+}
+
+
 def upgrade() -> None:
     # 1. Enable pg_trgm extension if not exists
     op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
@@ -60,54 +207,10 @@ def upgrade() -> None:
         # No, creating index on non-existent table fails.
         # Let's just use a DO block in SQL?
 
-        op.execute(f"""
-            DO $$
-            BEGIN
-                IF EXISTS (
-                    SELECT FROM pg_tables
-                    WHERE schemaname = 'public' AND tablename = '{table}'
-                ) THEN
-                    CREATE INDEX IF NOT EXISTS ix_{table}_title_trgm
-                        ON {table} USING gin (map_title gin_trgm_ops);
-                    CREATE INDEX IF NOT EXISTS ix_{table}_summary_trgm
-                        ON {table} USING gin (sys_summary gin_trgm_ops);
-                    CREATE INDEX IF NOT EXISTS ix_{table}_file_format
-                        ON {table}((sys_data->>'sys_file_format'));
-                    CREATE INDEX IF NOT EXISTS ix_{table}_toc_approved
-                        ON {table}(((sys_data->>'sys_toc_approved')::boolean));
-                    -- sys_taxonomies is added dynamically by the pipeline;
-                    -- only create index if column exists
-                    IF EXISTS (
-                        SELECT 1 FROM information_schema.columns
-                        WHERE table_schema = 'public'
-                          AND table_name = '{table}'
-                          AND column_name = 'sys_taxonomies'
-                    ) THEN
-                        CREATE INDEX IF NOT EXISTS ix_{table}_taxonomies
-                            ON {table} USING gin (sys_taxonomies);
-                    END IF;
-                END IF;
-            END
-            $$;
-        """)
+        op.execute(_CREATE_INDEXES[table])
 
 
 def downgrade() -> None:
     tables = ["docs_uneg", "docs_wb", "docs_gcf"]
     for table in tables:
-        op.execute(f"""
-            DO $$
-            BEGIN
-                IF EXISTS (
-                    SELECT FROM pg_tables
-                    WHERE schemaname = 'public' AND tablename = '{table}'
-                ) THEN
-                    DROP INDEX IF EXISTS ix_{table}_title_trgm;
-                    DROP INDEX IF EXISTS ix_{table}_summary_trgm;
-                    DROP INDEX IF EXISTS ix_{table}_taxonomies;
-                    DROP INDEX IF EXISTS ix_{table}_file_format;
-                    DROP INDEX IF EXISTS ix_{table}_toc_approved;
-                END IF;
-            END
-            $$;
-        """)
+        op.execute(_DROP_INDEXES[table])

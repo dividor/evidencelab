@@ -9,11 +9,15 @@ const TEXT =
   'Cash transfers improved food consumption scores. Market functionality ' +
   'gated the effect. Cash transfers improved dietary diversity less durably.';
 
+const FOOD_CONSUMPTION = 'food consumption';
+const MARKET_FUNCTIONALITY = 'Market functionality';
+const CASH_TRANSFERS_IMPROVED = 'Cash transfers improved';
+
 describe('buildAnchor', () => {
   it('captures the selection with surrounding context', () => {
-    const start = TEXT.indexOf('food consumption');
+    const start = TEXT.indexOf(FOOD_CONSUMPTION);
     const anchor = buildAnchor(TEXT, start, start + 'food consumption'.length);
-    expect(anchor.quote).toBe('food consumption');
+    expect(anchor.quote).toBe(FOOD_CONSUMPTION);
     expect(anchor.quotePrefix.endsWith('improved ')).toBe(true);
     expect(anchor.quoteSuffix.startsWith(' scores')).toBe(true);
   });
@@ -36,28 +40,28 @@ describe('buildAnchor', () => {
 
 describe('locateAnchor', () => {
   it('finds a unique quote', () => {
-    const range = locateAnchor(TEXT, { quote: 'Market functionality' });
+    const range = locateAnchor(TEXT, { quote: MARKET_FUNCTIONALITY });
     expect(range).not.toBeNull();
-    expect(TEXT.slice(range!.start, range!.end)).toBe('Market functionality');
+    expect(TEXT.slice(range!.start, range!.end)).toBe(MARKET_FUNCTIONALITY);
   });
 
   it('survives re-wrapped whitespace', () => {
-    const rewrapped = TEXT.replace('food consumption', 'food\n   consumption');
-    const range = locateAnchor(rewrapped, { quote: 'food consumption' });
+    const rewrapped = TEXT.replace(FOOD_CONSUMPTION, 'food\n   consumption');
+    const range = locateAnchor(rewrapped, { quote: FOOD_CONSUMPTION });
     expect(range).not.toBeNull();
     expect(rewrapped.slice(range!.start, range!.end)).toBe('food\n   consumption');
   });
 
   it('uses context to pick between repeated phrases', () => {
-    const second = TEXT.lastIndexOf('Cash transfers improved');
+    const second = TEXT.lastIndexOf(CASH_TRANSFERS_IMPROVED);
     const anchor = buildAnchor(TEXT, second, second + 'Cash transfers improved'.length);
     const range = locateAnchor(TEXT, anchor);
     expect(range!.start).toBe(second);
   });
 
   it('returns the first occurrence when there is no context to judge by', () => {
-    const range = locateAnchor(TEXT, { quote: 'Cash transfers improved' });
-    expect(range!.start).toBe(TEXT.indexOf('Cash transfers improved'));
+    const range = locateAnchor(TEXT, { quote: CASH_TRANSFERS_IMPROVED });
+    expect(range!.start).toBe(TEXT.indexOf(CASH_TRANSFERS_IMPROVED));
   });
 
   it('returns null when the passage is gone', () => {
@@ -72,11 +76,11 @@ describe('locateAnchor', () => {
 
 describe('isOrphaned', () => {
   it('is false while the quote is present', () => {
-    expect(isOrphaned(TEXT, { quote: 'Market functionality' })).toBe(false);
+    expect(isOrphaned(TEXT, { quote: MARKET_FUNCTIONALITY })).toBe(false);
   });
 
   it('is true once the section no longer contains it', () => {
-    expect(isOrphaned('Entirely rewritten section.', { quote: 'Market functionality' })).toBe(
+    expect(isOrphaned('Entirely rewritten section.', { quote: MARKET_FUNCTIONALITY })).toBe(
       true,
     );
   });

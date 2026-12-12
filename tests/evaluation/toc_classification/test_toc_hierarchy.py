@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
 
 import fitz  # noqa: E402
 import openpyxl  # noqa: E402
-from jinja2 import Environment, FileSystemLoader  # noqa: E402
+from jinja2 import Environment, FileSystemLoader, select_autoescape  # noqa: E402
 from langchain_core.messages import HumanMessage  # noqa: E402
 from openpyxl.styles import Alignment, Font, PatternFill  # noqa: E402
 
@@ -30,7 +30,14 @@ from utils.llm_factory import get_llm  # noqa: E402
 # Initialize Jinja2 environment for loading templates
 PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
 PROMPTS_DIR = PROJECT_ROOT / "prompts"
-jinja_env = Environment(loader=FileSystemLoader(str(PROMPTS_DIR)))
+# The prompts are plain text, not HTML, so nothing is HTML-escaped; only
+# .html and .xml templates would be.
+jinja_env = Environment(
+    loader=FileSystemLoader(str(PROMPTS_DIR)),
+    autoescape=select_autoescape(
+        enabled_extensions=("html", "xml"), default_for_string=False, default=False
+    ),
+)
 
 # Evaluation model configuration
 JUDGE_LLM = "Qwen/Qwen2.5-72B-Instruct"

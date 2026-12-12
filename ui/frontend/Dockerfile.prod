@@ -1,4 +1,4 @@
-# Production Dockerfile for React frontend
+# Production Dockerfile for the web app (React, built with Vite)
 # Multi-stage build: build static assets, serve with nginx
 #
 # The built files (HTML, JavaScript, CSS) are the same on every platform, so
@@ -9,15 +9,17 @@
 # (the openssl upgrade) also runs on the build machine's platform.
 
 # Stage 1: the JavaScript packages, which Docker can reuse from its cache
-FROM --platform=$BUILDPLATFORM node:18-alpine AS dependencies
+# Node 22 LTS, pinned by digest like the Python image's Dockerfile, so a
+# rebuild uses the same Node until the digest is changed on purpose.
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS dependencies
 
 WORKDIR /app
 
 # Copy package files from ui/frontend
-COPY ui/frontend/package.json ui/frontend/package-lock.json* ./
+COPY ui/frontend/package.json ui/frontend/package-lock.json ./
 
-# Install dependencies
-RUN npm ci --legacy-peer-deps
+# Install exactly the versions in package-lock.json
+RUN npm ci
 
 # Stage 2: build the page. Always build this stage afresh, never from Docker's
 # cache (--no-cache-filter builder, or no_cache in a compose file): the API key
@@ -88,14 +90,10 @@ ENV REACT_APP_SITE_URL=${REACT_APP_SITE_URL}
 ARG REACT_APP_CONTACT_EMAIL=
 ENV REACT_APP_CONTACT_EMAIL=${REACT_APP_CONTACT_EMAIL}
 
-# Keep Create React App's small webpack runtime as a file instead of an inline
-# <script> in index.html, so the Content-Security-Policy can allow scripts from
-# this site only (script-src 'self'), with no inline exception.
-ENV INLINE_RUNTIME_CHUNK=false
-
-# Leave out source maps. They would publish the readable source of the web
-# app, comments included, to anyone who opens the site.
-ENV GENERATE_SOURCEMAP=false
+# Vite writes no inline <script> and no source maps (vite.config.ts), so the
+# Content-Security-Policy can allow scripts from this site only and nobody can
+# read the app's source. The build's last step, scripts/check-build.js, fails
+# the build if either appears, or if a script uses eval.
 
 # The web interface's API key (REACT_APP_API_KEY) comes in as a build secret
 # named react_app_api_key, not as a build argument, because Docker keeps build
@@ -117,7 +115,7 @@ RUN --mount=type=secret,id=react_app_api_key \
 # modules, which this config never loads. Those modules are what bring libxml2
 # and libxslt into nginx:alpine, so leaving them out keeps their advisories out
 # of the image.
-FROM nginx:alpine-slim AS nginx-base
+FROM nginx:alpine-slim@sha256:c293b28729906d97fa5302fce3bd79bd27a3ea9a5d9604e21c6ff0ebf14549fc AS nginx-base
 
 # Stage 3: the nginx image's files with Alpine's current openssl and BusyBox
 # nginx:alpine-slim is rebuilt only from time to time, so it can be behind
@@ -133,7 +131,7 @@ FROM nginx:alpine-slim AS nginx-base
 # only sets up its command links, which the base image already has and which
 # point at /bin/busybox, so the new binary keeps them (checked: the same 304
 # links, and /bin/sh runs, on amd64 and arm64).
-FROM --platform=$BUILDPLATFORM nginx:alpine-slim AS nginx-updated
+FROM --platform=$BUILDPLATFORM nginx:alpine-slim@sha256:c293b28729906d97fa5302fce3bd79bd27a3ea9a5d9604e21c6ff0ebf14549fc AS nginx-updated
 COPY --from=nginx-base / /target
 # Each package names the first version with the fix, so apk refuses an older
 # one and still takes any later one.
@@ -142,7 +140,7 @@ RUN apk --root=/target --no-cache --no-scripts add --upgrade \
     "busybox>=1.37.0-r32" "busybox-binsh>=1.37.0-r32" "ssl_client>=1.37.0-r32"
 
 # Stage 4: Production server with nginx
-FROM nginx:alpine-slim AS production
+FROM nginx:alpine-slim@sha256:c293b28729906d97fa5302fce3bd79bd27a3ea9a5d9604e21c6ff0ebf14549fc AS production
 
 # The nginx image's files again, with the upgraded packages in place of the
 # base's.

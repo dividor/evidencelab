@@ -117,6 +117,9 @@ class TestOpenFixPr:
         assert ["git", "checkout", "-b", branch] in commands
         assert ["git", "add", "-A", "--", "docs/"] in commands
         assert ["git", "push", "origin", branch] in commands
+        # Git is given the token only after the model's step, just before the push.
+        setup = commands.index(["gh", "auth", "setup-git"])
+        assert setup < commands.index(["git", "push", "origin", branch])
         create, body = next((a, i) for a, i in cmds.calls if a[1:3] == ["pr", "create"])
         assert create[create.index("--base") + 1] == "ci/pr-docs-ux-checks"
         assert create[create.index("--head") + 1] == branch

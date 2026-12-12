@@ -18,6 +18,7 @@ import os
 import sys
 
 from dotenv import load_dotenv
+from psycopg2 import sql
 
 # Add project root to path
 sys.path.append(
@@ -34,6 +35,16 @@ logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+
+def tagged_docs_query(docs_table: str) -> sql.Composed:
+    """SELECT of every document in ``docs_table`` that has taxonomy tags."""
+    return sql.SQL("""
+        SELECT doc_id, sys_taxonomies
+        FROM {}
+        WHERE sys_taxonomies IS NOT NULL
+        ORDER BY doc_id
+    """).format(sql.Identifier(docs_table))
 
 
 def backpopulate_taxonomies(data_source="uneg", dry_run=False):
@@ -65,12 +76,7 @@ def backpopulate_taxonomies(data_source="uneg", dry_run=False):
     logger.info("Fetching documents from Postgres...")
 
     # Query to get all doc_ids with their taxonomies
-    docs_query = f"""
-        SELECT doc_id, sys_taxonomies
-        FROM docs_{data_source}
-        WHERE sys_taxonomies IS NOT NULL
-        ORDER BY doc_id
-    """
+    docs_query = tagged_docs_query(pg.docs_table)
 
     with pg._get_conn() as conn:
         with conn.cursor() as cur:

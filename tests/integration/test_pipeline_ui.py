@@ -44,6 +44,8 @@ DATA_SOURCE = "uneg"  # Use main data source
 DATASET_LABEL = "UN Humanitarian Evaluation Reports"
 MODEL_COMBO = "Azure Foundry"
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
+# A search can wait for the embedding and reranking models to load.
+SEARCH_TIMEOUT_SECONDS = 120
 API_KEY = os.getenv("API_SECRET_KEY")  # Get API key from environment
 RUN_PIPELINE_ON_HOST = os.getenv("RUN_PIPELINE_ON_HOST", "0") == "1"
 
@@ -539,6 +541,7 @@ class TestPipelineIntegration:
                 "title": TEST_DOCUMENT_TITLE,
                 "limit": 10,
             },
+            timeout=SEARCH_TIMEOUT_SECONDS,
         )
 
         assert response.status_code == 200
@@ -577,6 +580,7 @@ class TestPipelineIntegration:
                 "title": TEST_DOCUMENT_TITLE,
                 "limit": 50,  # Look at many results to find one with a table
             },
+            timeout=SEARCH_TIMEOUT_SECONDS,
         )
 
         assert response.status_code == 200
@@ -627,6 +631,7 @@ class TestPipelineIntegration:
                 "title": TEST_DOCUMENT_TITLE,
                 "limit": 10,
             },
+            timeout=SEARCH_TIMEOUT_SECONDS,
         )
 
         assert response.status_code == 200
@@ -1350,6 +1355,7 @@ class TestPipelineIntegration:
                 "title": TEST_DOCUMENT_TITLE,
                 "limit": 5,
             },
+            timeout=SEARCH_TIMEOUT_SECONDS,
         )
         assert response.status_code == 200, f"Search API failed: {response.status_code}"
         data = response.json()

@@ -139,9 +139,12 @@ def test_google_provider_when_same_language_or_empty_then_no_request():
 
 
 @pytest.mark.unit
-def test_google_provider_when_result_empty_then_returns_input():
+def test_google_provider_when_result_empty_then_error():
+    """An empty result is a failure, never the English input passed off as
+    the translation."""
     with patch.object(tp.requests, "get", return_value=_page('<div class="t0"></div>')):
-        assert GoogleTranslateProvider().translate("hello", "en", "fr") == "hello"
+        with pytest.raises(TranslationError, match="empty translation"):
+            GoogleTranslateProvider().translate("hello", "en", "fr")
 
 
 @pytest.mark.unit

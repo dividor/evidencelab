@@ -164,10 +164,18 @@ and millilitres (mL). The XLSX export has the same figures in kWh, kg CO₂e and
 litres.
 
 **How it is worked out.** Each AI call is estimated when it is recorded. EcoLogits
-works out the call's footprint from four things: how many output tokens the
-model wrote, how big the model is, the hardware such models usually run on,
-and the data centre's efficiency and electricity. Each call uses its own
-model, so a line that adds up calls to several models is still right.
+works out the call's footprint from five things: how many output tokens the
+model wrote, how big the model is, how fast it writes, the hardware such
+models usually run on, and the data centre's efficiency and electricity. Each
+call uses its own model, so a line that adds up calls to several models is
+still right.
+
+**Figures can change a little when Evidence Lab is upgraded.** EcoLogits
+updates the figures it holds for each model, and a new Evidence Lab release
+may bring a newer EcoLogits. From then on, the same call can get a slightly
+different estimate. Calls recorded before the upgrade keep the figures they
+were given at the time. The pop-up described below always shows the EcoLogits
+version in use now.
 
 The figures are ranges because some of these inputs are uncertain. Most model
 makers don't publish how big their models are. EcoLogits estimates their size

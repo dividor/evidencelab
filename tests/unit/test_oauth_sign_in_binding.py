@@ -654,7 +654,10 @@ class TestAllowedEmailDomains:
         assert not any(c.startswith("evidencelab_auth=") for c in cookies)
         cleared = [c for c in cookies if c.startswith(f"{_OAUTH_FLOW_COOKIE}=")]
         assert cleared and "Max-Age=0" in cleared[0]
-        assert "example.org" in caplog.text
+        refused = [
+            r for r in caplog.records if r.msg.startswith("OAuth %s sign-in refused")
+        ]
+        assert [r.args[-1] for r in refused] == ["example.org"]
         assert "person@example.org" not in caplog.text
 
     def test_callback_when_domain_allowed_then_signs_in(

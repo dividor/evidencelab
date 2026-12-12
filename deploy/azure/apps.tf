@@ -43,6 +43,12 @@ locals {
   public_fqdn = local.sleep_on ? local.door_fqdn : local.ui_fqdn
   site_url    = var.waf_enabled ? "https://${azurerm_cdn_frontdoor_endpoint.main[0].host_name}" : "https://${local.public_fqdn}"
   app_image   = "${var.evidencelab_image}:${var.evidencelab_version}"
+  # Evidence Lab publishes its Qdrant and embedding server builds next to the
+  # Python image, with the same tags (publish-images.yml). A digest pins only
+  # the Python image, so the others take the tag in front of it:
+  # "sha-1234567@sha256:..." runs evidencelab-qdrant:sha-1234567.
+  images_tag      = split("@", var.evidencelab_version)[0]
+  embedding_image = coalesce(var.embedding_image, "${var.evidencelab_image}-embedding:${local.images_tag}")
 
   # Apps in the environment reach each other by app name. The api, mcp and
   # embedding apps take plain TCP: the environment's HTTP routing picks the
@@ -128,7 +134,9 @@ locals {
       command = ["python", "-m", "mcp_server.http_server"]
       port    = 8001
       size    = var.mcp
-      env     = {}
+      # The MCP server has no default address; listen on all of them so the
+      # ui app reaches it.
+      env = { MCP_HOST = "0.0.0.0" }
     }
   }
 
@@ -257,7 +265,7 @@ resource "azurerm_container_app" "embedding" {
 
     container {
       name   = "embedding"
-      image  = var.embedding_image
+      image  = local.embedding_image
       cpu    = var.embedding.cpu
       memory = var.embedding.memory
       args   = ["v2"]

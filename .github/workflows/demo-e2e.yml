@@ -1,12 +1,25 @@
 name: Demo E2E
 
+# Demo E2E is one of the release tests: it runs for a release and blocks it,
+# not on every merge. A release candidate tag (vX.Y.Z-rc.N) or a push to a
+# release-X.Y patch branch starts it, and Publish images adds the release's
+# names only once it has passed on that commit. It can also be started by hand
+# (Actions, Demo E2E, Run workflow), and it runs on feature/demo-** branches
+# while the demo itself is being changed.
 on:
   workflow_dispatch:
-  schedule:
-    # Weekly on Monday at 06:00 UTC
-    - cron: '0 6 * * 1'
   push:
-    branches: [ main, feature/demo-** ]
+    branches: [ 'release-*', feature/demo-** ]
+    tags: [ 'v*-rc.*' ]
+
+# Nothing by default; the job below asks for what it needs.
+permissions: {}
+
+# One run at a time for each branch or tag. A newer push to a branch cancels the
+# older run; tag runs are release tests and are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   demo-e2e:
@@ -21,6 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: ENV1
     timeout-minutes: 90
+    permissions:
+      contents: read  # checking out the code
 
     env:
       # Injected from GH secrets/vars — demo --ci mode will re-use these
@@ -35,6 +50,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Free disk space
         run: |
@@ -51,15 +68,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
-
-      - name: Cache pip packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
+          python-version: '3.12'
 
       - name: Install Python dependencies
         run: |
@@ -78,7 +87,9 @@ jobs:
       # this matrix entry's combo.
       # ----------------------------------------------------------------
       - name: Run demo setup (write .env + configure datasource)
-        run: python scripts/demo/run_demo.py --ci --setup-only --provider ${{ matrix.provider }}
+        env:
+          PROVIDER: ${{ matrix.provider }}
+        run: python scripts/demo/run_demo.py --ci --setup-only --provider "$PROVIDER"
 
       # ----------------------------------------------------------------
       # Step 2: Build and start all Docker services

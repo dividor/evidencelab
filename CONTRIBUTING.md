@@ -43,7 +43,7 @@ All contributions must meet the following requirements before they will be accep
 
 6. **Documentation** — a change that users or administrators see (a screen or control, a setting, an environment variable, a `config.json` field, API or MCP behaviour, a deployment option, a removed feature) updates the online docs in `docs/` in the same pull request; a new page also goes in `docs/docs.json`. The checklist is [.github/review/docs-check.md](.github/review/docs-check.md), and the `docs-check` workflow fails a pull request whose docs are missing, then opens a pull request into its branch with them written, to review and merge.
 
-7. **UI changes work on a phone and a desktop** — check each changed screen at 390×844 and 1440×900 against [.github/review/ux-review.md](.github/review/ux-review.md). The integration tests (`tests/integration/test_ui_layout.py`) fail on sideways overflow, text under 12 px, serious accessibility violations, tap targets under 24 px and covered controls, and pull requests that change `ui/frontend/src/` get a review comment on the rest, plus a pull request into their branch that fixes what it found.
+7. **UI changes work on a phone and a desktop** — check each changed screen at 390×844 and 1440×900 against [.github/review/ux-review.md](.github/review/ux-review.md). `tests/integration/test_ui_layout.py` fails on sideways overflow, text under 12 px, serious accessibility violations, tap targets under 24 px and covered controls. It runs with every release's integration tests, not on pull requests, so run it against your own dev server before you open the pull request: `UI_BASE_URL=http://localhost:3000 pytest --noconftest tests/integration/test_ui_layout.py`. The automatic UX review comment on pull requests is paused.
 
 8. **Pull request target** — open every PR against `main`. Nothing is committed to `main` directly. (Only a patch for an older release goes to its `release-X.Y` branch; see [Release Process](#release-process).)
 
@@ -59,7 +59,7 @@ Please read our [Code of Conduct](CODE_OF_CONDUCT.md) before contributing to ens
 
 ### Prerequisites
 
-- Python 3.11 or higher
+- Python 3.12 or higher
 - Git
 - A GitHub account
 
@@ -92,7 +92,7 @@ As with most recent repositories, the code in the repo was developed with AI-ass
 
 ```bash
 # One time
-python3.11 -m venv .venv
+python3.12 -m venv .venv
 
 # Activate your virtual environment first
 source .venv/bin/activate  # On macOS/Linux
@@ -152,8 +152,8 @@ source .venv/bin/activate
 # Install metrics-only dependencies
 pip install -r requirements.metrics.txt
 
-# JS/TS cognitive complexity requires Node.js + frontend deps
-cd ui/frontend && npm install && cd -
+# JS/TS cognitive complexity requires Node.js 22 + frontend deps
+cd ui/frontend && npm ci && cd -
 
 # Run the metrics script
 python scripts/quality/code_metrics.py --fail-on-bad
@@ -217,7 +217,9 @@ The GitHub Actions CI pipeline includes dedicated security jobs:
 - **Bandit SAST**: Comprehensive Python security analysis with JSON reports
 - **Hadolint**: Dockerfile linting for all Dockerfiles
 - **Gitleaks**: Repository-wide secret scanning
-- **Trivy**: Container image vulnerability scanning
+- **Trivy**: Container image vulnerability scanning, for the API and web images and the six service images in `docker/`
+- **CodeQL**: GitHub's code analysis of the Python code, the JavaScript and TypeScript code and the workflows. It follows data from where it enters to where it is used, across functions and files
+- **zizmor**: Security checks of the GitHub Actions workflows themselves
 
 Which of these fail the build today, and how the actions and scanners are pinned, is in [SECURITY.md](SECURITY.md#which-checks-block-a-merge). A new action goes in pinned to a full commit, with its version in a comment.
 
@@ -337,8 +339,8 @@ docker compose up -d
 # Run unit tests (fast)
 docker compose exec pipeline pytest tests/unit/ -v
 
-# Run frontend unit tests (React)
-docker compose exec -e CI=true ui npm test -- --watchAll=false
+# Run frontend unit tests (React, with Vitest)
+docker compose exec -e CI=true ui npm test
 
 # Run integration tests (requires API + UI containers)
 # The ingest a document, and run a webbrowser to test end-to-end behavior
@@ -350,7 +352,7 @@ API_BASE_URL=http://api:8000 UI_BASE_URL=http://ui:3000 \
 # Run all tests (pipeline container)
 docker compose exec pipeline pytest -v
 ```
-> The two Google Translate integration tests (`tests/integration/test_translation_integration.py`) call a free third-party endpoint that intermittently refuses CI runners. CI runs them in a separate, non-blocking step: they still execute and report on every PR, but their failure shows as a warning and does not block a merge. Run them locally against the real service when touching translation.
+> The translation integration tests (`tests/integration/test_translation_integration.py`) send real text to a real translation service. In CI they use the LLM translation provider on the project's Azure Foundry, because Google's free translate page refuses GitHub's runners. A failure fails the release's integration tests. Run them locally when you change translation.
 
 
 For additional test details, see `tests/README.md`.
@@ -449,41 +451,78 @@ Key options:
 
 ## ✅ GitHub Actions (CI)
 
-The CI workflow in `.github/workflows/ci.yml` runs on every PR to `main` (or a
-`release-X.Y` patch branch) and on every push to those branches:
+The CI workflow is `.github/workflows/ci.yml`. What runs depends on why it runs.
 
-- **code-quality**: Pre-commit hooks (formatting, linting, type checks, security scans).
-- **security-scan**: Dependency audits (pip-audit, npm audit), Bandit SAST, Hadolint, Gitleaks.
-- **container-scan**: Trivy vulnerability scanning on Docker images.
-- **tests**: Python unit tests (`pytest tests/unit/`).
-- **integration-tests**: Docker Compose stack + integration tests.
-- **ui-tests**: React unit tests (`npm test -- --watchAll=false`).
+**Every pull request** to `main` (or to a `release-X.Y` patch branch) runs the
+quick checks, in about ten minutes. Each one blocks the merge when it fails:
 
-Secrets and environment variables for integrations are configured in GitHub
-Actions (`HUGGINGFACE_API_KEY`, API URLs, etc.).
+- **code-quality**: the pre-commit hooks (formatting, linting, type checks, code complexity, Bandit, Gitleaks, Hadolint, detect-secrets).
+- **security-scan**: dependency audits (pip-audit of every requirements file, npm audit of the web app and the Heatmapper app, failing on high and critical), Bandit, Hadolint, Gitleaks, and zizmor on the workflows, which fails on any finding.
+- **codeql** (python, javascript-typescript, actions): GitHub's code analysis. A finding scored 7.0 or more (high or critical) fails it, and every finding is listed in the job's log.
+- **container-scan**: Trivy on the production web image, always. Trivy on the API image only when the pull request changes what goes into it (the Dockerfile, the requirements files, the Heatmapper app's packages or `ci.yml`), because building and scanning it takes about 13 minutes.
+- **service-images** (caddy, embedding, mailpit, postgres, qdrant, redis): Hadolint on each service image's Dockerfile, always. Each image is built and scanned with Trivy only when the pull request changes its folder in `docker/` or `ci.yml`.
+- **tests**: the Python unit tests (`pytest tests/unit/`).
+- **ui-tests**: the React unit tests (Vitest), lint and the production build.
+- **terraform** (aws, azure, gcp), **docs-check** and the image builds from Publish images: **build (amd64)** and **build (arm64)** for the Python image, and **build embedding** and **build qdrant** for both platforms.
 
-Pull requests opened from a fork do not receive repository secrets. For those
-PRs the Docker Hub login step is skipped and `integration-tests` does not run.
-A maintainer runs the integration suite on a branch in this repository before
-merging a fork PR.
+**A merge to `main`** runs the same checks again, except container-scan and
+service-images, which its pull request ran.
 
-Two more workflows run on `main`:
+**A release** runs everything above plus the big tests, and the release is
+published only when they pass (see [Release Process](#release-process)). A
+release is a `vX.Y.Z-rc.N` tag or a push to a `release-X.Y` patch branch. The
+big tests are:
 
-- **Publish images** (`.github/workflows/publish-images.yml`) builds the Python
-  image on every PR without publishing it, and publishes it on every merge to
-  `main`; release tags add names to it (see [Release Process](#release-process)).
-- **Demo E2E** (`.github/workflows/demo-e2e.yml`) runs the demo end to end on
-  every merge to `main` and weekly. It is not a required check, so read its
-  result before tagging a release.
+- **integration-tests**: the full Docker Compose stack, a document processed end to end, and the integration tests, about 30 minutes.
+- **container-scan** of both images in full, and **service-images** for all six service images.
+- **sbom**: the release's list of every third-party dependency.
+- **Demo E2E** (`.github/workflows/demo-e2e.yml`): the demo set up and run end to end with two model providers, about 30 minutes. You can also start it by hand (Actions → Demo E2E → Run workflow).
+
+**Every day at 05:00 UTC**, and by hand from Actions → CI → Run workflow,
+code-quality, security-scan, codeql, the full container-scan and service-images run on `main`. A new
+advisory against code that hasn't changed fails the run and opens an issue
+assigned to the repository's owner. The next passing scan closes it.
+
+The integration tests and Demo E2E need API keys, set as GitHub Actions
+secrets (`HUGGINGFACE_API_KEY`, `AZURE_FOUNDRY_KEY` and others). Pull requests
+don't run them, so pull requests from forks and from Dependabot need no
+secrets.
+
+Jobs that read a secret run in the `ENV1` environment, so the secrets they
+need belong there, not at repository level.
+
+**Changing a workflow.** zizmor checks every file in `.github/` and fails on
+any finding. Run it before you push:
+
+```bash
+GH_TOKEN=$(gh auth token) uvx zizmor@1.33.1 --persona auditor .github/
+```
+
+What it most often finds, and the fix:
+
+- A checkout that keeps the GitHub token: add `persist-credentials: false`.
+- A cache: don't add one. Packages are downloaded fresh in every run, so a pull request can't plant something a release then uses.
+- A permission without a reason: add a comment saying what the job uses it for. A workflow grants nothing (`permissions: {}`), and each job asks for what it needs.
+- A secret read outside an environment: add `environment: ENV1` to the job.
+- `${{ ... }}` inside a `run:` script: pass the value through `env:` and use the variable.
+- A job without a name: add `name:` with the check's current name, since required checks are matched by name.
+
+zizmor can't be told to ignore a finding here: `tests/unit/test_ci_scanners_block.py`
+fails on a `zizmor.yml` file or an ignore comment.
+
+**Publish images** (`.github/workflows/publish-images.yml`) builds the Python
+image on every PR without publishing it, publishes it on every merge to
+`main`, and adds a release's names to it once the release's tests have passed.
 
 ### Dependabot
 
-Dependabot is configured (`.github/dependabot.yml`) to open monthly PRs against
-`main` for the items below. Patch and minor updates are set to merge by
-themselves once CI passes and a maintainer has approved them.
+Dependabot (`.github/dependabot.yml`) opens weekly PRs against `main` for the
+items below. It also opens a PR as soon as an advisory is published against a
+pinned dependency (Dependabot security updates). Its PRs run the quick checks
+like any other PR. The big tests run for the next release.
 
-- Python dependencies (`requirements.txt`)
-- NPM dependencies (`ui/frontend/package.json`)
+- Python dependencies (`requirements.txt`, `ui/backend/requirements.txt`, `notebooks/requirements.txt`)
+- npm dependencies (`ui/frontend/package.json`, the Heatmapper app and the UX review tool)
 - Docker base images
 - GitHub Actions versions
 
@@ -666,17 +705,21 @@ the image that was tested, with the same digest under every name.
 
 ### Testing before a release
 
-1. **Every PR:** CI must pass before merging (required checks).
+1. **Every PR:** the quick checks must pass before merging (required checks).
 2. **Every merge to `main`:** the image is published as `main` and
-   `sha-<commit>`. A deployment that follows `main`, such as a dev or staging
-   site, picks it up and shows how the merged PRs work together. Demo E2E runs
-   too.
-3. **Release candidate:** tag a commit that passed step 2 as `vX.Y.Z-rc.N`.
-   Deployments that test with real users and data pin `X.Y.Z-rc.N`. Anything
-   merged after the tag is not in the candidate. If testing finds a problem,
-   fix (or revert) it on `main` by PR and tag the next candidate, `rc.N+1`, on
-   the new commit.
+   `sha-<commit>`, with the Qdrant and embedding server images under the same
+   names. A deployment that follows `main`, such as a dev or staging
+   site, picks it up and shows how the merged PRs work together.
+3. **Release candidate:** tag a commit of `main` as `vX.Y.Z-rc.N`. The tag
+   starts the release's big tests: the integration tests, the full image
+   scans, the SBOM and Demo E2E. The candidate's name is added to the image
+   only when they all pass. Deployments that test with real users and data
+   pin `X.Y.Z-rc.N`. Anything merged after the tag is not in the candidate. If
+   the tests or the people testing find a problem, fix (or revert) it on
+   `main` by PR and tag the next candidate, `rc.N+1`, on the new commit.
 4. **Release:** tag the **same commit** as the candidate that passed `vX.Y.Z`.
+   Its tests have already run, so the release tag only checks that they
+   passed.
 
 ### Cutting a release
 
@@ -692,22 +735,28 @@ the image that was tested, with the same digest under every name.
    into the entry in the same way before tagging it.
 
 2. **Tag the candidate** on the merged commit, once its Publish images run has
-   succeeded (that run publishes `sha-<commit>`) and its CI and Demo E2E runs
-   on `main` have passed:
+   succeeded (that run publishes `sha-<commit>`) and its CI run on `main` has
+   passed:
    ```bash
    git fetch origin
    git tag -a v1.2.0-rc.1 -m "Release candidate 1 for v1.2.0" origin/main
    git push origin v1.2.0-rc.1
    ```
-   The tag's run adds `1.2.0-rc.1` to that commit's image on Docker Hub
-   (`astrobagel/evidencelab`) and GHCR (`ghcr.io/dividor/evidencelab`). A tag on
-   a commit with no published image fails with nothing published. So does a
-   tag on a commit whose newest CI run (integration tests and image scans
-   included) or Demo E2E run hasn't passed, or hasn't finished: building the
-   image doesn't wait for them, so the tag's run checks them first
-   (`release_tags.py check-tested`). Re-run a run that failed only on an
-   external service, then push the tag again. Deploy `1.2.0-rc.1` and test it
-   with real data.
+   Pushing the tag starts the release's tests: a CI run with the integration
+   tests, the full image scans and the SBOM, and a Demo E2E run, each about
+   30 minutes. The tag's Publish images run waits for both (up to two and a
+   half hours) and then adds `1.2.0-rc.1` to that commit's image on Docker Hub
+   (`astrobagel/evidencelab`) and GHCR (`ghcr.io/dividor/evidencelab`)
+   (`release_tags.py check-tested`). If either run fails, nothing is
+   published and the Publish images run fails too. A tag on a commit with no
+   published image also fails with nothing published. Watch the runs with:
+   ```bash
+   gh run list --branch v1.2.0-rc.1
+   ```
+   If a run failed only because an external service was down, re-run its
+   failed jobs, and when it passes re-run the Publish images run's failed
+   jobs. Otherwise fix the problem on `main` and tag `rc.2`. Deploy
+   `1.2.0-rc.1` and test it with real data.
 
 3. **Tag the release** on the candidate's commit when testing passes. Use an
    annotated tag: its message is the release's headline, and becomes the
@@ -716,7 +765,9 @@ the image that was tested, with the same digest under every name.
    git tag -a v1.2.0 -m "<headline>" "v1.2.0-rc.1^{commit}"
    git push origin v1.2.0
    ```
-   The tag's run adds `1.2.0`, and `1.2` and `latest` when it is the newest
+   The release tag doesn't run the tests again. Its run checks that the
+   candidate's CI and Demo E2E runs on the same commit passed, and refuses the
+   tag if they didn't. It then adds `1.2.0`, and `1.2` and `latest` when it is the newest
    release of its line and overall, then publishes the GitHub release with the
    changelog entry, verbatim, as its notes. Check that it succeeded and that
    every name has the same digest as the commit's image:
@@ -730,11 +781,15 @@ the image that was tested, with the same digest under every name.
    Hub personal access token (Read & Write) for `astrobagel`, store it with
    `gh secret set DOCKERHUB_TOKEN --env dockerhub`, and re-run the failed jobs.
 
-   The Docker Hub overview page (screenshot, tags, quick start) is
-   [`docker/README.md`](docker/README.md). It is not synced automatically, because
-   that needs a token with delete rights. If the file changed in this release,
-   paste it into the repository's overview on Docker Hub, and keep the two
-   identical. Its screenshot loads from `main`.
+   Each image's overview page on Docker Hub comes from a file here:
+   [`docker/README.md`](docker/README.md) for `evidencelab` (screenshot, tags,
+   quick start), [`docker/README.qdrant.md`](docker/README.qdrant.md) for
+   `evidencelab-qdrant` and [`docker/README.embedding.md`](docker/README.embedding.md)
+   for `evidencelab-embedding`. They are not synced automatically, because
+   that needs a token with delete rights. If a file changed in this release,
+   paste its raw text (the Raw button on GitHub, not the rendered page) into
+   that repository's overview on Docker Hub, and keep the two identical. The
+   main overview's screenshot loads from `main`.
 
 There is nothing else to do: no branch to create, no PRs to retarget and no
 Dependabot setting to change. The next release starts from `main` as it is.
@@ -752,11 +807,12 @@ git push -u origin release-1.2
 
 Open a PR against `release-1.2` with only the fix (cherry-picked from `main`)
 and the `CHANGELOG.md` entry for `1.2.1`. Every push to `release-1.2` publishes
-`release-1.2` and `sha-<commit>`, so tag the merged commit as above (`v1.2.1`,
-optionally after `v1.2.1-rc.1`). Demo E2E doesn't run on `release-*` branches by
-itself, and the tag needs it: start it by hand first (Actions → Demo E2E → Run
-workflow, on `release-1.2`). The patch moves `1.2`, and moves `latest` only
-if it is the newest release overall. The fix must reach `main` by its own PR.
+`release-1.2` and `sha-<commit>`, and runs the release's tests (the
+integration tests, the full image scans, the SBOM and Demo E2E). Tag the
+merged commit as above (`v1.2.1`, optionally after `v1.2.1-rc.1`) once they
+have passed; the tag's run checks them. The patch moves `1.2`, and moves
+`latest` only if it is the newest release overall. The fix must reach `main`
+by its own PR.
 
 ### Changelog format
 
@@ -782,19 +838,23 @@ release's notes. Below it, each release is one entry, newest first:
 ### Release Checklist
 
 1. `CHANGELOG.md` entry for the version merged to `main`, in the format above
-2. The candidate commit's CI is green (integration tests included; re-run a job
-   that failed only on an external service), its Publish images run succeeded,
-   and Demo E2E on `main` is green (read its log; it is not a required check).
-   The tag's run refuses a commit whose newest CI or Demo E2E run hasn't passed
-3. The production images build. CI's `container-scan` job builds both on every PR
-   (`Dockerfile` target `runtime` and `ui/frontend/Dockerfile.prod`, the build
-   #435 broke). Rebuild locally only for a deployment with its own branding or
-   `config.json`: `docker compose -f docker-compose.prod.yml build ui`
-4. Candidate `vX.Y.Z-rc.N` tagged and tested on a deployment with real data
-5. Release `vX.Y.Z` tagged, annotated with the headline, on the candidate's commit
-6. **Publish images** run for the tag succeeded: `X.Y.Z` (and `X.Y`, `latest`)
+2. The commit's CI run on `main` is green and its Publish images run succeeded
+3. Candidate `vX.Y.Z-rc.N` tagged, and its release tests passed: the CI run
+   (integration tests, full image scans, SBOM) and the Demo E2E run on the
+   tag, and its Publish images run added `X.Y.Z-rc.N`. Re-run a job that failed
+   only on an external service
+4. The production images build. Every PR builds and scans the web image
+   (`ui/frontend/Dockerfile.prod`, the build #435 broke), PRs that change the
+   API image's inputs build `Dockerfile` target `runtime`, and the candidate's
+   CI run builds both. Rebuild locally only for a deployment with its own
+   branding or `config.json`: `docker compose -f docker-compose.prod.yml build ui`
+5. The candidate tested on a deployment with real data
+6. Release `vX.Y.Z` tagged, annotated with the headline, on the candidate's commit
+7. **Publish images** run for the tag succeeded: `X.Y.Z` (and `X.Y`, `latest`)
    have the same digest as `sha-<commit>` and list `linux/amd64` and
-   `linux/arm64` on Docker Hub and GHCR, and the GitHub Release is published
+   `linux/arm64` on Docker Hub and GHCR, for `evidencelab`,
+   `evidencelab-qdrant` and `evidencelab-embedding`, and the GitHub Release is
+   published
 
 ## 📞 Getting Help
 

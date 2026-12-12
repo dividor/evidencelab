@@ -44,7 +44,7 @@ class TestOcrFallback:
         }
         assert config["ocr_fallback"] is True
 
-    def test_retry_with_ocr_returns_result_on_success(self):
+    def test_retry_with_ocr_returns_result_on_success(self, tmp_path):
         """_retry_with_ocr should return parse result when OCR succeeds."""
         p = ParseProcessor()
         p.ocr_fallback = True
@@ -52,20 +52,22 @@ class TestOcrFallback:
         p._is_setup = True
         p._converter = MagicMock()
 
-        mock_result = ("/tmp/out.md", "# TOC", 2, 500, "en", "pdf")
+        mock_result = (str(tmp_path / "out.md"), "# TOC", 2, 500, "en", "pdf")
 
         with (
             patch.object(p, "_init_converter"),
             patch.object(p, "_parse_document_internal", return_value=mock_result),
         ):
-            result = p._retry_with_ocr("/tmp/test.pdf", "/tmp/out", None)
+            result = p._retry_with_ocr(
+                str(tmp_path / "test.pdf"), str(tmp_path / "out"), None
+            )
 
         assert result is not None
         assert result[3] == 500  # word_count
         # no_ocr should be restored
         assert p.no_ocr is True
 
-    def test_retry_with_ocr_returns_none_on_failure(self):
+    def test_retry_with_ocr_returns_none_on_failure(self, tmp_path):
         """_retry_with_ocr should return None when OCR parse also fails."""
         p = ParseProcessor()
         p.ocr_fallback = True
@@ -79,12 +81,14 @@ class TestOcrFallback:
             patch.object(p, "_init_converter"),
             patch.object(p, "_parse_document_internal", return_value=mock_result),
         ):
-            result = p._retry_with_ocr("/tmp/test.pdf", "/tmp/out", None)
+            result = p._retry_with_ocr(
+                str(tmp_path / "test.pdf"), str(tmp_path / "out"), None
+            )
 
         assert result is None
         assert p.no_ocr is True
 
-    def test_retry_with_ocr_restores_state_on_exception(self):
+    def test_retry_with_ocr_restores_state_on_exception(self, tmp_path):
         """_retry_with_ocr should restore no_ocr even if parsing throws."""
         p = ParseProcessor()
         p.ocr_fallback = True
@@ -101,11 +105,13 @@ class TestOcrFallback:
             ),
         ):
             with pytest.raises(RuntimeError):
-                p._retry_with_ocr("/tmp/test.pdf", "/tmp/out", None)
+                p._retry_with_ocr(
+                    str(tmp_path / "test.pdf"), str(tmp_path / "out"), None
+                )
 
         assert p.no_ocr is True
 
-    def test_parse_direct_triggers_ocr_fallback(self):
+    def test_parse_direct_triggers_ocr_fallback(self, tmp_path):
         """_parse_direct should invoke OCR fallback when words < threshold."""
         p = ParseProcessor()
         p.ocr_fallback = True
@@ -114,9 +120,9 @@ class TestOcrFallback:
         p._converter = MagicMock()
 
         # First parse: 0 words (image PDF)
-        initial_result = ("/tmp/out.md", "# TOC", 2, 0, "en", "pdf")
+        initial_result = (str(tmp_path / "out.md"), "# TOC", 2, 0, "en", "pdf")
         # OCR retry: 500 words
-        ocr_result = ("/tmp/out.md", "# TOC", 2, 500, "en", "pdf")
+        ocr_result = (str(tmp_path / "out.md"), "# TOC", 2, 500, "en", "pdf")
 
         with (
             patch.object(
@@ -129,16 +135,18 @@ class TestOcrFallback:
                 "_retry_with_ocr",
                 return_value=ocr_result,
             ) as mock_retry,
-            patch.object(p, "_make_relative_path", return_value="/tmp/out"),
+            patch.object(p, "_make_relative_path", return_value=str(tmp_path / "out")),
         ):
-            result = p._parse_direct("/tmp/test.pdf", "/tmp/out", "Test", 1.0)
+            result = p._parse_direct(
+                str(tmp_path / "test.pdf"), str(tmp_path / "out"), "Test", 1.0
+            )
 
         mock_retry.assert_called_once()
         assert result["success"] is True
         assert result["updates"]["sys_ocr_applied"] is True
         assert result["updates"]["sys_word_count"] == 500
 
-    def test_parse_direct_skips_ocr_when_words_sufficient(self):
+    def test_parse_direct_skips_ocr_when_words_sufficient(self, tmp_path):
         """_parse_direct should NOT invoke OCR when word count is ok."""
         p = ParseProcessor()
         p.ocr_fallback = True
@@ -146,7 +154,7 @@ class TestOcrFallback:
         p._is_setup = True
         p._converter = MagicMock()
 
-        initial_result = ("/tmp/out.md", "# TOC", 5, 200, "en", "pdf")
+        initial_result = (str(tmp_path / "out.md"), "# TOC", 5, 200, "en", "pdf")
 
         with (
             patch.object(
@@ -158,15 +166,17 @@ class TestOcrFallback:
                 p,
                 "_retry_with_ocr",
             ) as mock_retry,
-            patch.object(p, "_make_relative_path", return_value="/tmp/out"),
+            patch.object(p, "_make_relative_path", return_value=str(tmp_path / "out")),
         ):
-            result = p._parse_direct("/tmp/test.pdf", "/tmp/out", "Test", 1.0)
+            result = p._parse_direct(
+                str(tmp_path / "test.pdf"), str(tmp_path / "out"), "Test", 1.0
+            )
 
         mock_retry.assert_not_called()
         assert result["success"] is True
         assert result["updates"]["sys_ocr_applied"] is False
 
-    def test_parse_direct_skips_ocr_when_disabled(self):
+    def test_parse_direct_skips_ocr_when_disabled(self, tmp_path):
         """_parse_direct should NOT invoke OCR when ocr_fallback is False."""
         p = ParseProcessor()
         p.ocr_fallback = False
@@ -174,7 +184,7 @@ class TestOcrFallback:
         p._is_setup = True
         p._converter = MagicMock()
 
-        initial_result = ("/tmp/out.md", "# TOC", 2, 0, "en", "pdf")
+        initial_result = (str(tmp_path / "out.md"), "# TOC", 2, 0, "en", "pdf")
 
         with (
             patch.object(
@@ -186,9 +196,11 @@ class TestOcrFallback:
                 p,
                 "_retry_with_ocr",
             ) as mock_retry,
-            patch.object(p, "_make_relative_path", return_value="/tmp/out"),
+            patch.object(p, "_make_relative_path", return_value=str(tmp_path / "out")),
         ):
-            result = p._parse_direct("/tmp/test.pdf", "/tmp/out", "Test", 1.0)
+            result = p._parse_direct(
+                str(tmp_path / "test.pdf"), str(tmp_path / "out"), "Test", 1.0
+            )
 
         mock_retry.assert_not_called()
         assert result["updates"]["sys_ocr_applied"] is False

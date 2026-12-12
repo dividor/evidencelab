@@ -10,12 +10,14 @@ import { useCarouselScroll } from '../../hooks/useCarouselScroll';
 import type { GroupSortBy } from '../../utils/resultGrouping';
 import type { ExpansionCommand } from '../SearchResultsList';
 import { useRatings } from '../../hooks/useRatings';
+import type { Rating } from '../../hooks/useRatings';
 import { useAuth } from '../../hooks/useAuth';
 import RatingModal from '../ratings/RatingModal';
 import { serializeDrilldownTree } from '../../utils/drilldownUtils';
 import { buildResultsCoverageText } from '../../utils/resultsCoverage';
 import { useDevFixtureSearch } from '../../__fixtures__/useDevFixtureSearch';
 import { canRate } from '../../utils/ratingAccess';
+import { joinFilterValues, splitFilterValues } from '../../utils/filterValues';
 import { WanderingSpinner } from '../WanderingSpinner';
 
 interface SearchTabContentProps {
@@ -105,6 +107,7 @@ interface SearchTabContentProps {
   aiSummaryTranslatedText?: string | null;
   aiSummaryTranslatingLang?: string | null;
   aiSummaryTranslatedLang?: string | null;
+  aiSummaryTranslationError?: string | null;
   onAiSummaryLanguageChange?: (newLang: string) => void;
   searchId: string;
   aiDrilldownStackDepth?: number;
@@ -318,6 +321,29 @@ const resolveAiRatingScope = (
   itemId: drilldownNodeId || undefined,
 });
 
+/** The rating dialog for the AI summary, while it is open. */
+export const AiSummaryRatingModal: React.FC<{
+  isOpen: boolean;
+  initialScore: number;
+  rating?: Rating;
+  onClose: () => void;
+  onSubmit: (score: number, comment: string) => void;
+  onDelete: (ratingId: string) => void;
+}> = ({ isOpen, initialScore, rating, onClose, onSubmit, onDelete }) => {
+  if (!isOpen) return null;
+  return (
+    <RatingModal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Rate this AI summary"
+      initialScore={initialScore}
+      initialComment={rating?.comment || ''}
+      onSubmit={onSubmit}
+      onDelete={rating?.id ? () => onDelete(rating.id) : undefined}
+    />
+  );
+};
+
 export const SearchTabContent: React.FC<SearchTabContentProps> = ({
   filtersExpanded,
   activeFiltersCount,
@@ -405,6 +431,7 @@ export const SearchTabContent: React.FC<SearchTabContentProps> = ({
   aiSummaryTranslatedText,
   aiSummaryTranslatingLang,
   aiSummaryTranslatedLang,
+  aiSummaryTranslationError,
   onAiSummaryLanguageChange,
   searchId,
   aiDrilldownStackDepth,
@@ -442,13 +469,11 @@ export const SearchTabContent: React.FC<SearchTabContentProps> = ({
 
   const [filteredOrgs, setFilteredOrgs] = useState<string[]>(() => {
     const params = new URLSearchParams(window.location.search);
-    const orgParam = params.get('carousel_org');
-    return orgParam ? orgParam.split(',') : [];
+    return splitFilterValues(params.get('carousel_org'));
   });
   const [filteredDocIds, setFilteredDocIds] = useState<string[]>(() => {
     const params = new URLSearchParams(window.location.search);
-    const docParam = params.get('carousel_doc');
-    return docParam ? docParam.split(',') : [];
+    return splitFilterValues(params.get('carousel_doc'));
   });
   const isUserFilterAction = useRef(false);
   const prevSearchIdRef = useRef(searchId);
@@ -571,7 +596,6 @@ export const SearchTabContent: React.FC<SearchTabContentProps> = ({
       .filter((r) => filteredOrgs.length === 0 || filteredOrgs.includes(r.organization || 'Unknown'))
       .filter((r) => filteredDocIds.length === 0 || filteredDocIds.includes(r.doc_id));
     onRegenerateAiSummary(filtered);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [results]);
 
   // Regenerate AI summary and sync URL when user changes carousel filters
@@ -581,9 +605,9 @@ export const SearchTabContent: React.FC<SearchTabContentProps> = ({
 
     // Sync carousel filter state to URL
     const url = new URL(window.location.href);
-    if (filteredOrgs.length > 0) url.searchParams.set('carousel_org', filteredOrgs.join(','));
+    if (filteredOrgs.length > 0) url.searchParams.set('carousel_org', joinFilterValues(filteredOrgs));
     else url.searchParams.delete('carousel_org');
-    if (filteredDocIds.length > 0) url.searchParams.set('carousel_doc', filteredDocIds.join(','));
+    if (filteredDocIds.length > 0) url.searchParams.set('carousel_doc', joinFilterValues(filteredDocIds));
     else url.searchParams.delete('carousel_doc');
     window.history.replaceState(null, '', url.toString());
 
@@ -804,6 +828,7 @@ export const SearchTabContent: React.FC<SearchTabContentProps> = ({
             translatedLang={aiSummaryTranslatedLang}
             isTranslating={!!aiSummaryTranslatingLang}
             translatingLang={aiSummaryTranslatingLang}
+            translationError={aiSummaryTranslationError}
             onLanguageChange={onAiSummaryLanguageChange}
             onToggleCollapsed={onToggleCollapsed}
             onToggleExpanded={onToggleExpanded}
@@ -840,32 +865,29 @@ export const SearchTabContent: React.FC<SearchTabContentProps> = ({
               setAiRatingModalOpen(true);
             }}
           />
-          {aiRatingModalOpen && (
-            <RatingModal
-              isOpen={aiRatingModalOpen}
-              onClose={() => setAiRatingModalOpen(false)}
-              title="Rate this AI summary"
-              initialScore={aiRatingModalInitialScore}
-              initialComment={aiRating?.comment || ''}
-              onSubmit={(score, comment) => {
-                submitAiRating({
-                  ratingType: 'ai_summary',
-                  referenceId: searchId,
-                  itemId: aiRatingScope.itemId,
-                  score,
-                  comment,
-                  context: {
-                    query,
-                    ai_summary: aiSummary || '',
-                    results_snapshot: buildResultsSnapshot(),
-                    link: window.location.href,
-                    ...(aiDrilldownTree ? { drilldown_tree: serializeDrilldownTree(aiDrilldownTree) } : {}),
-                  },
-                });
-              }}
-              onDelete={aiRating?.id ? () => deleteAiRating(aiRating.id) : undefined}
-            />
-          )}
+          <AiSummaryRatingModal
+            isOpen={aiRatingModalOpen}
+            onClose={() => setAiRatingModalOpen(false)}
+            initialScore={aiRatingModalInitialScore}
+            rating={aiRating}
+            onSubmit={(score, comment) => {
+              submitAiRating({
+                ratingType: 'ai_summary',
+                referenceId: searchId,
+                itemId: aiRatingScope.itemId,
+                score,
+                comment,
+                context: {
+                  query,
+                  ai_summary: aiSummary || '',
+                  results_snapshot: buildResultsSnapshot(),
+                  link: window.location.href,
+                  ...(aiDrilldownTree ? { drilldown_tree: serializeDrilldownTree(aiDrilldownTree) } : {}),
+                },
+              });
+            }}
+            onDelete={deleteAiRating}
+          />
 
           <ResultsHeaderRow
             results={effectiveResults}

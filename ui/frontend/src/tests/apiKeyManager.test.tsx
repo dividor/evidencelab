@@ -1,10 +1,11 @@
+import type { Mocked } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import axios from 'axios';
 
-jest.mock('../config', () => ({ __esModule: true, default: '/api' }));
-jest.mock('axios');
-const mockedAxios = axios as jest.Mocked<typeof axios>;
+vi.mock('../config', () => ({ __esModule: true, default: '/api' }));
+vi.mock('axios');
+const mockedAxios = axios as Mocked<typeof axios>;
 
 import ApiKeyManager from '../components/admin/ApiKeyManager';
 
@@ -18,8 +19,12 @@ const mockActiveKey = {
   last_used_at: null,
 };
 
+const LOAD_FAILED_MESSAGE = 'Failed to load API key';
+
 describe('ApiKeyManager', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
 
   test('shows loading state initially', () => {
     mockedAxios.get.mockReturnValue(new Promise(() => {}));
@@ -68,15 +73,15 @@ describe('ApiKeyManager', () => {
   test('shows error on fetch failure', async () => {
     mockedAxios.get.mockRejectedValue(new Error('Network error'));
     render(<ApiKeyManager />);
-    await waitFor(() => expect(screen.getByText('Failed to load API key')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(LOAD_FAILED_MESSAGE)).toBeInTheDocument());
   });
 
   test('dismisses error on close click', async () => {
     mockedAxios.get.mockRejectedValue(new Error('fail'));
     render(<ApiKeyManager />);
-    await waitFor(() => expect(screen.getByText('Failed to load API key')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(LOAD_FAILED_MESSAGE)).toBeInTheDocument());
     fireEvent.click(screen.getByText('\u00d7'));
-    expect(screen.queryByText('Failed to load API key')).not.toBeInTheDocument();
+    expect(screen.queryByText(LOAD_FAILED_MESSAGE)).not.toBeInTheDocument();
   });
 
   test('shows creation date and email', async () => {

@@ -2,6 +2,14 @@
 # server and pipeline) for amd64 and arm64 and publish it to Docker Hub and the
 # GitHub Container Registry (GHCR).
 #
+# Two service images are published beside it, with the same names (tags):
+# evidencelab-qdrant (docker/qdrant/) and evidencelab-embedding
+# (docker/embedding/). The cloud deployments in deploy/ run them at the Python
+# image's tag, so they are pushed before the Python image's names are added,
+# and a release adds its names to them first. The other service images
+# (Caddy, Postgres, Redis, Mailpit) are only built by the compose files, so
+# they are not published; CI builds and scans all six.
+#
 # The web interface is not published. Its build fixes the API key or sign-in
 # mode, config.json and branding into the JavaScript bundle, so a shared image
 # would either not reach the API or expose a key. docker-compose.hub.yml builds
@@ -11,15 +19,17 @@
 #   merge to main          -> builds it: sha-<7 characters of the commit>, and
 #                             main (moves to the newest commit on main)
 #   push to release-X.Y    -> the same for a patch branch: sha-<...>, release-X.Y
-#   tag vX.Y.Z-rc.N        -> adds X.Y.Z-rc.N to that commit's image
+#   tag vX.Y.Z-rc.N        -> starts the release tests (CI's release jobs and
+#                             Demo E2E) and, once they pass, adds X.Y.Z-rc.N
+#                             to that commit's image
 #   tag vX.Y.Z             -> adds X.Y.Z, plus X.Y and latest when it is the
 #                             newest release of its line and overall, and
 #                             publishes the GitHub release (title from the
 #                             annotated tag's message, notes from CHANGELOG.md)
 # Both kinds of tag need CHANGELOG.md's X.Y.Z entry at the tagged commit,
 # because the release is tagged on the tested candidate's own commit, and the
-# commit's newest CI and Demo E2E runs must have passed: building the image
-# doesn't wait for them, so the tag does.
+# commit's release tests must have passed: the newest CI and Demo E2E runs
+# started by a candidate tag (or a release-X.Y push) on that commit.
 # Adding a name copies the image's index as it is, so every name of a commit's
 # image has the same digest. A tag on a commit with no published image (not
 # merged to main, or its build failed) fails with nothing published.
@@ -75,8 +85,8 @@ jobs:
     # Pull request runs only build, so they take no environment.
     environment: ${{ github.event_name != 'pull_request' && 'dockerhub' || '' }}
     permissions:
-      contents: read
-      packages: write
+      contents: read  # checking out the code
+      packages: write  # pushing the image to GHCR
     strategy:
       fail-fast: false
       matrix:
@@ -97,12 +107,12 @@ jobs:
           docker system prune -af
           df -h /
 
-      # Default checkout settings, as in ci.yml. persist-credentials: false
-      # makes checkout walk submodules at once, and the repository's
-      # pipeline/integration/evidencelab-ai-integration gitlink has no
-      # .gitmodules entry, so git exits 128. .dockerignore keeps .git out of
-      # the build context, so the persisted token never reaches the image.
+      # No token is left in .git (persist-credentials: false), as in every
+      # workflow. The repository is public, so the fetch and ls-remote steps
+      # need none.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Resolve image names
         id: names
@@ -195,7 +205,118 @@ jobs:
         if: env.PUBLISH == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: digests-${{ matrix.arch.name }}
+          name: digests-evidencelab-${{ matrix.arch.name }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # The service images, built the same way as the Python image: by digest on
+  # a publishing run, into the cache on a pull request. Every pull request
+  # builds both platforms, so a change that breaks one (a base image, a
+  # requirement) can't be merged.
+  service-build:
+    name: build ${{ matrix.image }} (${{ matrix.arch.name }})
+    if: github.ref_type != 'tag'
+    runs-on: ${{ matrix.arch.runner }}
+    timeout-minutes: 60
+    environment: ${{ github.event_name != 'pull_request' && 'dockerhub' || '' }}
+    permissions:
+      contents: read  # checking out the code
+      packages: write  # pushing the image to GHCR
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [embedding, qdrant]
+        arch:
+          - name: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - name: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve image names
+        id: names
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SERVICE: ${{ matrix.image }}
+        run: |
+          if [ "$PUBLISH" = "true" ] && [ -z "$DOCKERHUB_NAMESPACE" ]; then
+            echo "::error::Repository variable DOCKERHUB_NAMESPACE is not set"
+            exit 1
+          fi
+          if [ -n "$DOCKERHUB_NAMESPACE" ]; then
+            echo "dockerhub=docker.io/${DOCKERHUB_NAMESPACE}/${IMAGE}-${SERVICE}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "ghcr=ghcr.io/${OWNER,,}/${IMAGE}-${SERVICE}" >> "$GITHUB_OUTPUT"
+
+      - name: Image labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: |
+            ${{ steps.names.outputs.dockerhub }}
+            ${{ steps.names.outputs.ghcr }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to Docker Hub
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build options
+        id: opts
+        env:
+          DOCKERHUB_IMAGE: ${{ steps.names.outputs.dockerhub }}
+          GHCR_IMAGE: ${{ steps.names.outputs.ghcr }}
+        run: |
+          if [ "$PUBLISH" = "true" ]; then
+            echo "outputs=type=image,\"name=${DOCKERHUB_IMAGE},${GHCR_IMAGE}\",push-by-digest=true,name-canonical=true,push=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "outputs=type=cacheonly" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: docker/${{ matrix.image }}
+          platforms: ${{ matrix.arch.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          outputs: ${{ steps.opts.outputs.outputs }}
+          provenance: ${{ env.PUBLISH == 'true' && 'mode=max' || 'false' }}
+          sbom: ${{ env.PUBLISH == 'true' }}
+
+      - name: Record digest
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-evidencelab-${{ matrix.image }}-${{ matrix.arch.name }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
@@ -203,21 +324,23 @@ jobs:
   merge:
     name: publish
     if: github.event_name != 'pull_request' && github.ref_type != 'tag'
-    needs: build
+    needs: [build, service-build]
     runs-on: ubuntu-24.04
     environment: dockerhub
     permissions:
-      contents: read
-      packages: write
+      contents: read  # checking out the code
+      packages: write  # pushing the image to GHCR
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
+      # One folder per artifact: digests-<image>-<platform>.
       - name: Download digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/digests
           pattern: digests-*
-          merge-multiple: true
 
       - name: Resolve image names
         id: names
@@ -228,8 +351,8 @@ jobs:
             echo "::error::Repository variable DOCKERHUB_NAMESPACE is not set"
             exit 1
           fi
-          echo "dockerhub=docker.io/${DOCKERHUB_NAMESPACE}/${IMAGE}" >> "$GITHUB_OUTPUT"
-          echo "ghcr=ghcr.io/${OWNER,,}/${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "dockerhub=docker.io/${DOCKERHUB_NAMESPACE}" >> "$GITHUB_OUTPUT"
+          echo "ghcr=ghcr.io/${OWNER,,}" >> "$GITHUB_OUTPUT"
 
       # The branch name moves only if this commit is still the branch's newest,
       # so an older commit's slower build never moves it backwards.
@@ -264,46 +387,65 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The service images first: a deployment that sees the Python image's
+      # new name finds the service images under it too.
       - name: Create multi-arch manifests
         working-directory: ${{ runner.temp }}/digests
         env:
-          DOCKERHUB_IMAGE: ${{ steps.names.outputs.dockerhub }}
-          GHCR_IMAGE: ${{ steps.names.outputs.ghcr }}
+          DOCKERHUB: ${{ steps.names.outputs.dockerhub }}
+          GHCR: ${{ steps.names.outputs.ghcr }}
           NAMES: ${{ steps.tags.outputs.names }}
         run: |
           set -euo pipefail
           read -ra names <<< "$NAMES"
-          for repo in "$DOCKERHUB_IMAGE" "$GHCR_IMAGE"; do
-            tag_args=()
-            for name in "${names[@]}"; do tag_args+=(-t "${repo}:${name}"); done
+          for image in "${IMAGE}-qdrant" "${IMAGE}-embedding" "${IMAGE}"; do
             sources=()
-            for digest in *; do sources+=("${repo}@sha256:${digest}"); done
-            docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
+            for arch in amd64 arm64; do
+              digests=("digests-${image}-${arch}"/*)
+              if [ "${#digests[@]}" -ne 1 ] || [ ! -e "${digests[0]}" ]; then
+                echo "::error::Expected one ${arch} digest for ${image}, found: ${digests[*]}"
+                exit 1
+              fi
+              sources+=("$(basename "${digests[0]}")")
+            done
+            for registry in "$DOCKERHUB" "$GHCR"; do
+              repo="${registry}/${image}"
+              tag_args=()
+              for name in "${names[@]}"; do tag_args+=(-t "${repo}:${name}"); done
+              docker buildx imagetools create "${tag_args[@]}" \
+                "${repo}@sha256:${sources[0]}" "${repo}@sha256:${sources[1]}"
+            done
           done
 
       - name: Inspect
         env:
-          DOCKERHUB_IMAGE: ${{ steps.names.outputs.dockerhub }}
-          GHCR_IMAGE: ${{ steps.names.outputs.ghcr }}
+          DOCKERHUB: ${{ steps.names.outputs.dockerhub }}
+          GHCR: ${{ steps.names.outputs.ghcr }}
           SOURCE: ${{ steps.tags.outputs.source }}
         run: |
-          docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:${SOURCE}"
-          docker buildx imagetools inspect "${GHCR_IMAGE}:${SOURCE}"
+          set -euo pipefail
+          for image in "${IMAGE}-qdrant" "${IMAGE}-embedding" "${IMAGE}"; do
+            docker buildx imagetools inspect "${DOCKERHUB}/${image}:${SOURCE}"
+            docker buildx imagetools inspect "${GHCR}/${image}:${SOURCE}"
+          done
 
   release:
     name: release
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
+    # A candidate's job waits for its release tests (about an hour).
+    timeout-minutes: 180
     environment: dockerhub
     permissions:
-      contents: write
-      packages: write
-      # To read the tagged commit's CI and Demo E2E runs.
-      actions: read
+      contents: write  # publishing the GitHub release
+      packages: write  # adding the release's names on GHCR
+      actions: read  # reading the tagged commit's release CI and Demo E2E runs
     env:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Everything is worked out and checked before anything is published: the
       # names, and for a release its notes and title.
@@ -317,8 +459,8 @@ jobs:
             echo "::error::Repository variable DOCKERHUB_NAMESPACE is not set"
             exit 1
           fi
-          echo "dockerhub=docker.io/${DOCKERHUB_NAMESPACE}/${IMAGE}" >> "$GITHUB_OUTPUT"
-          echo "ghcr=ghcr.io/${OWNER,,}/${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "dockerhub=docker.io/${DOCKERHUB_NAMESPACE}" >> "$GITHUB_OUTPUT"
+          echo "ghcr=ghcr.io/${OWNER,,}" >> "$GITHUB_OUTPUT"
           git fetch --no-tags --depth=1 origin "+refs/tags/${TAG}:refs/tags/${TAG}"
           commit="$(git rev-parse "refs/tags/${TAG}^{commit}")"
           source="$(python3 scripts/release/release_tags.py source-tag --sha "$commit")"
@@ -347,20 +489,39 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Commit ${commit}: image ${source} gets ${names}"
 
-      # Building the image doesn't wait for CI or Demo E2E, so a version tag
-      # does: it names only a commit whose newest CI run (unit, UI and
-      # integration tests, the security and image scans, the Terraform tests)
-      # and Demo E2E run both passed.
-      - name: Check the commit passed CI and Demo E2E
+      # The big tests run only for a release, and block it. Pushing a
+      # vX.Y.Z-rc.N tag starts CI's release jobs (integration tests, the full
+      # API image scan, the SBOM) and Demo E2E on the tagged commit; this step
+      # waits for them and adds the candidate's name only if both passed. A
+      # vX.Y.Z tag on the same commit needs those runs (or a release-X.Y
+      # branch's) to have passed: it starts no tests of its own. A failed run
+      # stops this at once; re-run it (Actions), then re-run this job.
+      - name: Wait for the release tests and check they passed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COMMIT: ${{ steps.tag.outputs.commit }}
+          IS_RELEASE: ${{ steps.tag.outputs.is_release }}
         run: |
-          set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${COMMIT}&per_page=100" \
-            > "${RUNNER_TEMP}/commit-runs.json"
-          python3 scripts/release/release_tags.py check-tested \
-            --sha "$COMMIT" --runs "${RUNNER_TEMP}/commit-runs.json"
+          set -uo pipefail
+          pending_flag=""
+          if [ "$IS_RELEASE" != "true" ]; then pending_flag="--missing-is-pending"; fi
+          deadline=$(( $(date +%s) + 150 * 60 ))
+          while true; do
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${COMMIT}&per_page=100" \
+              > "${RUNNER_TEMP}/commit-runs.json" || exit 1
+            # GitHub runs this step with `bash -e`, which would end it on the
+            # first "still running" answer (exit 3); `|| code=$?` keeps it going.
+            code=0
+            python3 scripts/release/release_tags.py check-tested \
+              --sha "$COMMIT" --runs "${RUNNER_TEMP}/commit-runs.json" $pending_flag \
+              || code=$?
+            if [ "$code" -ne 3 ]; then exit "$code"; fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::The release tests had not finished after 150 minutes"
+              exit 1
+            fi
+            sleep 60
+          done
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -378,35 +539,41 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check the commit's image exists
+      # The Python image and both service images, before anything is named.
+      - name: Check the commit's images exist
         env:
-          DOCKERHUB_IMAGE: ${{ steps.tag.outputs.dockerhub }}
-          GHCR_IMAGE: ${{ steps.tag.outputs.ghcr }}
+          DOCKERHUB: ${{ steps.tag.outputs.dockerhub }}
+          GHCR: ${{ steps.tag.outputs.ghcr }}
           SOURCE: ${{ steps.tag.outputs.source }}
         run: |
           set -euo pipefail
-          for repo in "$DOCKERHUB_IMAGE" "$GHCR_IMAGE"; do
-            if ! docker buildx imagetools inspect "${repo}:${SOURCE}" > /dev/null; then
-              echo "::error::${TAG} points at a commit with no published image (${repo}:${SOURCE}). Tag a commit on main, or a release-X.Y branch, whose Publish images run succeeded."
-              exit 1
-            fi
+          for image in "${IMAGE}-qdrant" "${IMAGE}-embedding" "${IMAGE}"; do
+            for repo in "${DOCKERHUB}/${image}" "${GHCR}/${image}"; do
+              if ! docker buildx imagetools inspect "${repo}:${SOURCE}" > /dev/null; then
+                echo "::error::${TAG} points at a commit with no published image (${repo}:${SOURCE}). Tag a commit on main, or a release-X.Y branch, whose Publish images run succeeded."
+                exit 1
+              fi
+            done
           done
 
+      # The service images first, as on a merge.
       - name: Add the release names
         env:
-          DOCKERHUB_IMAGE: ${{ steps.tag.outputs.dockerhub }}
-          GHCR_IMAGE: ${{ steps.tag.outputs.ghcr }}
+          DOCKERHUB: ${{ steps.tag.outputs.dockerhub }}
+          GHCR: ${{ steps.tag.outputs.ghcr }}
           SOURCE: ${{ steps.tag.outputs.source }}
           NAMES: ${{ steps.tag.outputs.names }}
         run: |
           set -euo pipefail
           read -ra names <<< "$NAMES"
-          for repo in "$DOCKERHUB_IMAGE" "$GHCR_IMAGE"; do
-            tag_args=()
-            for name in "${names[@]}"; do tag_args+=(-t "${repo}:${name}"); done
-            docker buildx imagetools create "${tag_args[@]}" "${repo}:${SOURCE}"
-            for name in "$SOURCE" "${names[@]}"; do
-              echo "${repo}:${name} $(docker buildx imagetools inspect "${repo}:${name}" --format '{{json .Manifest.Digest}}')"
+          for image in "${IMAGE}-qdrant" "${IMAGE}-embedding" "${IMAGE}"; do
+            for repo in "${DOCKERHUB}/${image}" "${GHCR}/${image}"; do
+              tag_args=()
+              for name in "${names[@]}"; do tag_args+=(-t "${repo}:${name}"); done
+              docker buildx imagetools create "${tag_args[@]}" "${repo}:${SOURCE}"
+              for name in "$SOURCE" "${names[@]}"; do
+                echo "${repo}:${name} $(docker buildx imagetools inspect "${repo}:${name}" --format '{{json .Manifest.Digest}}')"
+              done
             done
           done
 

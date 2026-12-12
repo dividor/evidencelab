@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom';
 import axios from 'axios';
 import * as XLSX from 'xlsx-js-style';
 import API_BASE_URL, {
-  API_KEY,
   HEATMAP_CELL_LIMIT,
   SEARCH_SEMANTIC_HIGHLIGHTS,
   SEMANTIC_HIGHLIGHT_THRESHOLD,
@@ -29,12 +28,10 @@ import { useRatings } from '../../hooks/useRatings';
 import StarRating from '../ratings/StarRating';
 import RatingModal from '../ratings/RatingModal';
 import { generateUUID } from '../../utils/uuid';
+import { cellModalRowHeading, resolveResultUrl } from './heatmapHelpers';
 import { canRate } from '../../utils/ratingAccess';
-
-const getCsrfToken = (): string | null => {
-  const match = document.cookie.match(/(?:^|;\s*)evidencelab_csrf=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : null;
-};
+import { escapeFilterValue, joinFilterValues, splitFilterValues } from '../../utils/filterValues';
+import { requestTranslation, translationErrorMessage } from '../../utils/translation';
 
 // Top N% of score range to display (0.2 = show only top 20%)
 const HEATMAP_SCORE_PERCENTILE = 0.2;
@@ -362,6 +359,10 @@ const buildSearchParams = (options: {
   dataSource: string;
 }) => {
   const params = new URLSearchParams({ q: options.cellQuery, limit: HEATMAP_CELL_LIMIT });
+  // A cell lists results and exports their text; it never opens one, so it
+  // takes lean results (no chunk elements, tables, images or document texts),
+  // which keeps a 1000-result cell far below Cloud Run's 32 MiB response limit.
+  params.append('lean', 'true');
   if (options.wideSearch) {
     // Cap chunks per document; the cell limit is the document cap so counts
     // are not truncated to the Search tab's number-of-documents setting.
@@ -374,10 +375,12 @@ const buildSearchParams = (options: {
       params.append(field, value);
     }
   }
+  // A cell's row and column values are single filter values: escape their
+  // commas so the API does not split e.g. "SDG16 - Peace, Justice and ...".
   if (options.rowDimension !== 'queries') {
-    params.append(options.rowDimension, options.rowValue);
+    params.append(options.rowDimension, escapeFilterValue(options.rowValue));
   }
-  params.append(options.columnDimension, options.columnValue);
+  params.append(options.columnDimension, escapeFilterValue(options.columnValue));
   params.append('dense_weight', options.searchDenseWeight.toString());
   params.append('rerank', options.rerankEnabled.toString());
   params.append('recency_boost', options.recencyBoostEnabled.toString());
@@ -502,39 +505,6 @@ const resolveResultTitle = (result: SearchResult) =>
 const resolveResultPageLabel = (result: SearchResult) => {
   const page = result.page_num ?? result.metadata?.page;
   return page ? `p. ${page}` : 'page n/a';
-};
-
-const resolveResultUrl = (result: SearchResult) => {
-  // First try explicit PDF URL fields
-  if (result.pdf_url) return result.pdf_url;
-  if (result.metadata?.pdf_url) return result.metadata.pdf_url;
-  if (result.metadata?.document_url) return result.metadata.document_url;
-  if (result.metadata?.url) return result.metadata.url;
-
-  // Construct file URL from sys_filepath or sys_parsed_folder
-  let parsedFolder = result.sys_parsed_folder || result.metadata?.sys_parsed_folder;
-
-  // Check if it's in metadata.sys_data
-  if (!parsedFolder && result.metadata?.sys_data?.sys_parsed_folder) {
-    parsedFolder = result.metadata.sys_data.sys_parsed_folder;
-  }
-
-  // Fallback: construct path from available data
-  if (!parsedFolder && result.organization && result.year && result.doc_id) {
-    const dataSource = result.data_source || result.metadata?.data_source || '';
-    parsedFolder = `data/${dataSource}/parsed/${result.organization}/${result.year}/${result.doc_id}`;
-  }
-
-  if (parsedFolder) {
-    let url = `${API_BASE_URL}/file/${parsedFolder}/document.pdf`;
-    // Add page fragment if page_num is available (chunk mode)
-    if (result.page_num) {
-      url += `#page=${result.page_num}`;
-    }
-    return url;
-  }
-
-  return '';
 };
 
 const resolveResultExcerpt = (result: SearchResult) => {
@@ -1109,25 +1079,6 @@ const HeatmapGridContent = ({
   );
 };
 
-const translateWithFallback = async (text: string, newLang: string, label: string) => {
-  try {
-    const csrfToken = getCsrfToken();
-    const resp = await fetch(`${API_BASE_URL}/translate`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', ...(API_KEY ? { 'X-API-Key': API_KEY } : {}), ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) },
-      body: JSON.stringify({ text, target_language: newLang }),
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      return data.translated_text;
-    }
-  } catch (error) {
-    console.error(`Heatmap ${label} translation failed`, error);
-  }
-  return text;
-};
-
 const getChunkTextForTranslation = (result: SearchResult) => {
   if (result.chunk_elements && result.chunk_elements.length > 0) {
     return result.chunk_elements
@@ -1143,7 +1094,7 @@ const translateHeadings = async (headings: string[] | undefined, newLang: string
     return undefined;
   }
   const headingsText = headings.join(' > ');
-  return translateWithFallback(headingsText, newLang, 'headings');
+  return requestTranslation(headingsText, newLang);
 };
 
 const getTranslatedSemanticMatches = async (
@@ -1819,7 +1770,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
 
       for (const [field, values] of Object.entries(heatmapSelectedFilters)) {
         if (values && values.length > 0) {
-          params.set(field, values.join(','));
+          params.set(field, joinFilterValues(values));
         } else {
           params.delete(field);
         }
@@ -1843,7 +1794,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
     const allFilterFields = Object.keys(facets.filter_fields ?? {});
     const urlFilters = Object.fromEntries(
       allFilterFields
-        .map((field) => [field, (params.get(field) ?? '').split(',').map((v) => v.trim()).filter(Boolean)] as const)
+        .map((field) => [field, splitFilterValues(params.get(field))] as const)
         .filter(([, values]) => values.length > 0)
     );
     if (urlFilters.published_year && urlFilters.published_year.length > 0) {
@@ -1941,7 +1892,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
         }));
       }
     }
-  }, [dataSource, columnDimension, columnValues]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dataSource, columnDimension, columnValues]);
 
   useEffect(() => {
     if (!heatmapUrlInitRef.current) {
@@ -2521,7 +2472,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
     const excludedFields = buildExcludedFilterFields(rowDimension, columnDimension);
     const filterEntries = Object.entries(heatmapSelectedFilters)
       .filter(([field]) => !excludedFields.has(field))
-      .map(([field, values]) => [field, values.length > 0 ? values.join(',') : null] as [string, string | null]);
+      .map(([field, values]) => [field, values.length > 0 ? joinFilterValues(values) : null] as [string, string | null]);
 
     filteredRowValues.forEach((rowValue, rowIndex) => {
       const rowKey = rowDimension === 'queries' ? `row-${rowIndex}` : rowValue;
@@ -2865,6 +2816,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
             translated_title: undefined,
             translated_headings_display: undefined,
             translated_language: undefined,
+            translation_error: undefined,
             highlightedText: undefined,
           };
         });
@@ -2879,17 +2831,22 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
         if (r.chunk_id !== result.chunk_id) {
           return r;
         }
-        return { ...r, translated_language: newLang, is_translating: true };
+        return {
+          ...r,
+          translated_language: newLang,
+          translation_error: undefined,
+          is_translating: true,
+        };
       });
 
       try {
         const textToTranslate = getChunkTextForTranslation(result);
         const queryToTranslate = activeQuery.trim() ? activeQuery : '';
         const [translatedTitle, translatedText, translatedQuery] = await Promise.all([
-          translateWithFallback(result.title, newLang, 'title'),
-          translateWithFallback(textToTranslate, newLang, 'text'),
+          requestTranslation(result.title, newLang),
+          requestTranslation(textToTranslate, newLang),
           queryToTranslate
-            ? translateWithFallback(queryToTranslate, newLang, 'query')
+            ? requestTranslation(queryToTranslate, newLang)
             : Promise.resolve(queryToTranslate),
         ]);
         const translatedHeadings = await translateHeadings(result.headings, newLang);
@@ -2919,7 +2876,12 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
           if (r.chunk_id !== result.chunk_id) {
             return r;
           }
-          return { ...r, translated_language: undefined, is_translating: false };
+          return {
+            ...r,
+            translated_language: undefined,
+            translation_error: translationErrorMessage(error),
+            is_translating: false,
+          };
         });
       }
     },
@@ -3299,9 +3261,12 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
             <div className="heatmap-modal-header">
               <div>
                 <h3>
-                  {rowDimension === 'queries'
-                    ? `Query ${activeCell.rowIndex + 1}`
-                    : `${rowOptions.find((option) => option.value === rowDimension)?.label || rowDimension}: ${extractTaxonomyName(activeCell.rowValue, rowDimension)}`}
+                  {cellModalRowHeading(
+                    rowDimension,
+                    activeCell.rowIndex,
+                    rowOptions,
+                    extractTaxonomyName(activeCell.rowValue, rowDimension),
+                  )}
                   {' | '}
                   {columnHeaderLabel}: {extractTaxonomyName(activeCell.columnValue, columnDimension)}
                 </h3>

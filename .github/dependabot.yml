@@ -3,11 +3,19 @@ updates:
   # Every update targets the default branch, main. Updates run weekly so that
   # fixes arrive while they are small; CI's dependency and image scans fail a
   # pull request on any known advisory, so a missed update shows up at once.
+  # Every dependency file in the repository has an entry here
+  # (tests/unit/test_ci_scanners_block.py checks), and Dependabot security
+  # updates are on, so a new advisory gets a fix pull request within hours.
+  # Version updates wait 7 days after a release (cooldown), so a hijacked
+  # release is usually caught and pulled before it reaches a pull request here.
+  # Security updates ignore the cooldown and still arrive at once.
   # Python dependencies
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
@@ -19,29 +27,64 @@ updates:
       # Pin onnxruntime - v1.24+ has compatibility issues
       - dependency-name: "onnxruntime"
 
+  # The API's own requirements file, installed into the same image
+  - package-ecosystem: "pip"
+    directory: "/ui/backend"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "python"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # The analysis notebooks' requirements
+  - package-ecosystem: "pip"
+    directory: "/notebooks"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "python"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
   # NPM dependencies for frontend
   - package-ecosystem: "npm"
     directory: "/ui/frontend"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
       - "javascript"
-    ignore:
-      # Ignore major version updates (React 18/CRA5 ecosystem)
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      # docx 9.7.x ships an ESM bundle that react-scripts cannot compile in the
-      # production build (#435); stay on 9.6.1 until the frontend toolchain moves.
-      - dependency-name: "docx"
-        versions: [">9.6.1"]
+
+  # The Heatmapper app the MCP server serves (mcp_server/resources/heatmap)
+  - package-ecosystem: "npm"
+    directory: "/mcp_server/resources/heatmap"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "javascript"
 
   # The browser tool the UX review in CI drives (.github/review/ux)
   - package-ecosystem: "npm"
     directory: "/.github/review/ux"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "javascript"
@@ -51,13 +94,15 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "docker"
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-      # The Python version is part of the stack (3.11), not a routine bump:
+      # The Python version is part of the stack (3.12), not a routine bump:
       # torch and other pinned wheels lag new Python releases, and 3.15 broke
       # every image build (#560). Move Python on purpose, in its own PR.
       - dependency-name: "python"
@@ -68,9 +113,117 @@ updates:
     directory: "/ui/frontend"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # The services' images, built from docker/<name>/ (Caddy, the embedding
+  # server, Mailpit, Postgres, Qdrant, Redis). Each Dockerfile starts from an
+  # official image pinned by digest; these entries move the pins.
+  - package-ecosystem: "docker"
+    directory: "/docker/caddy"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # Python stays on 3.12 here too, for the same reason as the root image.
+  - package-ecosystem: "docker"
+    directory: "/docker/embedding"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor"]
+
+  - package-ecosystem: "docker"
+    directory: "/docker/mailpit"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # Postgres stays on major version 16 and Debian bookworm: the tag carries
+  # both, so a new major or Debian release needs a hand-made pull request
+  # (a dump and restore, and a check of text sorting after a glibc change).
+  - package-ecosystem: "docker"
+    directory: "/docker/postgres"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # Qdrant can't skip a minor version when it opens its data, so each
+  # minor upgrade is a hand-made pull request with an upgrade note in the
+  # changelog. Dependabot moves patch releases.
+  - package-ecosystem: "docker"
+    directory: "/docker/qdrant"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "qdrant/qdrant"
+        update-types: ["version-update:semver-minor"]
+
+  - package-ecosystem: "docker"
+    directory: "/docker/redis"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # The embedding server's Python packages
+  - package-ecosystem: "pip"
+    directory: "/docker/embedding"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "python"
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
@@ -80,6 +233,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "github-actions"

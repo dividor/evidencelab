@@ -71,7 +71,6 @@ const GroupManager: React.FC = () => {
         selectGroup(defaultGroup);
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups]);
 
   const selectGroup = async (group: UserGroup) => {

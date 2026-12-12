@@ -8,6 +8,8 @@ This document outlines the security measures, scanning tools, and best practices
 - [Security Architecture](#security-architecture)
 - [Automated Security Scanning](#automated-security-scanning)
 - [Software Bill of Materials (SBOM)](#sbom-job)
+- [When a new advisory is published](#when-a-new-advisory-is-published)
+- [What the scans don't cover](#what-the-scans-dont-cover)
 - [Dependency Management](#dependency-management)
 - [Code Security Measures](#code-security-measures)
 - [Container Security](#container-security)
@@ -63,10 +65,11 @@ The GitHub Actions workflow includes dedicated security jobs:
 | Check | Tool | Description |
 |-------|------|-------------|
 | Python Dependencies | pip-audit | Scans `requirements.txt`, `ui/backend/requirements.txt`, `requirements.metrics.txt` and `security-requirements.txt` for known vulnerabilities |
-| JavaScript Dependencies | npm audit | Scans `package.json` for known vulnerabilities |
+| JavaScript Dependencies | npm audit | Checks the installed packages in `package-lock.json`, dev dependencies included, for known advisories |
 | Python SAST | Bandit | Static analysis for security issues (JSON report artifact) |
-| Dockerfile Linting | Hadolint | Checks all three Dockerfiles (`Dockerfile`, `ui/frontend/Dockerfile.prod`, `ui/frontend/Dockerfile`) for security best practices |
+| Dockerfile Linting | Hadolint | Checks the three application Dockerfiles (`Dockerfile`, `ui/frontend/Dockerfile.prod`, `ui/frontend/Dockerfile`) for security best practices. The `service-images` job checks the six in `docker/` |
 | Secret Scanning | Gitleaks | Scans entire repository for exposed secrets |
+| Workflow Security | zizmor | Checks the GitHub Actions workflows in `.github/` with every audit on (the auditor persona): tokens left in checkouts, caches a pull request could poison, untrusted text run as shell, write permissions a job doesn't need, secrets outside an environment, and actions with known vulnerabilities |
 
 #### Which checks block a merge
 
@@ -74,30 +77,52 @@ The GitHub Actions workflow includes dedicated security jobs:
 |-------|-----------------|
 | Pre-commit hooks in `code-quality` (Bandit, Gitleaks, Hadolint, detect-secrets) | Yes |
 | Gitleaks in `security-scan` | Yes |
-| Bandit in `security-scan`, high severity, every check on | Yes |
+| Bandit in `security-scan`, medium and high severity, every check on, in `pipeline/`, `ui/backend/`, `mcp_server/`, `a2a_server/` and `scripts/` | Yes |
 | Trivy on the UI image in `container-scan`, high and critical | Yes |
-| pip-audit in `security-scan`, any known advisory | Yes |
+| pip-audit in `security-scan`, any known advisory, in every requirements file (the embedding server's with `--strict`, so a package it can't look up fails too) | Yes |
 | Hadolint in `security-scan`, every Dockerfile, every level down to info | Yes |
+| npm audit of the web app in `security-scan`, high and critical, dev dependencies included | Yes |
 | npm audit of the Heatmapper app in `security-scan`, high and critical | Yes |
-| Trivy on the API image in `container-scan`, high and critical that have a fixed version | Yes |
-| Bandit report in `security-scan`, medium and above | No: a report (`bandit-report` artifact) |
-| npm audit of the web app in `security-scan` | **Not yet: it reports and the job carries on** |
+| Trivy on the API image in `container-scan`, high and critical that have a fixed version | Yes, when the pull request changes what goes into the image; every release and the daily scan always scan it |
+| Hadolint and Trivy on each service image in `service-images` (Caddy, Postgres, Qdrant, the embedding server, Redis, Mailpit), high and critical that have a fixed version | Yes. Hadolint on every run; Trivy when the pull request changes that image's folder in `docker/`, and on every release and daily scan |
+| zizmor in `security-scan`, any finding at any severity | Yes |
+| CodeQL in `codeql`, high and critical (a security-severity score of 7.0 or more), for the Python code, the JavaScript and TypeScript code and the workflows | Yes |
 
-The web app's npm audit finds advisories in Create React App (`react-scripts`), which is no longer maintained and has no fixed version. It becomes a hard stop in the change that replaces the build tool. Until then, read its output in the job log.
+The web app's npm audit fails on a high or critical advisory, dev dependencies included, the same level as the other scanners. It finds nothing at any severity today. It only reported until December 2026: Create React App (`react-scripts`), the build tool then, is no longer maintained and had advisories with no fixed version. The web app now builds with Vite and tests with Vitest.
 
-The API image scan skips findings that Debian has not fixed yet, because nothing in this repository can clear them. The log still lists them, and the weekly run fails as soon as a fix is published.
+The API image scan skips findings that Debian has not fixed yet, because nothing in this repository can clear them. The service image scans skip the findings their upstream images have no fix for, for the same reason. The log still lists them, and the daily run fails as soon as a fix is published.
 
-`tests/unit/test_ci_scanners_block.py` fails if a scanner that blocks goes back to only reporting (`|| true`, `continue-on-error`, `--exit-zero` or an exit code of 0), or if a Dockerfile is added that Hadolint doesn't check. Until December 2026 pip-audit, Hadolint and the API image scan only reported, and their findings built up unread for months.
+Bandit skips no check and no file. The pre-commit hook also ignores `# nosec` comments, so a finding must be fixed in the code or the build fails. Until December 2026 Bandit skipped four checks, left out `tests/` and `alembic/`, and failed CI only on high severity. The medium findings sat in a report that nobody had to read.
 
-#### Weekly scan of `main`
+`tests/unit/test_ci_scanners_block.py` fails if a scanner that blocks goes back to only reporting (`|| true`, `continue-on-error`, `--exit-zero` or an exit code of 0), or if a Dockerfile is added that Hadolint doesn't check. `tests/unit/test_service_images.py` fails if a Dockerfile's base image isn't pinned by digest, if a compose file runs an image that isn't built from this repository or published by it, or if a cloud deployment runs an image that isn't published. Until December 2026 pip-audit, Hadolint, the API image scan and the web app's npm audit only reported, and their findings built up unread for months.
 
-A pull request is otherwise the only time the scanners run, so a new advisory against code that hasn't changed would wait for the next merge. Every Monday at 05:00 UTC CI runs again on `main` with only the security jobs: `code-quality`, `security-scan`, `sbom` and `container-scan`. The base images are pulled again, so their new advisories are found too. A check that would block a merge fails the run, and GitHub emails whoever last changed the schedule in `.github/workflows/ci.yml`. Start the same run by hand from Actions → CI → Run workflow. The unit, UI, integration and Terraform tests don't run on a schedule.
+#### `codeql` Job
 
-The web app's npm audit only reports on the weekly run too: read its log. New advisories in dependencies are what Dependabot alerts are for (below). GitHub turns off a public repository's scheduled workflows after 60 days without activity, so a quiet repository needs the schedule turned on again under Actions.
+CodeQL is GitHub's code analysis. Bandit and ESLint check one line at a time for known dangerous patterns. CodeQL follows data from where it enters (a request, a file, an environment variable) to where it is used (a database query, a file path, a command, a web page), across functions and files. It runs three times, once for each language: `python`, `javascript-typescript` and `actions` (the workflows themselves). It uses the `security-extended` queries, which find more than the default set.
+
+CodeQL's own step passes whatever it finds. `scripts/ci/codeql_gate.py` then reads its results, lists every finding in the log with its score, file and line, and fails the job on any finding scored 7.0 or more, which GitHub calls high or critical. The results also go to the repository's Security tab, except on a pull request from a fork, whose token can't write there.
+
+#### Daily scan of `main`
+
+Otherwise the scanners run only for a pull request or a release, so a new advisory against code that hasn't changed would wait for the next one. Every day at 05:00 UTC CI runs again on `main` with only the security jobs: `code-quality`, `security-scan` (zizmor included), `codeql`, `container-scan`, which scans both application images in full, and `service-images`, which builds and scans all six service images. The base images are pulled again, so their new advisories are found too. A check that would block a merge fails the run. The `scan-issue` job then opens an issue labelled `security-scan` and assigns it to the repository's owner, or adds the run to the issue already open. The next passing scan closes it. Start the same run by hand from Actions → CI → Run workflow. The unit, UI, integration and Terraform tests don't run on a schedule.
+
+New advisories in dependencies are what Dependabot alerts are for (below). GitHub turns off a public repository's scheduled workflows after 60 days without activity, so a quiet repository needs the schedule turned on again under Actions.
 
 #### Pinned actions and scanners
 
-Every action in `.github/workflows/` is pinned to a full commit, with its version in a comment. A version tag can be moved to other code; a commit can't. Dependabot's `github-actions` updates move the pins. The base images in `Dockerfile` are pinned the same way, by digest, and Dependabot's `docker` updates move those pins each week. The scanners are pinned too: the Python ones in `security-requirements.txt`, Trivy by its `version` input, and `@cyclonedx/cyclonedx-npm` in the `npx` call.
+Every action in `.github/workflows/` is pinned to a full commit, with its version in a comment. A version tag can be moved to other code; a commit can't. Dependabot's `github-actions` updates move the pins. Every base image in every Dockerfile is pinned the same way, by digest, and Dependabot's `docker` updates move those pins each week. Qdrant's pin moves only between patch releases: Qdrant can't skip a minor version when it opens its data, so each minor upgrade is its own pull request with an upgrade note. The scanners are pinned too: the Python ones in `security-requirements.txt` (zizmor included), Trivy by its `version` input, CodeQL by its action's commit, and `@cyclonedx/cyclonedx-npm` in the `npx` call.
+
+#### How the workflows protect themselves
+
+zizmor fails the build on any of these, and `tests/unit/test_ci_scanners_block.py` checks the first two directly:
+
+- **No checkout keeps the GitHub token.** Every `actions/checkout` sets `persist-credentials: false`, so no later step can read the token from `.git`. The UX and docs fix jobs give git the token only for their final push, after the model's step has finished (`scripts/ci/fix_pr.py`).
+- **Nothing is cached between runs.** A cache written by one run is read by the next, a release's included, so a pull request that poisoned it would reach what the release builds. Every run downloads its packages fresh.
+- **Each job has only the permissions it needs**, with a comment saying why. A workflow grants none by default.
+- **Secrets are read only by jobs in the `ENV1` environment**: `tests`, `container-scan`, `service-images`, `integration-tests` and Demo E2E. The Docker Hub push token is in the separate `dockerhub` environment, which only `main`, `release-*` and `v*` tags may use.
+- **Untrusted text is never written into a script.** Values such as a matrix entry or a branch name reach a `run:` step only through environment variables.
+- **Dependabot waits 7 days after a release** before it proposes a version update (its `cooldown`), so a hijacked release is usually caught and withdrawn before it reaches a pull request. Security updates are not delayed.
+- **One run at a time** per branch, pull request and event. A newer push cancels the older run. Release tag runs are never cancelled.
 
 trivy-action needs particular care. In March 2026 its version tags were pushed to code that stole CI secrets ([GHSA-69fq-xp46-6x23](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23)). Pin only to the commit of an immutable release.
 
@@ -108,7 +133,31 @@ trivy-action needs particular care. In March 2026 its version tags were pushed t
 | API Image | Trivy | Scans built Docker image for OS and application vulnerabilities (CRITICAL, HIGH severity) |
 | UI Image | Trivy | Scans built Docker image for OS and application vulnerabilities (CRITICAL, HIGH severity) |
 
-The scanned images are the ones production runs and the release workflow publishes: the `runtime` target of `Dockerfile` (API, MCP server and pipeline) and `ui/frontend/Dockerfile.prod` (nginx web interface). They are scanned before any integration tests run.
+The scanned images are the ones production runs and the release workflow publishes: the `runtime` target of `Dockerfile` (API, MCP server and pipeline) and `ui/frontend/Dockerfile.prod` (nginx web interface).
+
+When each image is scanned:
+
+- **Every pull request** builds and scans the web image. It takes about two minutes, and it is the only pull-request build of the production web image.
+- **The API image** takes about 13 minutes to build and scan. A pull request scans it only when it changes a file that decides what goes into the image: `Dockerfile`, `.dockerignore`, the requirements files, the Heatmapper app's packages or `.github/workflows/ci.yml`. `scripts/ci/image_inputs.py` holds that list, and a unit test fails if the Dockerfile installs a requirements file the list leaves out.
+- **Every release** (a `vX.Y.Z-rc.N` tag or a push to a `release-X.Y` branch) and the daily scan of `main` scan both images in full.
+- **A merge to `main`** doesn't run it, because its pull request already did.
+
+#### `service-images` Job
+
+Evidence Lab runs six services beside its own code. Each one runs Evidence Lab's own build from `docker/<name>/`, never the upstream image directly:
+
+| Service | Built from | What the build changes |
+|---------|------------|------------------------|
+| Caddy (HTTPS in front of everything) | `caddy`, Alpine | Upgrades Alpine's packages. Rebuilds Caddy with a current Go and `golang.org/x/net` |
+| Postgres with pgvector | `pgvector/pgvector`, Postgres 16 on Debian bookworm | Upgrades Debian's packages. Rebuilds `gosu` with a current Go |
+| Qdrant (search index) | `qdrant/qdrant` | Upgrades Debian's packages. Removes the web dashboard, whose JavaScript packages carried advisories; the API is unchanged |
+| Embedding server | `python:3.12-slim` | Evidence Lab's own small server (`docker/embedding/server.py`), with infinity's interface and settings. infinity can't run on the transformers releases that fix its advisories |
+| Redis (development only) | `redis`, Alpine | Upgrades Alpine's packages |
+| Mailpit (development only) | `axllent/mailpit` | Upgrades Alpine's packages |
+
+Every compose file builds these images. The cloud deployments in `deploy/` run the Qdrant and embedding images that the Publish images workflow publishes next to the Python image, with the same tag.
+
+The job lints each Dockerfile with Hadolint on every run. It builds and scans an image with Trivy on a pull request that changes the image's folder or `ci.yml`, and builds and scans all six on every release and on the daily scan. A high or critical finding that has a fixed version fails the job.
 
 #### `sbom` Job
 
@@ -119,26 +168,53 @@ Software Bill of Materials (SBOM) generation for supply chain transparency:
 | Python dependencies | cyclonedx-bom | `sbom-python.json` (CycloneDX format) |
 | JavaScript dependencies | @cyclonedx/cyclonedx-npm | `sbom-javascript.json` (CycloneDX format) |
 
-SBOMs are uploaded as CI artifacts on every run, providing a complete inventory of all third-party dependencies for audit and compliance purposes.
+The SBOMs are made for every release (a `vX.Y.Z-rc.N` tag or a push to a `release-X.Y` branch) and uploaded as artifacts of that CI run. They list every third-party dependency of the release, for audits and compliance.
 
 #### CI Pipeline Execution Order
 
-Security jobs run in a strict dependency chain to ensure code quality gates pass before more expensive scans:
+Security jobs run in a strict dependency chain, so the quick checks pass before the slower scans start:
 
-`code-quality` → `security-scan` → `sbom` + `container-scan` → `tests` + `ui-tests` → `integration-tests`
+`code-quality` → `security-scan` → `container-scan` → `tests` + `ui-tests` → `integration-tests`, with `sbom` after `security-scan` and `codeql` after `code-quality`
 
-On the weekly schedule and runs started by hand, only the first three steps run.
+`service-images` also runs after `security-scan`. `integration-tests` and `sbom` run only for a release. On the daily schedule and runs started by hand, only `code-quality`, `security-scan`, `codeql`, `container-scan` and `service-images` run.
 
 Pre-commit hooks (Bandit, Gitleaks, Hadolint, detect-secrets) also run as part of the `code-quality` job, ensuring the same checks that run locally are enforced in CI.
 
 ### Frontend Security Linting
 
-ESLint plugins provide JavaScript/TypeScript security analysis:
+ESLint plugins provide JavaScript/TypeScript security analysis. `npm run lint` in `ui/frontend` runs them (`eslint.config.mjs`), and the `ui-tests` job in CI fails on any error:
 
 | Plugin | Purpose |
 |--------|---------|
 | eslint-plugin-security | Detects potential security issues (eval, object injection, etc.) |
 | eslint-plugin-sonarjs | Code quality rules that catch security anti-patterns |
+
+## When a new advisory is published
+
+Say an advisory is published against a package Evidence Lab uses, in code nobody has changed.
+
+1. **Dependabot alerts** email the repository's maintainers if the package is pinned in a requirements or package file, usually within hours. **Dependabot security updates** open the pull request that moves it, when a fixed version exists.
+2. **The daily scan of `main`** (05:00 UTC) runs every scanner again on fresh builds. If the advisory is high or critical and has a fix, the run fails. GitHub emails the person who last changed the schedule in `ci.yml` about the failed run, and the `scan-issue` job opens an issue assigned to the repository's owner, which GitHub also emails. The issue stays open until a scan passes.
+3. **Pull requests** stop passing too, when they run the scanner that finds it. pip-audit and both npm audits run on every pull request. The image scans run when a pull request changes what goes into that image.
+4. **A release can't be published.** A release candidate tag runs every scan in full, and the final tag is published only for a commit whose CI passed.
+
+What doesn't happen by itself:
+
+- **A running deployment isn't updated.** The fix reaches a server only when someone deploys a new image. On a single server that means `git pull`, then `docker compose -f docker-compose.prod.yml up -d --build`. The cloud deployments take the new image at the next deploy of a new `evidencelab_version`.
+- **A running deployment isn't scanned.** CI scans fresh builds of the code. A server's images are as old as its last deploy, so they can carry advisories that a fresh build no longer has. Rebuild and deploy regularly, and after every scan issue is fixed.
+- **Advisories with no fixed version don't fail anything.** See below.
+
+## What the scans don't cover
+
+The scans block only what can be fixed. Measured on 6 December 2026, these remain:
+
+- **Advisories with no fixed version yet.** The API and service images carry high and critical advisories in their Debian packages that Debian hasn't fixed. The scans skip them, because no build can clear them, and the CI log lists them. When Debian publishes a fix, the next daily scan fails and the fix is a rebuild. Most are in packages the services don't call (terminal, login and printing tools that come with the base system), but nobody has checked each one.
+- **The Postgres image stays on Debian 12 (bookworm)**, which has more of these than Debian 13. Moving it changes the C library's text sorting, which needs every index on text rebuilt, so it is a planned upgrade of its own.
+- **Medium and low advisories** don't fail anything. Their fixes arrive with Dependabot's updates and the next rebuild. CodeQL's medium and low findings are listed in the job's log and the Security tab but don't fail it either.
+- **No configuration scan of the Terraform files** in `deploy/` yet. Their tests check particular settings, not security settings in general. Trivy's configuration scan finds high and critical settings in the AWS template (the load balancer, outbound network rules and storage encryption), and some of them are choices about how a deployment works. It will block once those are fixed.
+- **Nothing tests the running site from outside** (no dynamic scan or penetration test).
+- **The server under a single-server deployment** (its operating system and Docker) is the operator's to patch. Turn on the operating system's automatic security updates, and check now and then that they are still running: an Ubuntu server's updates can stop silently.
+- **`notebooks/requirements.txt`** isn't audited. The notebooks are for analysis on a developer's machine and are not in any image.
 
 ## Dependency Management
 
@@ -146,18 +222,22 @@ ESLint plugins provide JavaScript/TypeScript security analysis:
 
 Dependabot's version updates (`.github/dependabot.yml`) open PRs for newer versions, once a week:
 
-- **Python (pip)**: `requirements.txt`
-- **JavaScript (npm)**: `ui/frontend/package.json` and `.github/review/ux/package.json`
-- **Docker**: the base images in `Dockerfile` and `ui/frontend/Dockerfile*`
+- **Python (pip)**: `requirements.txt`, `ui/backend/requirements.txt` and `notebooks/requirements.txt`
+- **JavaScript (npm)**: `ui/frontend/package.json`, `mcp_server/resources/heatmap/package.json` and `.github/review/ux/package.json`
+- **Python (pip)**, the embedding server: `docker/embedding/requirements.txt`
+- **Docker**: the base images in `Dockerfile`, `ui/frontend/Dockerfile*` and each service image in `docker/<name>/`. Major versions are left out. Qdrant moves only between patch releases, because it can't skip a minor version when it opens its data, and the embedding server's Python stays on 3.12
 - **GitHub Actions**: the pinned actions
 
-Version updates don't react to new advisories. Two repository settings do, as soon as an advisory is published, without waiting for the weekly run or a merge: **Dependabot alerts**, which flag a vulnerable pinned dependency and email the maintainers, and **Dependabot security updates**, which open the PR that fixes it. Both are under Settings → Code security and are free for public repositories. Alerts are on for this repository since 3 December 2026.
+Version updates don't react to new advisories. Two repository settings do, as soon as an advisory is published, without waiting for the daily run or a merge: **Dependabot alerts**, which flag a vulnerable pinned dependency and email the maintainers, and **Dependabot security updates**, which open the PR that fixes it. Both are under Settings → Code security and are free for public repositories. Alerts are on for this repository since 3 December 2026, and security updates since 5 December 2026.
+
+Dependabot's pull requests run only the quick checks, like any other pull request, so they need no Dependabot secrets. The integration tests and Demo E2E, which need the API keys, run for the next release.
 
 ### Dependency Update Policy
 
 - Security updates are prioritized and should be merged promptly
 - Major version updates require manual review for breaking changes
-- Dependabot doesn't offer major versions, because they can change parsing or embeddings. When an advisory's fix needs a major version, pip-audit fails CI and the upgrade is done by hand, with the parsed output compared before and after
+- For the Python packages, Dependabot doesn't offer major versions, because they can change parsing or embeddings. When an advisory's fix needs a major version, pip-audit fails CI and the upgrade is done by hand, with the parsed output compared before and after
+- For the web app, Dependabot offers major versions too. They held back for Create React App, which is gone, and a held-back major is how an unfixable advisory builds up. Each one still has to pass the unit tests, lint and the build in CI
 
 ## Code Security Measures
 
@@ -261,17 +341,21 @@ Hadolint enforces:
 - Using specific package versions where practical
 - Multi-stage builds to reduce attack surface
 
-**Ignored rules**: `DL3008` (pin apt versions), `DL3013` (pin pip versions), `DL3042` (pip cache) — suppressed because ML dependencies require flexible version resolution and pip caching improves build times.
+**One rule is off**: `DL3008`, which asks for every Debian package to be pinned to an exact version. Pinned versions would stop an image taking Debian's security fixes, and old versions disappear from Debian's servers, which breaks the build. Instead each base image is pinned by digest, and Trivy fails the build on any fixable high or critical finding in the installed packages.
 
 ### Image Scanning
 
 Trivy scans Docker images for:
 
-- OS package vulnerabilities
-- Application dependency vulnerabilities
-- Misconfigurations
+- Advisories against the operating-system packages
+- Advisories against the application's packages (Python, Node, Go)
+- Secrets written into the image
 
-Scans are configured for CRITICAL and HIGH severity, and a finding fails the build (the API image only when the finding has a fixed version; see [Which checks block a merge](#which-checks-block-a-merge)). Results appear in the `container-scan` job log; they are not yet uploaded to GitHub Security.
+It doesn't check configuration, such as a Dockerfile or Terraform setting that weakens security. Hadolint covers the Dockerfiles; nothing covers the Terraform files yet (see [What the scans don't cover](#what-the-scans-dont-cover)).
+
+Scans are configured for CRITICAL and HIGH severity, and a finding fails the build (the API and service images only when the finding has a fixed version; see [Which checks block a merge](#which-checks-block-a-merge)). Results appear in the `container-scan` and `service-images` job logs; they are not yet uploaded to GitHub Security.
+
+Every image a deployment runs is scanned: the API image, the web image and the six service images. Managed services in the cloud deployments (the database, Redis, load balancers) are kept up to date by the cloud provider.
 
 ## API Security
 
@@ -398,7 +482,7 @@ frame-ancestors 'none'; object-src 'none'; base-uri 'self'
 ```
 
 - Scripts and workers come from the site only. Google Analytics is the exception, and the app loads it only when it is configured and the visitor accepts analytics cookies.
-- There is no inline script and no `eval`: the production build keeps Create React App's runtime as a file (`INLINE_RUNTIME_CHUNK=false`).
+- There is no inline script and no `eval`. Vite writes the app as files only, and `scripts/check-build.js` fails the production build if `index.html` has an inline script or a script uses `eval` or the `Function` constructor. It also fails on source maps and on a font written into a stylesheet as a `data:` address, which `font-src 'self'` blocks. The charts load only the chart types the app draws (`src/components/charts/Plot.tsx`): plotly.js's full bundle includes map charts whose code calls `eval`.
 - The PDF viewer loads PDF.js from the site. `scripts/copy-pdfjs.js` copies it from the `pdfjs-dist` version in `package-lock.json` into the build at `/pdfjs/<version>/`.
 - PDF.js runs without WebAssembly (`useWasm: false`, using its JavaScript image decoders), so the policy needs no `'wasm-unsafe-eval'`.
 - The app's typefaces (Poppins and Open Sans) are bundled from `@fontsource` and served from the site, not loaded from Google Fonts, so `style-src` and `font-src` need no outside address and visitors' browsers do not contact Google for them.
@@ -497,6 +581,27 @@ MD4, MD5 (for security purposes), RC4, single DES, 3DES, SHA-1 (for security pur
 
 ## Changelog
 
+- **2026-12-06**: This document says what happens when an advisory is published and what the scans don't cover
+  - New sections: [When a new advisory is published](#when-a-new-advisory-is-published) and [What the scans don't cover](#what-the-scans-dont-cover)
+  - Dependabot's list includes the service images and the embedding server's packages
+  - Image scanning no longer claims a configuration check: CI's Trivy scans look for advisories and secrets only
+
+- **2026-12-05**: Every service image is built, pinned and scanned
+  - Caddy, Postgres, Qdrant and the embedding server had run from upstream images that nobody scanned, pulled by names that move. Production's had dozens of critical and high advisories with fixes. Each service now runs Evidence Lab's own build from `docker/<name>/`, which starts from the official image pinned by digest and installs its operating-system updates. Caddy and `gosu` are rebuilt with a current Go
+  - The embedding server is Evidence Lab's own small server in place of infinity, which can't run on the transformers releases that fix its advisories. It keeps infinity's interface and settings
+  - CI's new `service-images` job lints, builds and scans all six images. It blocks a pull request that changes an image, and runs on every release and every daily scan
+  - Qdrant runs in Docker on the single-server production setup, so it is scanned and updated like the rest, and its web dashboard is removed
+  - Postgres and the embedding server listen only on the server's own address (`127.0.0.1`) in the production compose file
+  - The web image's nginx base is pinned by digest
+  - The Qdrant instance in the AWS deployment installs Amazon Linux's security updates when it starts and every night at 03:00 UTC. Amazon Linux 2023 installs none by itself
+  - `tests/unit/test_service_images.py` fails if an unpinned or unpublished image comes back
+
+- **2026-12-05**: The web app builds with Vite, and its npm audit fails CI
+  - Create React App (`react-scripts`), which is no longer maintained and had advisories with no fixed version, is replaced by Vite for the build and development server and Vitest for the unit tests. Every web app package is on a current version, and `npm audit` finds nothing at any severity, dev dependencies included, with no overrides or exceptions
+  - The web app's npm audit now fails a pull request and the weekly scan on a high or critical advisory, dev dependencies included. A unit test fails if it goes back to only reporting
+  - `scripts/check-build.js` fails the production build on an inline script, a source map, a font written in as a `data:` address, or `eval`. The charts use only the plotly.js chart types the app draws, which drops the map charts' `eval` and halves the page's script
+  - The web image builds on Node 22, pinned by digest like the Python image
+  - ESLint runs as `npm run lint` in CI with the rules Create React App's build enforced (eslint-plugin-security, SonarJS with cognitive complexity of at most 20, the rules of React hooks)
 - **2026-12-05**: API key audit entries record the address
   - Making or deleting an API key writes its `api_key_created` or `api_key_deleted` entry with the address the request came from, like the other administrator actions. Before, these entries named the administrator but not the address
 - **2026-12-03**: Close gaps in what the API gives away

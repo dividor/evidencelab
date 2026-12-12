@@ -65,6 +65,18 @@ export interface NewBriefSubmit {
   searchSettings: BriefSearchSettings | null;
 }
 
+// What the New-brief modal starts with: the chosen template's brief-wide
+// prompt, voice and length, else none, with the group's default length when
+// the template sets no length.
+export const newBriefInitialValues = (
+  template: Pick<BriefTemplate, 'prompt' | 'voice_profile_id' | 'target_words'> | null,
+  defaultTargetWords: number | null | undefined,
+): { instructions: string; voiceId: string | null; targetWords: number | null } => ({
+  instructions: template?.prompt || '',
+  voiceId: template?.voice_profile_id ?? null,
+  targetWords: template?.target_words ?? defaultTargetWords ?? null,
+});
+
 export const BriefNewModal: React.FC<{
   templates: BriefTemplate[];
   voices: VoiceProfile[];
@@ -93,15 +105,16 @@ export const BriefNewModal: React.FC<{
 }) => {
   // A template brings its brief-wide prompt, voice and length with it; the
   // user can still change them here before creating the brief.
-  const initialTemplate = templates.find((t) => t.id === initialTemplateId) || null;
+  const initial = newBriefInitialValues(
+    templates.find((t) => t.id === initialTemplateId) || null,
+    defaultTargetWords,
+  );
   const [mode, setMode] = useState<'ai' | 'manual'>(initialTemplateId ? 'manual' : 'ai');
   const [title, setTitle] = useState('');
-  const [instructions, setInstructions] = useState(initialTemplate?.prompt || '');
-  const [voiceId, setVoiceId] = useState<string | null>(initialTemplate?.voice_profile_id ?? null);
+  const [instructions, setInstructions] = useState(initial.instructions);
+  const [voiceId, setVoiceId] = useState<string | null>(initial.voiceId);
   const [numHeadings, setNumHeadings] = useState(6);
-  const [targetWords, setTargetWords] = useState<number | null>(
-    initialTemplate?.target_words ?? defaultTargetWords ?? null,
-  );
+  const [targetWords, setTargetWords] = useState<number | null>(initial.targetWords);
   const [templateId, setTemplateId] = useState<string>(initialTemplateId || '');
   const filters = useNewBriefFilters(searchPageSettings);
 

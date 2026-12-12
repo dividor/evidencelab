@@ -273,7 +273,6 @@ export const BriefCommentComposer: React.FC<{
         <div className="bc-modal-body">
           <div className="brief-comment-quote">“{quote}”</div>
           <textarea
-            // eslint-disable-next-line jsx-a11y/no-autofocus
             autoFocus
             className="brief-comment-input"
             rows={4}

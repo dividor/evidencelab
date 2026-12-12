@@ -29,12 +29,17 @@
         { "title": "Pipeline Configuration", "path": "admin/pipeline-configuration.md" },
         { "title": "User Administration", "path": "admin/user-administration.md" },
         { "title": "Content Moderation", "path": "admin/content-moderation.md" },
+        { "title": "Document Summaries", "path": "admin/document-summaries.md" },
         { "title": "Evaluation Harness", "path": "admin/evaluation.md" },
         { "title": "TOC Validator", "path": "admin/toc-validator.md" },
         { "title": "API", "path": "admin/api-keys.md" },
         { "title": "System Monitoring", "path": "admin/system-monitoring.md" },
+        { "title": "Performance & Scaling", "path": "admin/performance-and-scaling.md" },
         { "title": "MCP Server", "path": "admin/mcp-server.md" },
         { "title": "A2A Server", "path": "admin/a2a-server.md" },
+        { "title": "Running from the Published Image", "path": "admin/docker-images.md" },
+        { "title": "Database Maintenance", "path": "admin/database-maintenance.md" },
+        { "title": "Deploying to Cloud Platforms", "path": "admin/cloud-deployment.md" },
         { "title": "Customization & Branding", "path": "admin/customization.md" },
         { "title": "Optional Third-Party Services", "path": "admin/third-party-services.md" }
       ]

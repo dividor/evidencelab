@@ -104,8 +104,10 @@ class TestCORSOriginsConfig:
             import ui.backend.main as mod
 
             importlib.reload(mod)
-            assert "https://app.example.com" in mod.CORS_ORIGINS
-            assert "https://api.example.com" in mod.CORS_ORIGINS
+            assert mod.CORS_ORIGINS == [
+                "https://app.example.com",
+                "https://api.example.com",
+            ]
 
     def test_cors_origins_defaults_to_localhost(self):
         """When CORS_ALLOWED_ORIGINS is empty, localhost dev origins are used."""

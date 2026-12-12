@@ -19,8 +19,8 @@ Model config (``supported_rerank_models``)::
 import json
 import os
 from typing import Any, Dict, List, Optional
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+
+import requests
 
 from ui.backend.services.google_vertex_reranker import RerankerUnavailableError
 
@@ -101,27 +101,37 @@ def rerank_with_cohere_compatible(
         "documents": documents,
         "top_n": len(documents),
     }
-    request = Request(
-        _get_endpoint(config),
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {_get_api_key(config)}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
+    endpoint = _get_endpoint(config)
+    headers = {
+        "Authorization": f"Bearer {_get_api_key(config)}",
+        "Content-Type": "application/json",
+    }
     timeout = config.get("timeout", DEFAULT_TIMEOUT_SECONDS)
     try:
-        # Scheme is validated as https in _get_endpoint.
-        with urlopen(request, timeout=timeout) as response:  # nosec B310
-            data = json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")[:300]
-        if exc.code == 429 or exc.code >= 500:
-            raise RerankerUnavailableError(
-                f"Rerank unavailable (HTTP {exc.code}): {body}"
-            ) from exc
-        raise ValueError(f"Rerank failed (HTTP {exc.code}): {body}") from exc
-    except (URLError, TimeoutError) as exc:
+        # _get_endpoint accepts only https URLs.
+        response = requests.post(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            timeout=timeout,
+        )
+    except (requests.ConnectionError, requests.Timeout) as exc:
         raise RerankerUnavailableError(f"Rerank unreachable: {exc}") from exc
+    _raise_for_http_error(response)
+    data = json.loads(response.content.decode("utf-8"))
     return parse_rerank_response(data, len(documents))
+
+
+def _raise_for_http_error(response: requests.Response) -> None:
+    """Turn an answer outside 200-299 into the error the caller expects.
+
+    A rate limit (429) or a server error (5xx) is ``RerankerUnavailableError``,
+    so the search goes on unranked; anything else is ``ValueError``.
+    """
+    code = response.status_code
+    if 200 <= code < 300:
+        return
+    body = response.content.decode("utf-8", errors="replace")[:300]
+    if code == 429 or code >= 500:
+        raise RerankerUnavailableError(f"Rerank unavailable (HTTP {code}): {body}")
+    raise ValueError(f"Rerank failed (HTTP {code}): {body}")

@@ -86,6 +86,8 @@ export interface SearchResult {
   translated_title?: string;
   translated_headings_display?: string;
   translated_language?: string;
+  /** Why the last translation request failed, ready to show the user. */
+  translation_error?: string;
   translatedSemanticMatches?: Array<{
     start: number;
     end: number;

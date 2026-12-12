@@ -152,6 +152,7 @@ locals {
   qdrant_on_vm = var.qdrant_url == ""
   qdrant_url   = local.qdrant_on_vm ? "http://${azurerm_network_interface.qdrant[0].private_ip_address}:6333" : var.qdrant_url
   qdrant_key   = local.qdrant_on_vm ? random_password.qdrant_api_key.result : var.qdrant_api_key
+  qdrant_image = coalesce(var.qdrant_image, "${var.evidencelab_image}-qdrant:${local.images_tag}")
 }
 
 resource "random_password" "qdrant_api_key" {
@@ -244,7 +245,7 @@ resource "azurerm_virtual_machine_run_command" "qdrant" {
 
   source {
     script = templatefile("${path.module}/qdrant-start.sh.tftpl", {
-      image      = var.qdrant_image
+      image      = local.qdrant_image
       secret_url = "${azurerm_key_vault.main.vault_uri}secrets/${azurerm_key_vault_secret.this["QDRANT_API_KEY"].name}"
     })
   }

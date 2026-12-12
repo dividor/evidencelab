@@ -15,6 +15,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests.support.sql_render import render
+
 SCRIPT = (
     Path(__file__).resolve().parents[2] / "scripts" / "fixes" / "prune_orphaned_docs.py"
 )
@@ -44,20 +46,29 @@ def pg():
     return client
 
 
+def _statements(pg, conn):
+    return [render(call.args[0], conn) for call in pg._cursor.execute.call_args_list]
+
+
 class TestDeleteDocsAndChunks:
-    def test_chunks_are_deleted_explicitly_not_left_to_a_cascade(self, prune, pg):
+    def test_chunks_are_deleted_explicitly_not_left_to_a_cascade(
+        self, prune, pg, pg_render_conn
+    ):
         prune.delete_docs_and_chunks(pg, "docs_uneg", "chunks_uneg", ["a", "b", "c"])
 
-        statements = [call.args[0] for call in pg._cursor.execute.call_args_list]
-        assert any(
-            s.startswith("DELETE FROM chunks_uneg") for s in statements
-        ), "chunks must be deleted explicitly: there is no foreign key to cascade from"
-        assert any(s.startswith("DELETE FROM docs_uneg") for s in statements)
+        assert _statements(pg, pg_render_conn) == [
+            'DELETE FROM "chunks_uneg" WHERE doc_id IN (%s,%s,%s)',
+            'DELETE FROM "docs_uneg" WHERE doc_id IN (%s,%s,%s)',
+        ], "chunks must be deleted explicitly: there is no foreign key to cascade from"
+        params = [call.args[1] for call in pg._cursor.execute.call_args_list]
+        assert params == [["a", "b", "c"], ["a", "b", "c"]]
 
-    def test_chunks_go_first_so_a_failure_cannot_strand_them(self, prune, pg):
+    def test_chunks_go_first_so_a_failure_cannot_strand_them(
+        self, prune, pg, pg_render_conn
+    ):
         prune.delete_docs_and_chunks(pg, "docs_uneg", "chunks_uneg", ["a"])
 
-        statements = [call.args[0] for call in pg._cursor.execute.call_args_list]
+        statements = _statements(pg, pg_render_conn)
         chunks_at = next(i for i, s in enumerate(statements) if "chunks_uneg" in s)
         docs_at = next(i for i, s in enumerate(statements) if "docs_uneg" in s)
         assert chunks_at < docs_at
@@ -130,3 +141,42 @@ class TestFindQdrantOrphans:
             prune.find_qdrant_orphans(db, "chunks_uneg", {"kept"}, payload_key="doc_id")
             == []
         )
+
+
+@pytest.mark.unit
+class TestPruneQueries:
+    """The SQL text is the same as before the switch to psycopg2's sql module,
+    apart from layout and quoted table names."""
+
+    def test_count_rows_query_when_rendered_then_counts_the_table(
+        self, prune, pg_render_conn
+    ):
+        query = prune.count_rows_query("chunks_uneg")
+
+        assert render(query, pg_render_conn) == 'SELECT COUNT(*) FROM "chunks_uneg"'
+
+    def test_chunk_ids_for_docs_query_when_rendered_then_one_placeholder_per_id(
+        self, prune, pg_render_conn
+    ):
+        query = prune.chunk_ids_for_docs_query("chunks_uneg", 2)
+
+        assert render(query, pg_render_conn) == (
+            'SELECT chunk_id FROM "chunks_uneg" WHERE doc_id IN (%s,%s)'
+        )
+
+    def test_docs_with_filepath_query_when_rendered_then_reads_sys_filepath(
+        self, prune, pg_render_conn
+    ):
+        query = prune.docs_with_filepath_query("docs_uneg")
+
+        assert render(query, pg_render_conn) == (
+            "SELECT doc_id, map_title, sys_data->>'sys_filepath' as filepath "
+            'FROM "docs_uneg"'
+        )
+
+    def test_doc_ids_query_when_rendered_then_selects_every_id(
+        self, prune, pg_render_conn
+    ):
+        query = prune.doc_ids_query("docs_uneg")
+
+        assert render(query, pg_render_conn) == 'SELECT doc_id FROM "docs_uneg"'

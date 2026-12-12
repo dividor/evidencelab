@@ -3,24 +3,24 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import TocValidatorTable from '../components/admin/TocValidatorTable';
 
 test('the column filter opens outside the scrolling table and can be closed', () => {
-  const onFilterClick = jest.fn();
-  const onCloseFilter = jest.fn();
+  const onFilterClick = vi.fn();
+  const onCloseFilter = vi.fn();
   const props = {
     documents: [],
     results: new Map(),
     changedIds: new Set<string>(),
     selectedIds: new Set<string>(),
     approvedIds: new Set<string>(),
-    onToggle: jest.fn(),
-    onTogglePage: jest.fn(),
+    onToggle: vi.fn(),
+    onTogglePage: vi.fn(),
     allOnPageSelected: false,
-    onOpenMetadata: jest.fn(),
-    onOpenToc: jest.fn(),
+    onOpenMetadata: vi.fn(),
+    onOpenToc: vi.fn(),
     columnFilters: {},
     filterPosition: { top: 20, left: 160 },
     onFilterClick,
-    onApplyFilter: jest.fn(),
-    onClearFilter: jest.fn(),
+    onApplyFilter: vi.fn(),
+    onClearFilter: vi.fn(),
     hasActiveFilter: () => false,
     getCategoricalOptions: () => [],
     onCloseFilter,

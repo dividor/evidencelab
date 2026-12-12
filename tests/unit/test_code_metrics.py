@@ -25,7 +25,7 @@ class TestShouldSkip:
         assert should_skip(path, {"node_modules"}) is True
 
     def test_skips_venv(self):
-        path = Path(".venv/lib/python3.11/site-packages/foo.py")
+        path = Path(".venv/lib/python3.12/site-packages/foo.py")
         assert should_skip(path, {".venv"}) is True
 
     def test_allows_normal_path(self):
@@ -126,3 +126,49 @@ class TestDiscoverFiles:
     def test_nonexistent_path_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             discover_files([str(tmp_path / "nope")], set())
+
+
+class TestEslintNodeScript:
+    """The Node program that measures JS/TS complexity with ESLint 10."""
+
+    def test_eslint_node_script_when_built_then_uses_flat_config_from_repo_root(self):
+        from code_metrics import eslint_node_script
+
+        script = eslint_node_script(include_cognitive=False)
+
+        # ESLint 10 has only flat config: the old useEslintrc option and a
+        # parser named by string are gone.
+        assert "useEslintrc" not in script
+        assert "overrideConfigFile: true" in script
+        assert 'require("typescript-eslint").parser' in script
+        # The repository root, passed as the second argument, is ESLint's base
+        # folder, so files outside ui/frontend are linted rather than skipped.
+        assert "cwd: process.argv[2]" in script
+        assert '"complexity": ["error", 0]' in script
+
+    def test_eslint_node_script_when_cognitive_then_loads_sonarjs(self):
+        from code_metrics import eslint_node_script
+
+        script = eslint_node_script(include_cognitive=True)
+
+        assert 'const sonarjs = require("eslint-plugin-sonarjs");' in script
+        assert "plugins: { sonarjs }," in script
+        assert '"sonarjs/cognitive-complexity": ["error", 0],' in script
+        assert "__" not in script.replace("__dirname", "")
+
+    def test_eslint_node_script_when_no_cognitive_then_leaves_sonarjs_out(self):
+        from code_metrics import eslint_node_script
+
+        script = eslint_node_script(include_cognitive=False)
+
+        assert "eslint-plugin-sonarjs" not in script
+        assert "plugins:" not in script
+        assert '"sonarjs/cognitive-complexity": ["error"' not in script
+        assert "__" not in script
+
+    def test_eslint_node_script_when_a_file_is_not_linted_then_stops(self):
+        from code_metrics import eslint_node_script
+
+        # A message without a rule is a parse error or a skipped file; its
+        # numbers would be missing, so the script throws instead.
+        assert "message.ruleId === null" in eslint_node_script(include_cognitive=False)

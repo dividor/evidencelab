@@ -1,11 +1,10 @@
 """Unit tests for Azure Foundry reranker (extracted module)."""
 
-import io
 import json
-from unittest.mock import MagicMock, patch
-from urllib.error import HTTPError
+from unittest.mock import patch
 
 import pytest
+import requests
 
 from ui.backend.services.azure_foundry_reranker import (
     _get_azure_foundry_api_key,
@@ -155,6 +154,7 @@ def test_endpoint_raises_when_missing(monkeypatch):
 # sent again, within AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS in total.
 
 _AZURE = "ui.backend.services.azure_foundry_reranker"
+_ENDPOINT = "https://example.services.ai.azure.com/providers/cohere/v2/rerank"
 _SCORES = {
     "results": [
         {"index": 0, "relevance_score": 0.9},
@@ -163,25 +163,31 @@ _SCORES = {
 }
 
 
-def _ok(payload=_SCORES):
-    response = MagicMock()
-    response.read.return_value = json.dumps(payload).encode("utf-8")
-    response.__enter__.return_value = response
+def _answer(status, payload=None, headers=None):
+    """A real requests.Response with this status, JSON body and headers."""
+    response = requests.Response()
+    response.status_code = status
+    body = payload if payload is not None else {}
+    response._content = json.dumps(body).encode("utf-8")
+    response.headers.update(headers or {})
+    response.url = _ENDPOINT
     return response
 
 
+def _ok(payload=_SCORES):
+    return _answer(200, payload)
+
+
 def _rate_limited(headers=None):
-    return HTTPError(
-        "https://x", 429, "Too Many Requests", headers or {}, io.BytesIO(b"{}")
-    )
+    return _answer(429, headers=headers)
 
 
-def _rerank():
+def _rerank(endpoint="https://example.services.ai.azure.com"):
     return rerank_with_azure_foundry(
         "bid rigging",
         ["first passage", "second passage"],
         "Cohere-rerank-v4.0-fast",
-        {"endpoint": "https://example.services.ai.azure.com"},
+        {"endpoint": endpoint},
     )
 
 
@@ -191,24 +197,54 @@ def azure_key(monkeypatch):
     monkeypatch.delenv("AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS", raising=False)
 
 
+def test_rerank_when_answered_then_posts_the_request_once(azure_key):
+    with patch(f"{_AZURE}.requests.post", return_value=_ok()) as post:
+        scores = _rerank()
+
+    assert scores == [0.9, 0.2]
+    post.assert_called_once()
+    assert post.call_args.args == (_ENDPOINT,)
+    assert post.call_args.kwargs["timeout"] == 10
+    assert post.call_args.kwargs["headers"] == {
+        "api-key": "unit-test-key",
+        "Content-Type": "application/json",
+    }
+    assert json.loads(post.call_args.kwargs["data"]) == {
+        "model": "Cohere-rerank-v4.0-fast",
+        "query": "bid rigging",
+        "documents": ["first passage", "second passage"],
+        "top_n": 2,
+    }
+
+
+def test_rerank_when_endpoint_is_not_https_then_refused_before_sending(azure_key):
+    with (
+        patch(f"{_AZURE}.requests.post") as post,
+        pytest.raises(ValueError, match="must use HTTPS"),
+    ):
+        _rerank("http://example.services.ai.azure.com")
+
+    post.assert_not_called()
+
+
 def test_rerank_when_rate_limited_then_waits_as_asked_and_sends_again(azure_key):
     replies = [_rate_limited({"retry-after-ms": "1300"}), _ok()]
     with (
-        patch(f"{_AZURE}.urlopen", side_effect=replies) as urlopen,
+        patch(f"{_AZURE}.requests.post", side_effect=replies) as post,
         patch(f"{_AZURE}.time.sleep") as sleep,
     ):
         scores = _rerank()
 
     assert scores == [0.9, 0.2]
     sleep.assert_called_once_with(pytest.approx(1.3))
-    first, second = (call.args[0] for call in urlopen.call_args_list)
-    assert first is second
+    first, second = post.call_args_list
+    assert first == second
 
 
 def test_rerank_when_429_names_no_wait_then_backs_off_from_one_second(azure_key):
     replies = [_rate_limited(), _rate_limited(), _ok()]
     with (
-        patch(f"{_AZURE}.urlopen", side_effect=replies),
+        patch(f"{_AZURE}.requests.post", side_effect=replies),
         patch(f"{_AZURE}.time.sleep") as sleep,
     ):
         _rerank()
@@ -224,16 +260,16 @@ def test_rerank_when_still_limited_at_the_wait_limit_then_raises_the_429(
     monkeypatch.setenv("AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS", "5")
     replies = [_rate_limited({"retry-after-ms": "2000"}) for _ in range(6)]
     with (
-        patch(f"{_AZURE}.urlopen", side_effect=replies) as urlopen,
+        patch(f"{_AZURE}.requests.post", side_effect=replies) as post,
         patch(f"{_AZURE}.time.sleep") as sleep,
-        pytest.raises(HTTPError) as raised,
+        pytest.raises(requests.HTTPError) as raised,
     ):
         _rerank()
 
-    assert raised.value.code == 429
+    assert raised.value.response.status_code == 429
     # Two waits of 2 s fit in 5 s; a third would pass it, so the third 429 is raised.
     assert [call.args[0] for call in sleep.call_args_list] == [2.0, 2.0]
-    assert urlopen.call_count == 3
+    assert post.call_count == 3
 
 
 def test_rerank_when_waiting_is_turned_off_then_the_first_429_is_raised(
@@ -242,28 +278,43 @@ def test_rerank_when_waiting_is_turned_off_then_the_first_429_is_raised(
     monkeypatch.setenv("AZURE_FOUNDRY_RERANK_MAX_WAIT_SECONDS", "0")
     with (
         patch(
-            f"{_AZURE}.urlopen", side_effect=[_rate_limited({"retry-after-ms": "500"})]
+            f"{_AZURE}.requests.post",
+            side_effect=[_rate_limited({"retry-after-ms": "500"})],
         ),
         patch(f"{_AZURE}.time.sleep") as sleep,
-        pytest.raises(HTTPError),
+        pytest.raises(requests.HTTPError),
     ):
         _rerank()
 
     sleep.assert_not_called()
 
 
-@pytest.mark.parametrize("code", [400, 401, 500, 503])
-def test_rerank_when_other_http_error_then_raised_without_waiting(azure_key, code):
-    error = HTTPError("https://x", code, "err", {}, io.BytesIO(b"{}"))
+@pytest.mark.parametrize("code", [304, 400, 401, 500, 503])
+def test_rerank_when_other_http_status_then_raised_without_waiting(azure_key, code):
     with (
-        patch(f"{_AZURE}.urlopen", side_effect=[error]) as urlopen,
+        patch(f"{_AZURE}.requests.post", side_effect=[_answer(code)]) as post,
         patch(f"{_AZURE}.time.sleep") as sleep,
-        pytest.raises(HTTPError) as raised,
+        pytest.raises(requests.HTTPError) as raised,
     ):
         _rerank()
 
-    assert raised.value.code == code
-    assert urlopen.call_count == 1
+    assert raised.value.response.status_code == code
+    assert post.call_count == 1
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error", [requests.ConnectionError("refused"), requests.Timeout("slow")]
+)
+def test_rerank_when_unreachable_then_raised_without_waiting(azure_key, error):
+    with (
+        patch(f"{_AZURE}.requests.post", side_effect=[error]) as post,
+        patch(f"{_AZURE}.time.sleep") as sleep,
+        pytest.raises(type(error)),
+    ):
+        _rerank()
+
+    assert post.call_count == 1
     sleep.assert_not_called()
 
 

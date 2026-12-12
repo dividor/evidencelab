@@ -5,7 +5,6 @@ import json
 import secrets
 import sys
 from contextlib import AbstractAsyncContextManager
-from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -95,12 +94,13 @@ def test_main_when_scope_then_reads_nul_separated_paths(monkeypatch, capsys):
     assert capsys.readouterr().out.strip() == "admin"
 
 
-def test_main_when_browser_config_then_emits_json(monkeypatch, capsys):
+def test_main_when_browser_config_then_emits_json(monkeypatch, capsys, tmp_path):
+    session = tmp_path / "ux"
     monkeypatch.setattr(
-        sys, "argv", ["ux_review", "browser-config", "--storage-state", "/tmp/ux"]
+        sys, "argv", ["ux_review", "browser-config", "--storage-state", str(session)]
     )
 
     ux_review.main()
 
     config = json.loads(capsys.readouterr().out)
-    assert config["mcpServers"]["playwright_admin"]["args"][-1] == str(Path("/tmp/ux"))
+    assert config["mcpServers"]["playwright_admin"]["args"][-1] == str(session)

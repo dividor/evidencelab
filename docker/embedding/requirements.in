@@ -1,0 +1,13 @@
+# Top-level packages for the embedding server image (docker/embedding/Dockerfile).
+# requirements.txt holds the full, exact set installed from these.
+--extra-index-url https://download.pytorch.org/whl/cpu
+# PyTorch's CPU-only build, for both amd64 and arm64: no CUDA libraries.
+# The plain version is pinned so pip-audit can look it up on PyPI. pip still
+# installs 2.15.0+cpu from PyTorch's index, because a local version sorts
+# above the plain one, and the Dockerfile fails if it ever doesn't.
+torch==2.15.0
+sentence-transformers==6.3.0
+transformers==5.26.0
+huggingface-hub==2.6.0
+fastapi==0.165.2
+uvicorn==0.55.0
