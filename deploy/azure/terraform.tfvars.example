@@ -27,3 +27,53 @@ qdrant_url = ""
 # api = { cpu = 2, memory = "4Gi", replicas = 1 }
 # mcp = { cpu = 0.5, memory = "1Gi", replicas = 1 }
 # ui  = { cpu = 0.25, memory = "0.5Gi", replicas = 1 }
+
+# Only these addresses may open the web site (CIDR ranges). Leave out to let
+# anyone reach it. With your organisation's own firewall in front of the
+# site, list that firewall's addresses.
+# allowed_ip_ranges = ["203.0.113.10/32"]
+
+# Azure Front Door with a web application firewall in front of the site
+# (about $35 a month plus requests). Off by default.
+# waf_enabled               = true
+# waf_mode                  = "Prevention"
+# waf_rate_limit_per_minute = 1000
+
+# Emails for the budget, AI daily limit, health and backup alerts, on top of
+# the subscription's owners.
+# alert_emails = ["you@example.org"]
+
+# Health alerts and daily backups are on by default.
+# health_alerts         = false
+# backups_enabled       = false
+# backup_retention_days = 35
+
+# The content filter every model uses (Azure's default).
+# model_content_filter = "Microsoft.DefaultV2"
+
+# Spending limits; 0 (the default) switches each off. The budget emails at 50%
+# and 80% and stops everything at 100%. The AI daily limit switches off the AI
+# models' key when the day's model use reaches it (US dollars, from 00:00 UTC).
+# monthly_budget_usd = 100
+# ai_daily_limit_usd = 20
+
+# Leave out the embedding server when every model set embeds with Azure
+# Foundry.
+# embedding_enabled = false
+
+# Lock the resource group so nothing in it can be deleted, and keep a deleted
+# Key Vault recoverable for 90 days. Turn it on for real data.
+# deletion_protection = true
+
+# Your own branding folder, relative to deploy/azure (see docs/admin/customization.md).
+# Every web app build uses it.
+# customize_assets_dir = "../../my-branding"
+
+# Microsoft sign-in, registered in Entra ID by Terraform: organization,
+# any_organization or personal_and_work. Add DISABLE_EMAIL_LOGIN = "true" to
+# extra_environment to offer Microsoft sign-in only.
+# microsoft_sign_in = "organization"
+
+# Sleep when nobody has used the site for this many minutes, and wake when
+# someone opens it (0, the default, never sleeps). Suits a staging copy.
+# sleep_after_idle_minutes = 60

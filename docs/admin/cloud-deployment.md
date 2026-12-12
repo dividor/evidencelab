@@ -68,7 +68,8 @@ The ui container writes these into its nginx configuration when it starts. If a 
 | `API_UPSTREAM` | ui | `http://api:8000` | The api service's address, for example `http://api.evidencelab.internal:8000` |
 | `MCP_UPSTREAM` | ui | `http://mcp:8001` | The mcp service's address |
 | `NGINX_RESOLVER` | ui | `127.0.0.11` (Docker's DNS server) | The cloud network's DNS server |
-| `NGINX_REAL_IP_FROM` | ui | `127.0.0.1` (no proxy trusted) | The load balancer's address range, for example `10.0.0.0/16` |
+| `NGINX_REAL_IP_FROM` | ui | `127.0.0.1` (no proxy trusted) | The load balancer's address range, for example `10.0.0.0/16`. Several ranges are separated by commas. |
+| `ORIGIN_SECRET` | ui | Empty: nothing refused | Only behind a proxy that adds an `X-Origin-Secret` header with this value (the Azure template's Front Door does). nginx then refuses (HTTP 403) every request without it, except `/health`. 32 to 128 letters and digits. |
 | `UI_CSP_POLICY` | ui | Scripts from the site only, plus Google Analytics | Only if the site loads outside assets; see [Outside assets and the Content-Security-Policy](third-party-services.md#outside-assets-and-the-content-security-policy) |
 
 nginx looks up the api and mcp addresses through `NGINX_RESOLVER` while it runs, so it follows a service when the platform replaces it at a new address.
@@ -758,23 +759,29 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | Part | Azure service | Default size |
 |---|---|---|
 | Resource group | A new resource group named `<name>`, holding everything below. The first apply stops if a resource group of that name already exists. | — |
-| Network | A virtual network (`10.0.0.0/16`) with a subnet for the Container Apps environment, one for Postgres, and one for Qdrant and the Redis private endpoint. A NAT gateway gives outbound internet access. Nothing in the network has a public address of its own. | One NAT gateway, through which the apps pull images and reach the models |
-| Entry point | The ui app's ingress. Container Apps serves it over HTTPS at `https://ui.<environment domain>`, with a certificate it manages, and redirects plain HTTP. | — |
+| Network | A virtual network (`10.0.0.0/16`) with a subnet for the Container Apps environment, one for Postgres, and one for Qdrant and the private endpoints of Redis and the models. Each subnet has its own network rules: the apps' subnet takes only web traffic from the internet, Postgres takes connections only from the apps, and Qdrant only from the apps. A NAT gateway gives outbound internet access. Nothing in the network has a public address of its own. | One NAT gateway, through which the apps pull images |
+| Entry point | The ui app's ingress. Container Apps serves it over HTTPS at `https://ui.<environment domain>`, with a certificate it manages, and redirects plain HTTP. With `allowed_ip_ranges`, only those addresses can open it. With `waf_enabled`, Azure Front Door and its firewall stand in front of it instead; see [A firewall in front of the site on Azure](#a-firewall-in-front-of-the-site-on-azure). | — |
 | Container platform | A Container Apps environment with the Consumption workload profile, in the network | Up to 4 vCPU and 8 GB per container |
 | ui | Container app, running the web app image that the deploy script pushes to the registry | 2 replicas, 0.25 vCPU and 0.5 GB each |
 | api | Container app, `astrobagel/evidencelab` | 2 replicas, 4 vCPU and 8 GB each |
 | mcp | Container app, `astrobagel/evidencelab` | 2 replicas, 1 vCPU and 2 GB each |
-| embedding | Container app, `michaelf34/infinity:0.0.70` | 1 replica, 2 vCPU and 4 GB, always running |
+| embedding | Container app, `michaelf34/infinity:0.0.70`. Set `embedding_enabled = false` to leave it out when every model set in `config.json` uses Azure AI Foundry embeddings. | 1 replica, 2 vCPU and 4 GB, always running |
 | migrate | Container Apps job, run by the deploy script before the apps start | 0.5 vCPU, 1 GB |
 | pipeline | Container Apps job, run when you ingest documents | 4 vCPU, 8 GB, the Consumption profile's largest |
 | Postgres | Azure Database for PostgreSQL flexible server 16, with a standby in a second zone, reachable only inside the network | General Purpose D2ds_v5, 128 GB storage, 7 days of backups |
-| Qdrant | Qdrant 1.18.3 on an Ubuntu virtual machine with no public address, or your Qdrant Cloud cluster if you set `qdrant_url` | Standard_B2s, 30 GB disk |
+| Qdrant | Qdrant on an Ubuntu virtual machine with no public address, or your Qdrant Cloud cluster if you set `qdrant_url`. The machine uses Trusted Launch (it only boots signed software) and reads Qdrant's key from Key Vault each time it starts. `qdrant_image` sets the Qdrant version. | Standard_B2s, 30 GB Standard SSD (`qdrant_vm_size`, `qdrant_disk_gb`, `qdrant_disk_type`), Qdrant 1.18.3. Newer sizes such as Standard_E2as_v7 also need `qdrant_disk_controller_type = "NVMe"`. |
 | Redis | Azure Managed Redis, reachable only through a private endpoint, over TLS | Balanced_B0, with a replica |
-| Documents and page images | An Azure Files share, mounted at `/app/data`, accepting connections only from the apps' subnet | 100 GB quota |
+| Documents and page images | An Azure Files share, mounted at `/app/data`, accepting connections only from the apps' subnet. A deleted share can be recovered for 7 days, or 14 days with backups on. | 100 GB (`data_share_size_gb`). Azure bills what is stored. |
 | Web app image | Azure Container Registry. The apps pull from it with a managed identity. | Basic |
-| Models | An Azure AI Foundry resource with the models in `config.json`'s **Azure Foundry** set: `text-embedding-3-small`, `gpt-4.1-mini` and `Cohere-rerank-v4.0-fast` | Global Standard deployments. The reranker gets capacity 20, which allows 20 requests and 20,000 tokens a minute. |
-| Keys and passwords | Container Apps secrets on each app and job, generated by Terraform | — |
-| Logs | A Log Analytics workspace, holding every app's and job's output | 30 days |
+| Models | An Azure AI Foundry resource with the models in `config.json`'s **Azure Foundry** set: `text-embedding-3-small`, `gpt-4.1-mini` and `Cohere-rerank-v4.0-fast`. It answers only inside the network, through a private endpoint, so its key is no use anywhere else. Every model uses the content filter named in `model_content_filter`; see [Security in the Azure example](#security-in-the-azure-example). | Global Standard deployments. `gpt-4.1-mini` gets capacity 1,000, which allows 1 million tokens a minute: one Brief sent it 147,000 input tokens a minute, and at the earlier 100 its sections failed with HTTP 429 (too many requests). The reranker gets capacity 20, which allows 20 requests and 20,000 tokens a minute. |
+| Keys and passwords | Generated by Terraform and kept in an Azure Key Vault. The apps and jobs read them with their managed identity. Access to the vault is by Entra ID roles only. Terraform's state also holds them, so keep the state private. | — |
+| Logs | A Log Analytics workspace, holding every app's and job's output, and the security logs: each AI model call (who called which model, and the result, but not the prompt), Postgres connections and errors, each Key Vault read, and each write or delete on the file share | 30 days, no daily cap (`log_daily_cap_gb`) |
+| Spending limits | A stop that switches off every service that can be stopped, a resource group budget that runs it, and a job that switches off the AI models' key at a daily limit. Both are off until you set them. See [Limiting spending on Azure](#limiting-spending-on-azure). | — |
+| Alerts | A health-check job and Azure Monitor alerts that email when part of the site stops working. On unless `health_alerts = false`. See [Alerts on Azure](#alerts-on-azure). | The job runs every 5 minutes |
+| Backups | A Recovery Services vault with daily backups of the Qdrant machine and the file share. On unless `backups_enabled = false`. See [Backups on Azure](#backups-on-azure). | Kept 35 days |
+| Firewall (optional) | Azure Front Door Standard with a web application firewall, in front of the site. Off unless `waf_enabled = true`. | — |
+| Sleep (optional) | A small nginx "door" in front of the site, a `sleep` job and a `<name>-wake` Logic App. The site sleeps when nobody uses it and wakes when someone opens it. Off unless `sleep_after_idle_minutes` is set. See [Sleeping when nobody uses it on Azure](#sleeping-when-nobody-uses-it-on-azure). | The door: 0.25 vCPU and 0.5 GB, no copies while unused |
+| Transfer container | A private blob container for moving a Postgres dump and Qdrant snapshots in. It takes Entra ID only, and deletes uploads after 7 days. | — |
 
 `<name>` is the deployment name you choose. Every resource is tagged `Deployment=<name>`.
 
@@ -789,14 +796,17 @@ Containers in the environment look names up through `127.0.0.11`, and complete a
 | ui | `API_UPSTREAM` | `http://api.k8se-apps.svc.cluster.local:8000` |
 | ui | `MCP_UPSTREAM` | `http://mcp.k8se-apps.svc.cluster.local:8001` |
 | ui | `NGINX_RESOLVER` | `127.0.0.11` |
-| ui | `NGINX_REAL_IP_FROM` | `100.100.0.0/16` |
+| ui | `NGINX_REAL_IP_FROM` | `100.100.0.0/16`, and with `waf_enabled` also Front Door's address ranges |
+| ui | `ORIGIN_SECRET` | With `waf_enabled` only: the secret header Front Door adds, from Key Vault |
 | api | `FORWARDED_ALLOW_IPS` | `100.100.0.0/16` |
 | api, mcp, pipeline, migrate | `RATELIMIT_STORAGE_URL` | `rediss://` with the Redis key, address and port, from a secret |
 | api, mcp, pipeline, migrate | `POSTGRES_HOST` | The flexible server's address, `<server>.postgres.database.azure.com` |
 | api, mcp, pipeline, migrate | `PGSSLMODE`, `PGSSLROOTCERT` | `verify-full`, and `/etc/ssl/certs/ca-certificates.crt`. Azure's Postgres certificates chain to roots already in the image. |
 | api, mcp, pipeline, migrate | `QDRANT_HOST`, `QDRANT_API_KEY` | The Qdrant machine's address and generated key, or your Qdrant Cloud URL and key |
 | api, mcp, pipeline, migrate | `EMBEDDING_API_URL` | `http://embedding:7997` |
-| api, mcp, pipeline, migrate | `AZURE_FOUNDRY_ENDPOINT`, `AZURE_FOUNDRY_KEY` | The deployment's own Foundry resource, `https://<resource>.openai.azure.com/`, and its key |
+| api, mcp, pipeline, migrate | `AZURE_FOUNDRY_ENDPOINT`, `AZURE_FOUNDRY_KEY` | The deployment's own Foundry resource, `https://<resource>.openai.azure.com/`, and its key. Inside the network the address leads to the private endpoint. |
+
+Every setting that holds a key or password comes from Key Vault, through a Container Apps secret that names the Key Vault secret. A changed Key Vault secret reaches the apps within 30 minutes, or at their next restart.
 
 As on AWS, `config.json` travels compressed and each container writes it to `/app/config.json` when it starts.
 
@@ -892,19 +902,266 @@ With `--demo`, the web app is built with the site's API key, so visitors can use
 deploy/azure/scripts/teardown.sh
 ```
 
-Terraform lists what it will delete and asks you to type `yes`. The database, file share and Qdrant are deleted with all their data, and the Foundry resource is purged so its name and quota are free at once. The script then checks that Terraform manages nothing more and that the resource group is gone, and prints `Everything Terraform created for <name> is deleted, and the resource group is gone.`
+Terraform lists what it will delete and asks you to type `yes`. The database, file share and Qdrant are deleted with all their data, and the Foundry resource is purged so its name and quota are free at once. The backups are deleted too. Azure Backup puts a delete lock of its own, `AzureBackupProtectionLock`, on the storage account it backs up, and the script removes that lock first, because Terraform did not make it. The script then checks that Terraform manages nothing more and that the resource group is gone, and prints `Everything Terraform created for <name> is deleted, and the resource group is gone.`
 
 The template registers the Azure services it uses with your subscription (for example `Microsoft.App`). These registrations are subscription settings that stay after teardown. They cost nothing.
 
 ### Deploying your own documents
 
 1. In `deploy/azure/terraform.tfvars`, set `config_json_path` to your `config.json`. Its models can be the deployment's own (the **Azure Foundry** set). For models from other providers, add their keys as `provider_secrets`, for example `provider_secrets = { HUGGINGFACE_API_KEY = "..." }`. They become Container Apps secrets and are kept in Terraform's state.
+   For your own look, set `customize_assets_dir` to your branding folder (theme, logo, favicon, footer, fonts; see [Customization](customization.md)), relative to `deploy/azure`. It is saved with the deployment, so every web app build uses it. When it is empty, the build uses the `CUSTOMIZE_ASSETS` environment variable if set, otherwise the stock look. A separate repository can hold both, for example `config_json_path = "../../../my-config/config.json"` and `customize_assets_dir = "../../../my-config/branding"`.
 2. Run `deploy/azure/scripts/deploy.sh` without `--demo`. Visitors must sign in, because the web app carries no API key. To let them use the site signed out, add `anonymous_access = true`, which puts the key in the page.
 3. Ingest documents with the pipeline job, replacing `<data_subdir>` with the data source's `data_subdir` in your `config.json`:
 
 ```bash
 deploy/azure/scripts/run-job.sh pipeline python -m pipeline.orchestrator --data-source <data_subdir>
 ```
+
+### Signing in with Microsoft or Google on Azure
+
+The template sets `OAUTH_CALLBACK_BASE_URL` to the site address followed by `/api`, so the sign-in provider sends visitors back to the site. Earlier versions of the template left it unset, and sign-in sent visitors to `localhost`.
+
+**Microsoft.** Set `microsoft_sign_in` in `deploy/azure/terraform.tfvars` and run `deploy/azure/scripts/deploy.sh`. Terraform then does the whole setup:
+
+- It registers the site as an app in Microsoft Entra ID, in the directory of the account running Terraform, with the site's callback address (`<site address>/api/auth/microsoft/callback`).
+- It makes the app's client secret and keeps it in Key Vault with the other app secrets.
+- It gives the api the client ID and tenant.
+
+`microsoft_sign_in` says who can sign in:
+
+| Value | Who can sign in |
+|---|---|
+| `organization` | Accounts in your own Entra directory only. |
+| `any_organization` | Work and school accounts from any organization. |
+| `personal_and_work` | Those, and personal Microsoft accounts such as Outlook.com. |
+
+The account running Terraform must be allowed to register apps in Entra. Every user can by default, unless your organization has turned that off. The app's owner is that account, and `terraform output microsoft_sign_in_client_id` prints its client ID.
+
+The client secret is replaced at the first deploy after `microsoft_sign_in_secret_days` have passed (default 180). Each secret lasts twice as long, so a late deploy still finds a working one. Run `deploy.sh` at least that often, or sign-in stops when the secret expires.
+
+To offer Microsoft sign-in only, add `DISABLE_EMAIL_LOGIN = "true"` to `extra_environment`. `FIRST_SUPERUSER_EMAIL` makes that account an administrator once it has signed in, and `AUTH_ALLOWED_EMAIL_DOMAINS` limits who can create an account:
+
+```
+microsoft_sign_in = "organization"
+extra_environment = {
+  DISABLE_EMAIL_LOGIN        = "true"
+  FIRST_SUPERUSER_EMAIL      = "you@example.org"
+  AUTH_ALLOWED_EMAIL_DOMAINS = "example.org"
+}
+```
+
+**Google.** Register the redirect URI `<site address>/api/auth/google/callback` in Google Cloud, put `OAUTH_GOOGLE_CLIENT_ID` in `extra_environment` and `OAUTH_GOOGLE_CLIENT_SECRET` in `provider_secrets`. `provider_secrets` takes any secret setting, not only model provider keys. Its values become Key Vault secrets and are kept in Terraform's state.
+
+See [User Administration](user-administration.md) for what each sign-in setting does.
+
+### Security in the Azure example
+
+The template follows the same rules as the AWS example:
+
+- **Only the web app faces the internet.** The api, mcp and embedding apps, Postgres, Redis, Qdrant, the file share and the AI models are reachable only inside the deployment's network.
+- **Network rules on every subnet.** The apps' subnet takes only web traffic (ports 80 and 443) from the internet. Postgres takes connections only from the apps' subnet. Qdrant takes only port 6333, only from the apps' subnet.
+- **An optional allow list.** `allowed_ip_ranges` limits who can open the site, for example to your organisation's addresses: `allowed_ip_ranges = ["203.0.113.0/24"]`. If your organisation has its own web application firewall in front of the site, set this to that firewall's addresses, so visitors can only arrive through it.
+- **An optional firewall.** `waf_enabled = true` puts Azure Front Door and its firewall in front of the site. See [A firewall in front of the site on Azure](#a-firewall-in-front-of-the-site-on-azure).
+- **A content filter on every model.** Each model deployment names its content filter (`model_content_filter`). The default is Azure's own, `Microsoft.DefaultV2`. It blocks hate, sexual content, violence and self-harm at medium severity, in both the question and the answer. It also blocks jailbreak attempts (questions written to make the model ignore its instructions) and copyrighted text in answers, and it flags copyrighted code without blocking it. A blocked request fails with an error. To use stricter or looser levels, make a custom filter on the Foundry resource and give its name.
+- **Secrets in Key Vault**, read with managed identities. The Qdrant machine may read only its own key.
+- **TLS everywhere.** The site is HTTPS only. Postgres refuses connections without TLS, and the apps check its certificate. Redis is reached over TLS.
+- **Postgres closes dead connections** (TCP keepalives) and ends sessions left idle in a transaction after `db_idle_in_transaction_timeout_minutes` (10 by default), so a stuck client can't hold a connection for good. It logs every connection.
+- **An email before the database fills up.** When the database's storage passes `db_alert_storage_percent` (80 by default, `0` for no email), the subscription's Owners and `alert_emails` get an email. At 95% Azure makes the database read-only, and the site can't save anything until `db_storage_mb` is raised.
+- **Images can't change under a running app.** Each web app image tag is locked after it is pushed: it can't be pushed over or deleted. The registry has no password: images are pushed with your Azure sign-in and pulled with the apps' managed identity.
+- **Security logs** in the Log Analytics workspace (see the table above).
+
+### Alerts on Azure
+
+With `health_alerts` (on by default), these send an email to the subscription's Owners and to `alert_emails`, once when something goes wrong and again when it clears:
+
+| Alert | When it fires |
+|---|---|
+| A health check failed | The `health-check` job asks the api, mcp, ui and Qdrant for their health pages every `health_check_minutes` (5 by default), from inside the deployment's network. One of them did not answer, or answered with an error. The email's search results name the part and the reason. |
+| No health checks | The job has logged nothing for 30 minutes, so the site is not being watched. Read the job's executions and logs. |
+| Database down | Postgres is not answering. |
+| Database busy | Postgres's processor has been busier than `db_alert_cpu_percent` (90% by default) for 15 minutes. |
+| Qdrant machine down | Azure reports the Qdrant machine as unavailable. Only when Qdrant runs on the deployment's own machine. |
+| Qdrant memory low | On average over 15 minutes, less than `qdrant_alert_free_memory_percent` (10% by default) of the Qdrant machine's memory was free. The alert uses the average because the machine reports no free memory for a minute or so each time it starts. Searches slow down once the index no longer fits in memory. |
+| App restarted | The api, mcp, ui or embedding app's container restarted in the last 15 minutes, because it crashed or failed its checks. |
+| Server errors | The site answered more than `web_alert_server_errors` (10 by default) requests with a server error (HTTP 5xx) in 5 minutes. |
+| Backup failed | A daily backup failed (with `backups_enabled`). |
+
+The health-check job runs in the same small image as the AI limit job (`job_image`). Each run downloads the image through the NAT gateway, which charges for each GB, so it runs every 5 minutes rather than every minute.
+
+### Backups on Azure
+
+With `backups_enabled` (on by default), a Recovery Services vault named `<name>-backups` backs up, every day:
+
+- **The Qdrant machine**, at 02:00 UTC, with the search index on its disk. The two most recent backups are also kept as disk snapshots, for faster restores. Only when Qdrant runs on the deployment's own machine.
+- **The file share** with the documents, parsed output and page images, at 02:30 UTC, as snapshots of the share.
+
+Both are kept for `backup_retention_days` (35 by default; the file share keeps at most 200). `backup_storage_redundancy` says where the machine's backups are stored: `LocallyRedundant` (the default), `ZoneRedundant`, or `GeoRedundant`, which also copies them to the paired region at about twice the storage price. It can't change once a backup has been taken.
+
+Postgres is backed up by Azure itself: it can be restored to any minute in the last `db_backup_retention_days` (7 by default).
+
+With `deletion_protection`, the vault is immutable: nobody can delete a backup, or shorten how long it is kept, before `backup_retention_days` have passed. An administrator can still turn this off in the vault's settings, like the governance lock of the AWS example.
+
+At list prices in East US 2, each protected machine costs $10 a month and each protected file share $5 a month, plus the storage the backups use. Azure Backup keeps only what changed since the last backup.
+
+To restore, use the vault in the Azure portal: **Backup items**, then the machine or the share, then **Restore**. A restored Qdrant disk can replace the machine's disk. A restored share can replace the files in place or go to another location.
+
+### A firewall in front of the site on Azure
+
+`waf_enabled = true` puts Azure Front Door (Standard) in front of the site, with a web application firewall (WAF). It is off by default. If your organisation already has a firewall in front of its sites, leave it off and set `allowed_ip_ranges` to that firewall's addresses instead.
+
+With it on:
+
+- **Visitors use Front Door's address**, `https://<name>-<suffix>.z01.azurefd.net`, which `terraform output site_url` prints. Sign-in, the site's links and its allowed origins use it too.
+- **The firewall limits each address** to `waf_rate_limit_per_minute` requests a minute (1,000 by default; `0` turns this off). Opening a page makes many requests, and everyone in an office may share one address, so keep it generous. With `allowed_ip_ranges`, the firewall refuses every other address.
+- **`waf_mode`** is `Prevention` (block what the rules match) or `Detection` (only log it), for checking the rules before they block anyone.
+- **Nobody can go around it.** Front Door adds a secret header to every request it passes on, and nginx refuses requests without it. The secret is generated by Terraform and kept in Key Vault.
+- **The app still sees each visitor's own address.** nginx trusts Front Door's address ranges, which Terraform reads from Azure's list of them at each deploy, so rate limits still count each visitor separately.
+- **Front Door's request log and the firewall's log** go to the Log Analytics workspace, without the cookie, authorization and API key headers.
+
+Front Door Standard has no managed rule sets, Microsoft's ready-made rules against common attacks such as SQL injection. Those need Front Door Premium, which the template does not offer. Front Door ends any response after 240 seconds, so a single request, such as an MCP stream, can't last longer. A custom domain would be added to Front Door rather than the ui app; the template does not do that.
+
+At list prices, Front Door Standard costs $35 a month, plus a charge for each request and each GB sent.
+
+### Protection against deletion on Azure
+
+For a deployment with real data, set `deletion_protection = true`. It puts a lock on the resource group, so nothing in it can be deleted, and keeps a deleted Key Vault recoverable for 90 days. A teardown, or a change that replaces a resource, then fails until you set it back to `false` and apply again.
+
+### Limiting spending on Azure
+
+Azure has no hard spending cap for pay-as-you-go subscriptions: its budgets only send alerts. So the template's limits act on the deployment itself. Each is off until you set it.
+
+**The stop.** Every deployment has a Logic App named `<name>-stop`. When it runs, it stops the apps, deallocates the Qdrant machine, stops Postgres and switches off the AI models' key. All data is kept. It uses its own managed identity, whose role allows only those actions in the deployment's resource group. Run it yourself with:
+
+```bash
+deploy/azure/scripts/stop.sh
+```
+
+The script waits until everything is stopped. While stopped, Azure still bills storage (the file share, the Qdrant disk, Postgres storage, the registry and logs), Redis and the NAT gateway, which it can't stop. Azure starts a stopped Postgres server again by itself after 7 days.
+
+**A monthly budget.** `monthly_budget_usd = 100` creates a budget for the resource group. It emails the subscription's Owners, and the addresses in `alert_emails`, at 50% and 80% of the amount. At 100% it runs the stop. Azure's cost data arrives 8 to 24 hours late, so spending can pass the budget by up to a day's cost before the stop runs. Treat it as a backstop, not a precise cap.
+
+**A daily AI limit.** `ai_daily_limit_usd = 20` adds a job, `ai-limit`, that runs every `ai_check_minutes` (15 by default). It reads the day's input tokens, output tokens and requests for each model from Azure Monitor, which has them within minutes. It prices them with the prices in `model_deployments`, and when the cost since 00:00 UTC reaches the limit, it switches off the AI models' key. That stops the site's AI features, the pipeline's AI steps, and anyone else using the key. Search with the **Azure Foundry** model set stops too, because it turns each query into a vector with `text-embedding-3-small`. The job emails the Owners when it switches the key off, and when it has not checked for an hour. The job runs in a small Python image (`job_image`, `python:3.13-alpine` by default), because it downloads its image on every run, and the download passes through the NAT gateway, which charges for each GB. Running it in the 4.3 GB Evidence Lab image cost about $19 a day. Deployment names are matched to their prices without regard to case, because Azure Monitor reports them in lower case.
+
+Each entry in `model_deployments` has three price fields, in US dollars: `input_price_per_million` and `output_price_per_million` (per million input and output tokens), and `price_per_thousand_requests` (per thousand calls, for the reranker). The template's defaults hold Azure's list prices when it was written. Check them against the [Azure OpenAI pricing page](https://azure.microsoft.com/pricing/details/cognitive-services/openai-service/), and give the prices of any model you add:
+
+```hcl
+model_deployments = {
+  "gpt-4.1-mini" = {
+    format                   = "OpenAI"
+    model                    = "gpt-4.1-mini"
+    version                  = "2025-04-14"
+    sku                      = "GlobalStandard"
+    capacity                 = 1000
+    input_price_per_million  = 0.4
+    output_price_per_million = 1.6
+  }
+}
+```
+
+Setting `model_deployments` replaces the whole default list, so include every model the deployment uses; the example shows one entry only. A price field left out counts as 0, and a negative price is refused at plan. A model with use but no price makes the job fail, and the "has not checked" email tells you so.
+
+The site's own limit, `AI_DAILY_COST_LIMIT_USD` (see [Daily AI limit](system-monitoring.md#daily-ai-limit)), works differently. It counts the site's AI features only, and makes them answer "limit reached" until midnight UTC while search keeps working. Set it lower than `ai_daily_limit_usd`, through `extra_environment`:
+
+```hcl
+extra_environment = { AI_DAILY_COST_LIMIT_USD = "15" }
+```
+
+With this limit set, the api refuses to start if any model in `config.json`'s `supported_llms` has no price. The stock file's Hugging Face models have none, so remove them, or give them a `price_per_million`, before setting it.
+
+Each model's `capacity`, in thousands of tokens per minute, also caps how fast it can spend. The limit job checks every `ai_check_minutes`, so a model used flat out between two checks can pass `ai_daily_limit_usd` by up to its capacity times those minutes. For `gpt-4.1-mini` at 1,000 and 15 minutes, that is 15 million input tokens, about $6. Give every chat model a Brief uses enough capacity: a Brief's sections, citation checks and highlighting all call the models at once.
+
+**Starting again.** Nothing switches anything back on by itself, except that a site the sleep job put to sleep wakes when someone opens it (see [Sleeping when nobody uses it on Azure](#sleeping-when-nobody-uses-it-on-azure)). After the budget's stop, raise `monthly_budget_usd` and apply, then run:
+
+```bash
+deploy/azure/scripts/start.sh
+```
+
+After the AI limit, wait for the next UTC day, or raise `ai_daily_limit_usd` and apply, then switch only the key back on:
+
+```bash
+deploy/azure/scripts/start.sh --models-only
+```
+
+A deploy never switches the key back on.
+
+### Sleeping when nobody uses it on Azure
+
+A site that is used only now and then, such as a staging copy, can sleep when nobody is using it and wake up when someone opens it. Asleep, it pays only for storage, the network and backups. It is off by default. Turn it on in `terraform.tfvars`:
+
+```hcl
+sleep_after_idle_minutes = 60
+```
+
+The number is how long the site waits without a visitor before it goes to sleep. It must be at least 15 minutes. Then deploy as usual.
+
+**What visitors see.** Someone who opens a sleeping site sees a page saying Evidence Lab is starting. On a test deployment that page took 20 to 50 seconds to appear, and the site was working 4 to 5 minutes after the first visit. The page reloads by itself every 15 seconds and opens Evidence Lab when it is ready. A request to the API or the MCP server while the site sleeps gets the same answer with status 503. It wakes the site too, so an AI assistant using the MCP server can try again a few minutes later.
+
+**How it works.**
+
+- **The door.** A small web server stands in front of the site and takes its public address. It is a stock nginx image (`door_image`), with settings from `deploy/azure/door.conf.tftpl`. It passes every request on to the web app, which then accepts requests only from inside the deployment. When nobody visits, the door runs no copies, so it costs almost nothing. The site's address becomes `https://evidencelab.<environment domain>`. Run `terraform output site_url` to see it.
+- **Going to sleep.** A job named `sleep` runs every `sleep_check_minutes` (5 by default). It counts the requests the door passed on in the last `sleep_after_idle_minutes`. When there were none, it stops the apps, the Qdrant machine and Postgres. Before that it checks that no pipeline or migration job is running, and that the API has been up for at least that long.
+- **Waking up.** When the API doesn't answer, the door calls a Logic App named `<name>-wake`. That Logic App starts Postgres and the Qdrant machine, then the apps. It does this only for a site the `sleep` job put to sleep.
+- **Recording the state.** The site's state is kept in a tag on the resource group, `evidencelab-sleep`. Its values are `asleep`, `waking`, `awake` or `stopped`.
+
+**Safeguards.**
+
+- A visit never undoes a spending stop. The stop, whether the budget or `stop.sh` runs it, marks the site `stopped`. A visitor to a stopped site gets a page saying it is not available, and the site stays stopped until you run `start.sh`.
+- Sleeping leaves the AI models' key alone. Waking therefore never switches back on a key that the daily AI limit switched off.
+- Only the door can call the wake Logic App. The Logic App's address carries a secret signature, which is kept in the door's secrets and never sent to a browser. The Logic App also accepts calls only from the deployment's own outbound address.
+- The door sends none of the visitor's headers to the Logic App, so cookies and keys never leave the deployment.
+- The web app accepts requests only when they carry a secret header that the door adds. Behind the firewall (`waf_enabled`), the door instead checks for Front Door's header.
+- Each visitor's own address still reaches the API's rate limits and logs. The web app trusts the door's subnet to report it.
+
+**Alerts.** While the site is asleep, waking up or stopped on purpose, the health check logs "skipped" instead of failing, so no failure email is sent. The Qdrant machine's "down" alert is left out when sleep is on, because the health check covers Qdrant. If a woken site hasn't answered within `sleep_wake_timeout_minutes` (30 by default), the health check goes back to checking it, and its alerts email as usual.
+
+**Deploying a sleeping site.** Terraform reads Postgres's settings, and it can't while Postgres is stopped. Run `deploy/azure/scripts/start.sh` before `deploy.sh`. `start.sh` marks the site awake first, so the `sleep` job doesn't stop it again.
+
+**Cost.** Awake, the parts that sleep cost what they always do. Asleep, the site pays for storage (the file share, the Qdrant disk, Postgres storage, the registry and logs), Redis, the NAT gateway, private connections and backups. Each run of the `sleep` job downloads `job_image` through the NAT gateway, as the health check's runs do.
+
+### Moving existing data in on Azure
+
+`deploy/azure/scripts/load-data.sh` moves a Postgres dump, Qdrant snapshots and a documents folder from another Evidence Lab into the deployment. Deploy first, so the database and Qdrant exist. Then:
+
+**1. Dump the source.** On the source machine, dump the data source's two tables, replacing `<data_subdir>` with its `data_subdir` in `config.json`, and snapshot its two Qdrant collections:
+
+```bash
+pg_dump --format=custom --table docs_<data_subdir> --table chunks_<data_subdir> > source.pgdump
+curl -X POST -H "api-key: $QDRANT_API_KEY" "http://localhost:6333/collections/chunks_<data_subdir>/snapshots"
+curl -X POST -H "api-key: $QDRANT_API_KEY" "http://localhost:6333/collections/documents_<data_subdir>/snapshots"
+```
+
+Qdrant writes the snapshots to its snapshots folder and answers with each file's name. Set `qdrant_image` to the source's Qdrant version before deploying: Qdrant restores only snapshots made by its own version. Afterwards you can move to a newer version one minor version at a time, by changing `qdrant_image` and applying.
+
+**2. Upload them.** For each file, make an upload link with your Azure sign-in, and upload with [azcopy](https://learn.microsoft.com/azure/storage/common/storage-use-azcopy-v10) from the machine that has it:
+
+```bash
+deploy/azure/scripts/load-data.sh upload-url source.pgdump
+azcopy copy source.pgdump "<link>"
+```
+
+Each link writes one file and lasts 24 hours.
+
+**3. Restore them.** The restores run inside the deployment's network, as the pipeline job:
+
+```bash
+deploy/azure/scripts/load-data.sh restore-postgres source.pgdump
+deploy/azure/scripts/load-data.sh restore-qdrant chunks_<data_subdir> <chunks snapshot file>
+deploy/azure/scripts/load-data.sh restore-qdrant documents_<data_subdir> <documents snapshot file>
+```
+
+The dump streams into `pg_restore`, so it needs no room on the job's disk. Each table in the dump replaces the deployment's table of the same name, with its rows. The site creates a data source's tables, empty, the first time it uses that data source, so they usually exist already. The restore runs as one transaction, so if it fails, nothing changes. The site keeps running, but searches of that data source wait until the restore finishes. While it runs, the database holds the old tables and the new ones at once, plus its transaction log. So it needs free space for about twice the tables being restored: restoring UNEG's 30 GB of tables over an earlier copy filled a 64 GB database. At 95% full, Azure makes the database read-only, which ends the restore and changes nothing. Raise `db_storage_mb` first if needed. Azure can grow the storage without downtime, but it can't shrink it.
+
+Qdrant downloads each snapshot itself, and needs disk room for the snapshot and the restored collection at once, about twice the collection's size (`qdrant_disk_gb`). It also needs memory for the collection: UNEG's 2.6 million chunks use about 11.5 GB of a 16 GB machine, and restoring a second copy of them alongside ran it out of memory. A large restore takes many minutes: UNEG's 50 GB chunks snapshot took 27. The site also creates a data source's collections, empty, the first time it uses that data source. `restore-qdrant` deletes an empty collection of the same name before restoring. It leaves a collection that holds points alone: Qdrant then restores over it only if the two have the same settings, and otherwise the restore stops with an error. To replace such a collection, delete it yourself first.
+
+**4. Copy the documents folder.** The file share accepts connections only from the apps, so let the machine running azcopy in first. If the source is another Azure file share, azcopy copies server to server, and the files don't pass through that machine:
+
+```bash
+deploy/azure/scripts/load-data.sh share-url <your public IP address>
+azcopy copy "<source folder link>" "<link>" --recursive
+deploy/azure/scripts/load-data.sh close-share <your public IP address>
+```
+
+`share-url` prints a link to the top of the share, valid for 24 hours. The address takes a minute or so to be let in; until then azcopy stops with a 403 error, so wait a minute before copying. The copy puts the folder there under its own name, so the source folder must be named after the data source's `data_subdir`, for example `uneg`. The source folder link is the folder's address with a read and list SAS added, for example from `az storage share generate-sas --permissions rl`.
 
 ### Upgrading
 
@@ -913,6 +1170,21 @@ deploy/azure/scripts/run-job.sh pipeline python -m pipeline.orchestrator --data-
 3. Run `deploy/azure/scripts/deploy.sh` again, with `--demo 2` if the deployment is the demo.
 
 The script applies any changes, builds a new web app image, runs the migrations and then moves each app to a new revision.
+
+#### Upgrading to the release with backups, alerts and the optional firewall
+
+- **Backups and alerts start at the next deploy.** Both are on by default. Backups cost about $15 a month plus the storage they use; set `backups_enabled = false` to leave them out. Alerts email the subscription's Owners and `alert_emails`; set `health_alerts = false` to leave them out.
+- **`ai_limit_image` is now `job_image`**, because the health-check job uses it too. Rename it in `terraform.tfvars` if you set it.
+- **The template registers two more Azure services** with the subscription: `Microsoft.AlertsManagement` (to email backup failures) and `Microsoft.Cdn` (Front Door).
+- **The web app image must be rebuilt** for the firewall option. `deploy.sh` always rebuilds it.
+
+#### Upgrading to the release with Key Vault and private AI models
+
+This release changes three things that an existing Azure deployment notices.
+
+- **The Qdrant machine is replaced.** It now starts with secure boot (Azure's Trusted Launch) and reads its key from Key Vault. A new machine has an empty disk, so the search index must be restored. Before you upgrade, make a snapshot of each collection and copy it somewhere outside the deployment. After the deploy, upload each snapshot and restore it with `deploy/azure/scripts/load-data.sh upload-url` and `restore-qdrant`, as described under [Moving existing data in on Azure](#moving-existing-data-in-on-azure). The snapshot must come from the same Qdrant version as `qdrant_image`.
+- **The apps read their secrets from Key Vault.** The deploy creates the vault, copies each secret into it and switches the apps over. Nothing needs to be done by hand.
+- **The AI models are only reachable from inside the deployment's network.** A program outside it that used the models' key, for example a pipeline run from your own computer, stops working. Run it as the deployment's pipeline job instead.
 
 ## Example: Google Cloud
 

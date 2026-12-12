@@ -7,6 +7,7 @@ resource "azurerm_log_analytics_workspace" "main" {
   location            = azurerm_resource_group.main.location
   sku                 = "PerGB2018"
   retention_in_days   = var.log_retention_days
+  daily_quota_gb      = var.log_daily_cap_gb
   tags                = local.tags
 }
 
@@ -37,8 +38,11 @@ resource "azurerm_container_app_environment_storage" "data" {
 }
 
 locals {
-  site_url  = "https://ui.${azurerm_container_app_environment.main.default_domain}"
-  app_image = "${var.evidencelab_image}:${var.evidencelab_version}"
+  # With waf_enabled, visitors come through Front Door (waf.tf); with
+  # sleep_after_idle_minutes, through the door (sleep.tf).
+  public_fqdn = local.sleep_on ? local.door_fqdn : local.ui_fqdn
+  site_url    = var.waf_enabled ? "https://${azurerm_cdn_frontdoor_endpoint.main[0].host_name}" : "https://${local.public_fqdn}"
+  app_image   = "${var.evidencelab_image}:${var.evidencelab_version}"
 
   # Apps in the environment reach each other by app name. The api, mcp and
   # embedding apps take plain TCP: the environment's HTTP routing picks the
@@ -55,6 +59,15 @@ locals {
   # environment's own proxies, whose addresses are in this range.
   platform_cidr = "100.100.0.0/16"
 
+  # The proxies nginx trusts to report the visitor's address: the
+  # environment's own, the door's (sleep.tf, from the apps' subnet), and
+  # Front Door's (waf_enabled).
+  ui_trusted_proxies = join(",", concat(
+    [local.platform_cidr],
+    local.sleep_on ? azurerm_subnet.apps.address_prefixes : [],
+    var.waf_enabled ? sort(concat(data.azurerm_network_service_tags.front_door[0].ipv4_cidrs, data.azurerm_network_service_tags.front_door[0].ipv6_cidrs)) : [],
+  ))
+
   # config.json is too big for a container setting (92 KB), so it travels
   # compressed and is written to /app/config.json when the container starts.
   prepare_and_run = join(" ", [
@@ -63,7 +76,7 @@ locals {
     "&& exec \"$@\"",
   ])
 
-  app_environment = merge(var.extra_environment, {
+  app_environment = merge(var.extra_environment, local.microsoft_sign_in_environment, {
     EVIDENCELAB_CONFIG_GZ = base64gzip(file(var.config_json_path))
     QDRANT_HOST           = local.qdrant_url
     POSTGRES_HOST         = azurerm_postgresql_flexible_server.main.fqdn
@@ -79,14 +92,17 @@ locals {
     AZURE_FOUNDRY_ENDPOINT = "https://${azurerm_cognitive_account.models.custom_subdomain_name}.openai.azure.com/"
     USER_MODULE            = var.user_module
     APP_BASE_URL           = local.site_url
-    CORS_ALLOWED_ORIGINS   = local.site_url
-    AUTH_COOKIE_SECURE     = "true"
+    # Google and Microsoft sign-in send visitors back here; the web app's
+    # nginx forwards /api to the API. Without it they are sent to localhost.
+    OAUTH_CALLBACK_BASE_URL = "${local.site_url}/api"
+    CORS_ALLOWED_ORIGINS    = local.site_url
+    AUTH_COOKIE_SECURE      = "true"
   })
 
   # The secret settings, by setting name. Each becomes a Container Apps
   # secret named after its setting in lower case with hyphens (Container
   # Apps does not allow capitals or underscores), which fills the setting.
-  secret_settings = merge(var.provider_secrets, {
+  secret_settings = merge(var.provider_secrets, local.microsoft_sign_in_secret, {
     API_SECRET_KEY        = random_password.api_secret_key.result
     AUTH_SECRET_KEY       = random_password.auth_secret_key.result
     KEY_ENCRYPTION_KEY    = replace(replace(random_bytes.key_encryption_key.base64, "+", "-"), "/", "_")
@@ -96,7 +112,6 @@ locals {
     AZURE_FOUNDRY_KEY     = azurerm_cognitive_account.models.primary_access_key
   })
   app_secret_settings = { for k in nonsensitive(keys(local.secret_settings)) : k => lower(replace(k, "_", "-")) }
-  app_secrets         = { for k, v in local.secret_settings : local.app_secret_settings[k] => v }
 
   # The api and mcp apps differ only in command, port, size and settings.
   backend_apps = {
@@ -141,11 +156,18 @@ resource "azurerm_container_app" "backend" {
   workload_profile_name        = "Consumption"
   tags                         = local.tags
 
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.apps.id]
+  }
+
+  # Read from Key Vault with the apps' identity.
   dynamic "secret" {
-    for_each = local.app_secrets
+    for_each = azurerm_key_vault_secret.this
     content {
-      name  = secret.key
-      value = secret.value
+      name                = secret.value.name
+      key_vault_secret_id = secret.value.versionless_id
+      identity            = azurerm_user_assigned_identity.apps.id
     }
   }
 
@@ -209,7 +231,7 @@ resource "azurerm_container_app" "backend" {
 }
 
 resource "azurerm_container_app" "embedding" {
-  count                        = var.services_enabled ? 1 : 0
+  count                        = var.services_enabled && var.embedding_enabled ? 1 : 0
   name                         = "embedding"
   resource_group_name          = azurerm_resource_group.main.name
   container_app_environment_id = azurerm_container_app_environment.main.id
@@ -287,15 +309,40 @@ resource "azurerm_container_app" "ui" {
     identity = azurerm_user_assigned_identity.apps.id
   }
 
+  dynamic "secret" {
+    for_each = azurerm_key_vault_secret.origin_secret
+    content {
+      name                = secret.value.name
+      key_vault_secret_id = secret.value.versionless_id
+      identity            = azurerm_user_assigned_identity.apps.id
+    }
+  }
+
   # The only app reachable from the internet. Container Apps serves it over
-  # HTTPS on the environment's domain, and redirects plain HTTP.
+  # HTTPS on the environment's domain, and redirects plain HTTP. With
+  # sleep_after_idle_minutes the door (sleep.tf) takes its place, and the
+  # ui takes plain TCP from inside the environment only.
   ingress {
-    external_enabled = true
-    target_port      = 80
-    transport        = "http"
+    external_enabled           = !local.sleep_on
+    target_port                = 80
+    exposed_port               = local.sleep_on ? local.ui_port : null
+    transport                  = local.sleep_on ? "tcp" : "http"
+    allow_insecure_connections = local.sleep_on ? null : false
     traffic_weight {
       latest_revision = true
       percentage      = 100
+    }
+
+    # With allowed_ip_ranges, only those addresses may open the site. Behind
+    # Front Door (waf_enabled) the WAF checks them instead, since requests
+    # arrive from Front Door's addresses; behind the door, the door does.
+    dynamic "ip_security_restriction" {
+      for_each = var.waf_enabled || local.sleep_on ? [] : var.allowed_ip_ranges
+      content {
+        name             = "allowed-${ip_security_restriction.key}"
+        action           = "Allow"
+        ip_address_range = ip_security_restriction.value
+      }
     }
   }
 
@@ -323,7 +370,14 @@ resource "azurerm_container_app" "ui" {
       }
       env {
         name  = "NGINX_REAL_IP_FROM"
-        value = local.platform_cidr
+        value = local.ui_trusted_proxies
+      }
+      dynamic "env" {
+        for_each = local.origin_secret_on ? [1] : []
+        content {
+          name        = "ORIGIN_SECRET"
+          secret_name = azurerm_key_vault_secret.origin_secret[0].name
+        }
       }
     }
   }
@@ -347,11 +401,18 @@ resource "azurerm_container_app_job" "this" {
     replica_completion_count = 1
   }
 
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.apps.id]
+  }
+
+  # Read from Key Vault with the apps' identity.
   dynamic "secret" {
-    for_each = local.app_secrets
+    for_each = azurerm_key_vault_secret.this
     content {
-      name  = secret.key
-      value = secret.value
+      name                = secret.value.name
+      key_vault_secret_id = secret.value.versionless_id
+      identity            = azurerm_user_assigned_identity.apps.id
     }
   }
 

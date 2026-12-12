@@ -23,6 +23,11 @@ resource "azurerm_resource_group" "main" {
   name     = var.name
   location = var.location
   tags     = local.tags
+
+  # The site's sleep state (sleep.tf), set by its jobs and Logic Apps.
+  lifecycle {
+    ignore_changes = [tags["evidencelab-sleep"]]
+  }
 }
 
 resource "azurerm_virtual_network" "main" {
@@ -146,11 +151,95 @@ resource "azurerm_subnet_network_security_group_association" "data" {
   network_security_group_id = azurerm_network_security_group.data.id
 }
 
-# Private names for Postgres and Redis, resolved only inside the network.
+# The apps' subnet takes web traffic from the internet for the ui, which
+# Container Apps serves on 80 and 443 (allowed_ip_ranges narrows who may use
+# it, at the ui's own ingress). Azure's default rules let the subnet's own
+# apps and the platform's load balancer in, and refuse everything else from
+# the internet.
+resource "azurerm_network_security_group" "apps" {
+  name                = "${var.name}-apps"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = azurerm_resource_group.main.location
+  tags                = local.tags
+
+  security_rule {
+    name                       = "web-from-internet"
+    priority                   = 100
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_address_prefix      = "Internet"
+    source_port_range          = "*"
+    destination_address_prefix = "*"
+    destination_port_ranges    = ["80", "443"]
+  }
+}
+
+resource "azurerm_subnet_network_security_group_association" "apps" {
+  subnet_id                 = azurerm_subnet.apps.id
+  network_security_group_id = azurerm_network_security_group.apps.id
+}
+
+# Only the apps reach Postgres. The subnet's own addresses are allowed too,
+# for the standby's replication when db_high_availability is on.
+resource "azurerm_network_security_group" "postgres" {
+  name                = "${var.name}-postgres"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = azurerm_resource_group.main.location
+  tags                = local.tags
+
+  security_rule {
+    name                       = "postgres-from-apps"
+    priority                   = 100
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_address_prefix      = azurerm_subnet.apps.address_prefixes[0]
+    source_port_range          = "*"
+    destination_address_prefix = "*"
+    destination_port_range     = "5432"
+  }
+
+  security_rule {
+    name                       = "postgres-replication"
+    priority                   = 110
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_address_prefix      = azurerm_subnet.postgres.address_prefixes[0]
+    source_port_range          = "*"
+    destination_address_prefix = "*"
+    destination_port_range     = "5432"
+  }
+
+  security_rule {
+    name                       = "deny-other-network-traffic"
+    priority                   = 200
+    direction                  = "Inbound"
+    access                     = "Deny"
+    protocol                   = "*"
+    source_address_prefix      = "VirtualNetwork"
+    source_port_range          = "*"
+    destination_address_prefix = "*"
+    destination_port_range     = "*"
+  }
+}
+
+resource "azurerm_subnet_network_security_group_association" "postgres" {
+  subnet_id                 = azurerm_subnet.postgres.id
+  network_security_group_id = azurerm_network_security_group.postgres.id
+}
+
+# Private names for Postgres, Redis and the AI models, resolved only inside
+# the network. The AI models answer on three names (openai, services.ai and
+# cognitiveservices), all through one private endpoint.
 resource "azurerm_private_dns_zone" "this" {
   for_each = {
-    postgres = "${var.name}.private.postgres.database.azure.com"
-    redis    = "privatelink.redis.azure.net"
+    postgres         = "${var.name}.private.postgres.database.azure.com"
+    redis            = "privatelink.redis.azure.net"
+    openai           = "privatelink.openai.azure.com"
+    services_ai      = "privatelink.services.ai.azure.com"
+    cognitiveservice = "privatelink.cognitiveservices.azure.com"
   }
   name                = each.value
   resource_group_name = azurerm_resource_group.main.name
