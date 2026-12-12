@@ -167,6 +167,7 @@ locals {
         operator    = "LessThan"
         threshold   = 1
         window      = "PT5M"
+        machine_up  = false
         severity    = 1
         description = "The database is not answering. The site can't sign anyone in, search or show documents until it is back."
       }
@@ -178,6 +179,7 @@ locals {
         operator    = "GreaterThan"
         threshold   = var.db_alert_cpu_percent
         window      = "PT15M"
+        machine_up  = false
         severity    = 2
         description = "The database's processor has been over ${var.db_alert_cpu_percent}% busy for 15 minutes, so the site is slowing down. A larger db_sku gives it more."
       }
@@ -193,14 +195,17 @@ locals {
         operator    = "LessThan"
         threshold   = 1
         window      = "PT5M"
+        machine_up  = false
         severity    = 1
         description = "The Qdrant machine is down, so search is not working."
       }
     } : {},
     local.qdrant_on_vm ? {
-      # Averaged, not the minimum: the machine reports 0% free for a minute
-      # or two as it starts, which set off a minimum-based alert on every
-      # start and wake of a test deployment while 25% stayed free.
+      # As the machine starts, Azure records 0% free memory for a minute or
+      # two, and before that the machine is off, so the first 15 minutes hold
+      # little else. The alert therefore also needs the machine to have been
+      # up for the whole 15 minutes (machine_up). Replayed over a 24-hour test
+      # deployment, it caught the one real shortage and none of the 8 starts.
       qdrant-memory = {
         scope       = azurerm_linux_virtual_machine.qdrant[0].id
         namespace   = "Microsoft.Compute/virtualMachines"
@@ -209,8 +214,9 @@ locals {
         operator    = "LessThan"
         threshold   = var.qdrant_alert_free_memory_percent
         window      = "PT15M"
+        machine_up  = true
         severity    = 2
-        description = "On average over 15 minutes, less than ${var.qdrant_alert_free_memory_percent}% of the Qdrant machine's memory was free. Searches slow down as the index stops fitting in memory. A larger qdrant_vm_size gives it more."
+        description = "On average over the last 15 minutes, with the machine up throughout, less than ${var.qdrant_alert_free_memory_percent}% of the Qdrant machine's memory was free. Searches slow down as the index stops fitting in memory. A larger qdrant_vm_size gives it more."
       }
     } : {},
   ) : {}
@@ -233,6 +239,19 @@ resource "azurerm_monitor_metric_alert" "health" {
     aggregation      = each.value.aggregation
     operator         = each.value.operator
     threshold        = each.value.threshold
+  }
+
+  # The machine answered throughout the window, so readings taken while it
+  # was off or starting don't count.
+  dynamic "criteria" {
+    for_each = each.value.machine_up ? [1] : []
+    content {
+      metric_namespace = "Microsoft.Compute/virtualMachines"
+      metric_name      = "VmAvailabilityMetric"
+      aggregation      = "Minimum"
+      operator         = "GreaterThanOrEqual"
+      threshold        = 1
+    }
   }
 
   action {

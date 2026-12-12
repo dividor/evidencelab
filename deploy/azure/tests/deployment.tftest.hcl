@@ -959,8 +959,15 @@ run "health_alerts_watch_every_part_of_the_site_by_default" {
     error_message = "The database and the Qdrant machine should each have alerts."
   }
   assert {
-    condition     = one(azurerm_monitor_metric_alert.health["qdrant-memory"].criteria).aggregation == "Average"
-    error_message = "The Qdrant memory alert should use the 15-minute average, since the machine reports 0% free for a minute as it starts."
+    condition = (
+      [for c in azurerm_monitor_metric_alert.health["qdrant-memory"].criteria : "${c.metric_name} ${c.aggregation} ${c.operator} ${c.threshold}"] ==
+      ["Available Memory Percentage Average LessThan 10", "VmAvailabilityMetric Minimum GreaterThanOrEqual 1"]
+    )
+    error_message = "The Qdrant memory alert should need low average memory and the machine up all 15 minutes, since Azure records 0% free as the machine starts."
+  }
+  assert {
+    condition     = alltrue([for k, a in azurerm_monitor_metric_alert.health : length(a.criteria) == 1 if k != "qdrant-memory"])
+    error_message = "Only the Qdrant memory alert should have a second condition."
   }
   assert {
     condition     = toset(keys(azurerm_monitor_metric_alert.restarts)) == toset(["api", "mcp", "ui", "embedding"])

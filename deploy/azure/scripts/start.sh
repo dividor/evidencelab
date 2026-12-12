@@ -11,7 +11,7 @@
 #
 # Starts Postgres and the Qdrant machine, then the apps, switches the AI
 # models' key on, and checks the site answers. With sleep_after_idle_minutes
-# it first marks the site awake; a site the sleep job put to sleep also wakes
+# it first marks the site waking; a site the sleep job put to sleep also wakes
 # by itself when someone opens it. After a budget stop, raise
 # monthly_budget_usd first, or the budget stops everything again.
 #
@@ -50,15 +50,18 @@ postgres="$(output postgres_server)"
 qdrant_vm="$(output qdrant_vm 2>/dev/null || true)"
 apps="$($tf -chdir="$here" output -json apps | python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin)))')"
 
-# With sleep_after_idle_minutes (sleep.tf), mark the site awake first: the
-# sleep job would otherwise stop a site marked asleep again, and the door
-# shows a site marked stopped as not available. A deployment last deployed
-# before sleep existed has no such output, and no sleep.
+# With sleep_after_idle_minutes (sleep.tf), mark the site waking first, as a
+# visit does: the sleep job would otherwise stop a site marked asleep again,
+# and the door shows a site marked stopped as not available. While it is
+# waking, visitors see the starting page and the health check waits, instead
+# of emailing about apps that are still starting. The sleep job marks it awake
+# once the api answers. A deployment last deployed before sleep existed has no
+# such output, and no sleep.
 sleep_minutes="$($tf -chdir="$here" output -json | python3 -c 'import json, sys; print(json.load(sys.stdin).get("sleep_after_idle_minutes", {"value": 0})["value"])')"
 if [ "$sleep_minutes" != 0 ]; then
-    echo "Marking the site awake"
+    echo "Marking the site waking"
     az tag update --resource-id "$(output resource_group_id)" --operation Merge \
-        --tags evidencelab-sleep=awake --output none
+        --tags "evidencelab-sleep=waking $(date -u +%Y-%m-%dT%H:%M:%SZ)" --output none
 fi
 
 if [ "$(az_group postgres flexible-server show --name "$postgres" --query state --output tsv)" != Ready ]; then

@@ -994,7 +994,7 @@ With `health_alerts` (on by default), these send an email to the subscription's 
 | Database down | Postgres is not answering. |
 | Database busy | Postgres's processor has been busier than `db_alert_cpu_percent` (90% by default) for 15 minutes. |
 | Qdrant machine down | Azure reports the Qdrant machine as unavailable. Only when Qdrant runs on the deployment's own machine. |
-| Qdrant memory low | On average over 15 minutes, less than `qdrant_alert_free_memory_percent` (10% by default) of the Qdrant machine's memory was free. The alert uses the average because the machine reports no free memory for a minute or so each time it starts. Searches slow down once the index no longer fits in memory. |
+| Qdrant memory low | On average over the last 15 minutes, less than `qdrant_alert_free_memory_percent` (10% by default) of the Qdrant machine's memory was free, and the machine was up the whole time. Azure records no free memory for a minute or so each time the machine starts, so the alert waits until it has been up for 15 minutes. Searches slow down once the index no longer fits in memory. |
 | App restarted | The api, mcp, ui or embedding app's container restarted in the last 15 minutes, because it crashed or failed its checks. |
 | Server errors | The site answered more than `web_alert_server_errors` (10 by default) requests with a server error (HTTP 5xx) in 5 minutes. |
 | Backup failed | A daily backup failed (with `backups_enabled`). |
@@ -1127,7 +1127,7 @@ The number is how long the site waits without a visitor before it goes to sleep.
 
 **Alerts.** While the site is asleep, waking up or stopped on purpose, the health check logs "skipped" instead of failing, so no failure email is sent. The Qdrant machine's "down" alert is left out when sleep is on, because the health check covers Qdrant. If a woken site hasn't answered within `sleep_wake_timeout_minutes` (30 by default), the health check goes back to checking it, and its alerts email as usual.
 
-**Deploying a sleeping site.** Terraform reads Postgres's settings, and it can't while Postgres is stopped. Run `deploy/azure/scripts/start.sh` before `deploy.sh`. `start.sh` marks the site awake first, so the `sleep` job doesn't stop it again.
+**Deploying a sleeping site.** Terraform reads Postgres's settings, and it can't while Postgres is stopped. Run `deploy/azure/scripts/start.sh` before `deploy.sh`. `start.sh` marks the site waking first, as a visit does. So the `sleep` job doesn't stop it again, visitors see the starting page, and the health check waits until the site answers.
 
 **Cost.** Awake, the parts that sleep cost what they always do. Asleep, the site pays for storage (the file share, the Qdrant disk, Postgres storage, the registry and logs), Redis, the NAT gateway, private connections and backups. Each run of the `sleep` job downloads `job_image` through the NAT gateway, as the health check's runs do.
 

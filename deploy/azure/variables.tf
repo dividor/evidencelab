@@ -463,7 +463,7 @@ variable "db_alert_cpu_percent" {
 }
 
 variable "qdrant_alert_free_memory_percent" {
-  description = "With health_alerts and Qdrant on its own machine, email when, on average over 15 minutes, less than this share of the machine's memory, in percent, was free."
+  description = "With health_alerts and Qdrant on its own machine, email when, on average over the last 15 minutes and with the machine up throughout, less than this share of the machine's memory, in percent, was free."
   type        = number
   default     = 10
 
@@ -541,7 +541,7 @@ variable "waf_rate_limit_per_minute" {
 }
 
 variable "sleep_after_idle_minutes" {
-  description = "Put the site to sleep when nobody has used it for this many minutes, and wake it when someone opens it. 0 (the default) keeps it running all the time. Asleep, the apps, the Qdrant machine and Postgres are stopped, so only storage, the network and backups are billed. A visitor to a sleeping site sees a page saying it is starting, which reloads by itself until the site is ready, in about 3 minutes. A small web server (the door, door_image) then stands in front of the site to do this. See sleep.tf."
+  description = "Put the site to sleep when nobody has used it for this many minutes, and wake it when someone opens it. 0 (the default) keeps it running all the time. Asleep, the apps, the Qdrant machine and Postgres are stopped, so only storage, the network and backups are billed. A visitor to a sleeping site sees a page saying it is starting, which reloads by itself until the site is ready, in about 5 minutes. A small web server (the door, door_image) then stands in front of the site to do this. See sleep.tf."
   type        = number
   default     = 0
 
