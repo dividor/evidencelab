@@ -540,6 +540,80 @@ variable "waf_rate_limit_per_minute" {
   }
 }
 
+variable "waf_sign_in_rate_limit_per_minute" {
+  description = "With waf_enabled, the most requests one address may make in a minute to the sign-in, registration and password pages (/api/auth/) before the WAF blocks it for the rest of that minute. It slows down password guessing before it reaches the site. A busy user on a test deployment made at most 8 such requests in a minute. 0 turns the limit off."
+  type        = number
+  default     = 20
+
+  validation {
+    condition     = var.waf_sign_in_rate_limit_per_minute == 0 || var.waf_sign_in_rate_limit_per_minute >= 5
+    error_message = "waf_sign_in_rate_limit_per_minute must be 0 (off) or at least 5."
+  }
+}
+
+variable "waf_block_probe_paths" {
+  description = "With waf_enabled, block requests for paths Evidence Lab never serves that automated scanners try, such as /.env, /.git, /wp-admin, /phpmyadmin and any .php or .asp page."
+  type        = bool
+  default     = true
+}
+
+variable "waf_block_unused_methods" {
+  description = "With waf_enabled, block requests whose method Evidence Lab doesn't use. It allows GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS, and blocks the rest, such as TRACE and CONNECT."
+  type        = bool
+  default     = true
+}
+
+variable "waf_max_query_string_bytes" {
+  description = "With waf_enabled, block requests whose query string (the part of the address after ?) is longer than this many bytes. The longest a test deployment saw was 1,432 bytes, from Microsoft sign-in; searches stayed under 600. Front Door itself refuses query strings over 4,096 bytes. 0 turns the check off."
+  type        = number
+  default     = 3072
+
+  validation {
+    condition     = var.waf_max_query_string_bytes == 0 || (var.waf_max_query_string_bytes >= 2048 && var.waf_max_query_string_bytes <= 4096)
+    error_message = "waf_max_query_string_bytes must be 0 (off), or from 2048 to 4096."
+  }
+}
+
+variable "waf_max_header_bytes" {
+  description = "With waf_enabled, block requests whose Cookie, User-Agent or Referer header is longer than this many bytes. The web app's nginx refuses a header over 8 KB anyway; this refuses it at Front Door instead. 0 turns the check off."
+  type        = number
+  default     = 8192
+
+  validation {
+    condition     = var.waf_max_header_bytes == 0 || (var.waf_max_header_bytes >= 4096 && var.waf_max_header_bytes <= 65536)
+    error_message = "waf_max_header_bytes must be 0 (off), or from 4096 to 65536."
+  }
+}
+
+variable "waf_allowed_countries" {
+  description = "With waf_enabled, allow only visitors from these countries, as two-letter codes such as [\"US\", \"CH\"], at most 9. Addresses Azure can't place in a country are also allowed, as Microsoft advises. Empty (the default) allows every country. Can't be set together with waf_blocked_countries."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(var.waf_allowed_countries) <= 9 && alltrue([for c in var.waf_allowed_countries : can(regex("^[A-Z]{2}$", c))])
+    error_message = "waf_allowed_countries takes at most 9 two-letter country codes in capitals, such as \"US\"."
+  }
+}
+
+variable "waf_blocked_countries" {
+  description = "With waf_enabled, block visitors from these countries, as two-letter codes such as [\"XX\"], at most 10. Empty (the default) blocks none. Can't be set together with waf_allowed_countries."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(var.waf_blocked_countries) <= 10 && alltrue([for c in var.waf_blocked_countries : can(regex("^[A-Z]{2}$", c))])
+    error_message = "waf_blocked_countries takes at most 10 two-letter country codes in capitals, such as \"US\"."
+  }
+
+  validation {
+    condition     = length(var.waf_blocked_countries) == 0 || length(var.waf_allowed_countries) == 0
+    error_message = "Set waf_allowed_countries or waf_blocked_countries, not both."
+  }
+}
+
 variable "sleep_after_idle_minutes" {
   description = "Put the site to sleep when nobody has used it for this many minutes, and wake it when someone opens it. 0 (the default) keeps it running all the time. Asleep, the apps, the Qdrant machine and Postgres are stopped, so only storage, the network and backups are billed. A visitor to a sleeping site sees a page saying it is starting, which reloads by itself until the site is ready, in about 5 minutes. A small web server (the door, door_image) then stands in front of the site to do this. See sleep.tf."
   type        = number

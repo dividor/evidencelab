@@ -35,9 +35,15 @@ qdrant_url = ""
 
 # Azure Front Door with a web application firewall in front of the site
 # (about $35 a month plus requests). Off by default.
-# waf_enabled               = true
-# waf_mode                  = "Prevention"
-# waf_rate_limit_per_minute = 1000
+# waf_enabled                       = true
+# waf_mode                          = "Prevention"
+# waf_rate_limit_per_minute         = 1000
+# waf_sign_in_rate_limit_per_minute = 20
+# waf_block_probe_paths             = true
+# waf_block_unused_methods          = true
+# waf_max_query_string_bytes        = 3072
+# waf_max_header_bytes              = 8192
+# waf_allowed_countries             = []   # or waf_blocked_countries, not both
 
 # Emails for the budget, AI daily limit, health and backup alerts, on top of
 # the subscription's owners.

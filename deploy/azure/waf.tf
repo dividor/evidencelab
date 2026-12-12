@@ -4,10 +4,21 @@
 # firewall's addresses instead.
 #
 # - Visitors use Front Door's address (the site_url output), on HTTPS.
-# - The WAF limits how many requests one address may make a minute
-#   (waf_rate_limit_per_minute), and, with allowed_ip_ranges, refuses every
-#   other address. Front Door Standard has no managed rule sets (Microsoft's
-#   ready-made rules against common attacks); those need Front Door Premium.
+# - Front Door Standard has no managed rule sets (Microsoft's ready-made rules
+#   against common attacks); those need Front Door Premium. The WAF's custom
+#   rules, which Standard includes at no extra charge, block in this order:
+#   1. with allowed_ip_ranges, every other address
+#   2. with waf_allowed_countries or waf_blocked_countries, by country
+#   3. request methods the app doesn't use (waf_block_unused_methods)
+#   4. paths scanners try that the app never serves (waf_block_probe_paths)
+#   5. long query strings and headers (waf_max_query_string_bytes,
+#      waf_max_header_bytes)
+#   6. too many sign-in requests from one address in a minute
+#      (waf_sign_in_rate_limit_per_minute)
+#   7. too many requests from one address in a minute
+#      (waf_rate_limit_per_minute)
+#   Addresses are the ones Front Door sees (SocketAddr), not X-Forwarded-For,
+#   which a visitor can set. Counts are kept per Front Door location.
 # - Front Door adds a secret header to every request it passes on, and nginx
 #   refuses requests without it, so nobody can reach the site around the WAF.
 # - nginx trusts Front Door's address ranges to report each visitor's own
@@ -21,6 +32,22 @@
 # address made from it) doesn't change when the apps arrive.
 locals {
   ui_fqdn = "ui.${azurerm_container_app_environment.main.default_domain}"
+
+  # Methods the app uses: the web app, the API, CORS preflights, and MCP's
+  # GET, POST and DELETE.
+  waf_methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+  # Paths, before any query string, that scanners try and the app never
+  # serves. Matched on the lowercased address. Front Door's log shows that as
+  # the full address (https://host:443/path?query); the pattern works on that
+  # or on the path alone.
+  waf_probe_paths  = "^[^?]*(?:/(?:\\.env|\\.git|\\.aws|\\.ssh|\\.htaccess|\\.ds_store|wp-admin|wp-login|wp-content|wp-includes|phpmyadmin|cgi-bin|xmlrpc|server-status|actuator)|\\.(?:php|asp|aspx|jsp|cgi))(?:[/?.]|$)"
+  waf_long_headers = var.waf_max_header_bytes > 0 ? ["Cookie", "User-Agent", "Referer"] : []
+  # Geo-filtering: Microsoft advises allowing ZZ, addresses it can't place.
+  waf_countries = length(var.waf_allowed_countries) > 0 ? {
+    name = "allowedcountries", values = concat(var.waf_allowed_countries, ["ZZ"]), negate = true
+    } : length(var.waf_blocked_countries) > 0 ? {
+    name = "blockedcountries", values = var.waf_blocked_countries, negate = false
+  } : null
   # The web app requires the secret header behind Front Door, and behind the
   # door (sleep.tf), so only they can reach it.
   origin_secret_on = var.waf_enabled || local.sleep_on
@@ -147,10 +174,113 @@ resource "azurerm_cdn_frontdoor_firewall_policy" "main" {
       action   = "Block"
 
       match_condition {
-        match_variable     = "RemoteAddr"
+        match_variable     = "SocketAddr"
         operator           = "IPMatch"
         negation_condition = true
         match_values       = var.allowed_ip_ranges
+      }
+    }
+  }
+
+  dynamic "custom_rule" {
+    for_each = local.waf_countries == null ? [] : [local.waf_countries]
+    content {
+      name     = custom_rule.value.name
+      priority = 2
+      type     = "MatchRule"
+      action   = "Block"
+
+      match_condition {
+        match_variable     = "SocketAddr"
+        operator           = "GeoMatch"
+        negation_condition = custom_rule.value.negate
+        match_values       = custom_rule.value.values
+      }
+    }
+  }
+
+  dynamic "custom_rule" {
+    for_each = var.waf_block_unused_methods ? [1] : []
+    content {
+      name     = "unusedmethods"
+      priority = 3
+      type     = "MatchRule"
+      action   = "Block"
+
+      match_condition {
+        match_variable     = "RequestMethod"
+        operator           = "Equal"
+        negation_condition = true
+        match_values       = local.waf_methods
+      }
+    }
+  }
+
+  dynamic "custom_rule" {
+    for_each = var.waf_block_probe_paths ? [1] : []
+    content {
+      name     = "probepaths"
+      priority = 4
+      type     = "MatchRule"
+      action   = "Block"
+
+      match_condition {
+        match_variable = "RequestUri"
+        operator       = "RegEx"
+        match_values   = [local.waf_probe_paths]
+        transforms     = ["Lowercase"]
+      }
+    }
+  }
+
+  dynamic "custom_rule" {
+    for_each = var.waf_max_query_string_bytes > 0 ? [1] : []
+    content {
+      name     = "longquerystring"
+      priority = 5
+      type     = "MatchRule"
+      action   = "Block"
+
+      match_condition {
+        match_variable = "QueryString"
+        operator       = "GreaterThan"
+        match_values   = [tostring(var.waf_max_query_string_bytes)]
+      }
+    }
+  }
+
+  dynamic "custom_rule" {
+    for_each = { for i, h in local.waf_long_headers : h => i }
+    content {
+      name     = "long${lower(replace(custom_rule.key, "-", ""))}"
+      priority = 6 + custom_rule.value
+      type     = "MatchRule"
+      action   = "Block"
+
+      match_condition {
+        match_variable = "RequestHeader"
+        selector       = custom_rule.key
+        operator       = "GreaterThan"
+        match_values   = [tostring(var.waf_max_header_bytes)]
+      }
+    }
+  }
+
+  dynamic "custom_rule" {
+    for_each = var.waf_sign_in_rate_limit_per_minute > 0 ? [1] : []
+    content {
+      name                           = "signinratelimit"
+      priority                       = 9
+      type                           = "RateLimitRule"
+      action                         = "Block"
+      rate_limit_duration_in_minutes = 1
+      rate_limit_threshold           = var.waf_sign_in_rate_limit_per_minute
+
+      match_condition {
+        match_variable = "RequestUri"
+        operator       = "Contains"
+        match_values   = ["/api/auth/"]
+        transforms     = ["Lowercase"]
       }
     }
   }
@@ -167,7 +297,7 @@ resource "azurerm_cdn_frontdoor_firewall_policy" "main" {
 
       # Every address: the limit is counted for each one separately.
       match_condition {
-        match_variable = "RemoteAddr"
+        match_variable = "SocketAddr"
         operator       = "IPMatch"
         match_values   = ["0.0.0.0/0", "::/0"]
       }

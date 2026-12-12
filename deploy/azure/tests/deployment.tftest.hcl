@@ -1136,8 +1136,25 @@ run "with_waf_front_door_and_its_firewall_stand_in_front_of_the_site" {
     error_message = "The app should know its address is Front Door's."
   }
   assert {
-    condition     = azurerm_cdn_frontdoor_firewall_policy.main[0].mode == "Prevention" && toset([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r.name]) == toset(["allowedaddresses", "ratelimit"])
-    error_message = "The WAF should block other addresses and limit each address's rate."
+    condition = azurerm_cdn_frontdoor_firewall_policy.main[0].mode == "Prevention" && toset([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : "${r.priority} ${r.name}"]) == toset([
+      "1 allowedaddresses", "3 unusedmethods", "4 probepaths", "5 longquerystring",
+      "6 longcookie", "7 longuseragent", "8 longreferer", "9 signinratelimit", "10 ratelimit",
+    ])
+    error_message = "By default the WAF should block other addresses, unused methods, scanners' paths, long query strings and headers, and limit sign-in and overall rates, in that order."
+  }
+  assert {
+    condition     = alltrue([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r.action == "Block" && alltrue([for c in r.match_condition : c.match_variable != "RemoteAddr"])])
+    error_message = "Every rule should block, and match addresses on SocketAddr: RemoteAddr comes from X-Forwarded-For, which a visitor can set."
+  }
+  assert {
+    condition = (
+      one([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r if r.name == "signinratelimit"]).rate_limit_threshold == 20 &&
+      tolist(one(one([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r if r.name == "signinratelimit"]).match_condition).match_values) == tolist(["/api/auth/"]) &&
+      tolist(one(one([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r if r.name == "longquerystring"]).match_condition).match_values) == tolist(["3072"]) &&
+      tolist(one(one([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r if r.name == "longcookie"]).match_condition).match_values) == tolist(["8192"]) &&
+      toset(one(one([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r if r.name == "unusedmethods"]).match_condition).match_values) == toset(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    )
+    error_message = "The rules should use the default limits and allow the methods the app uses."
   }
   assert {
     condition     = length(azurerm_container_app.ui[0].ingress[0].ip_security_restriction) == 0
@@ -1155,6 +1172,121 @@ run "with_waf_front_door_and_its_firewall_stand_in_front_of_the_site" {
     condition     = azurerm_cdn_frontdoor_rule.origin_secret[0].actions[0].modify_request_header[0].header_name == "X-Origin-Secret"
     error_message = "Front Door should add the secret header to every request."
   }
+}
+
+run "the_probe_path_rule_blocks_scanners_and_not_the_app" {
+  command = plan
+
+  variables {
+    waf_enabled = true
+  }
+
+  # Terraform's regular expressions are RE2, like the pattern Front Door is
+  # given; the address is lowercased first, as the rule's transform does.
+  assert {
+    condition = alltrue([for u in [
+      "/.env", "/.env.local", "/.git/config", "/app/.aws/credentials", "/wp-admin/", "/wp-login.php",
+      "/index.php", "/index.php?x=1", "/admin.ASPX", "/cgi-bin/test.cgi", "/phpMyAdmin/", "/xmlrpc.php",
+      "https://site.example/.git/HEAD", "/actuator/health", "/server-status",
+    ] : length(regexall(local.waf_probe_paths, lower(u))) > 0])
+    error_message = "Scanners' paths should match the probe-path rule."
+  }
+  assert {
+    condition = alltrue([for u in [
+      "/", "/assistant", "/api/search?q=index.php", "/api/search?q=.env", "/api/auth/microsoft/callback?code=abc&state=def",
+      "/mcp", "/a2a/", "/assets/index-abc123.js", "/docs/admin/cloud-deployment.md", "/pdfjs/5.4.0/web/viewer.html",
+      "/api/file/report.pdf", "/.well-known/oauth-protected-resource", "/brief/d4d5d477-3795-4fec-b895-01adb786525a",
+      "https://site.example/api/documents?title=wp-admin",
+    ] : length(regexall(local.waf_probe_paths, lower(u))) == 0])
+    error_message = "The app's own paths, and search text that mentions such paths, should not match the probe-path rule."
+  }
+}
+
+run "the_waf_rules_can_each_be_turned_off" {
+  command = plan
+
+  variables {
+    waf_enabled                       = true
+    waf_rate_limit_per_minute         = 0
+    waf_sign_in_rate_limit_per_minute = 0
+    waf_block_probe_paths             = false
+    waf_block_unused_methods          = false
+    waf_max_query_string_bytes        = 0
+    waf_max_header_bytes              = 0
+  }
+
+  assert {
+    condition     = length(azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule) == 0
+    error_message = "With every rule turned off, and no allowed ranges or countries, the WAF should have no custom rules."
+  }
+}
+
+run "waf_countries_allow_or_block_by_country" {
+  command = plan
+
+  variables {
+    waf_enabled           = true
+    waf_allowed_countries = ["US", "CH"]
+  }
+
+  assert {
+    condition = (
+      one([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r if r.name == "allowedcountries"]).priority == 2 &&
+      one(one([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r if r.name == "allowedcountries"]).match_condition).negation_condition &&
+      tolist(one(one([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r if r.name == "allowedcountries"]).match_condition).match_values) == tolist(["US", "CH", "ZZ"]) &&
+      one(one([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r if r.name == "allowedcountries"]).match_condition).match_variable == "SocketAddr"
+    )
+    error_message = "An allowed-country list should block every other country, and let through addresses Azure can't place (ZZ)."
+  }
+}
+
+run "waf_countries_can_be_blocked" {
+  command = plan
+
+  variables {
+    waf_enabled           = true
+    waf_blocked_countries = ["XX"]
+  }
+
+  assert {
+    condition = (
+      !one(one([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r if r.name == "blockedcountries"]).match_condition).negation_condition &&
+      tolist(one(one([for r in azurerm_cdn_frontdoor_firewall_policy.main[0].custom_rule : r if r.name == "blockedcountries"]).match_condition).match_values) == tolist(["XX"])
+    )
+    error_message = "A blocked-country list should block just those countries."
+  }
+}
+
+run "allowed_and_blocked_countries_together_are_refused" {
+  command = plan
+
+  variables {
+    waf_allowed_countries = ["US"]
+    waf_blocked_countries = ["XX"]
+  }
+
+  expect_failures = [var.waf_blocked_countries]
+}
+
+run "country_codes_must_be_two_capital_letters" {
+  command = plan
+
+  variables {
+    waf_allowed_countries = ["usa"]
+  }
+
+  expect_failures = [var.waf_allowed_countries]
+}
+
+run "waf_sizes_outside_their_range_are_refused" {
+  command = plan
+
+  variables {
+    waf_max_query_string_bytes = 8000
+    waf_max_header_bytes       = 100
+  }
+
+  expect_failures = [var.waf_max_query_string_bytes, var.waf_max_header_bytes]
 }
 
 run "an_unknown_waf_mode_is_refused" {
