@@ -75,3 +75,56 @@ output "log_workspace_id" {
   description = "Log Analytics workspace that holds the app and job logs (its workspace ID, for queries)."
   value       = azurerm_log_analytics_workspace.main.workspace_id
 }
+
+output "stop_url" {
+  description = "Starts the stop Logic App, which stops every service that can be stopped (scripts/stop.sh)."
+  value       = azurerm_logic_app_trigger_http_request.stop.callback_url
+  sensitive   = true
+}
+
+output "postgres_server" {
+  value = azurerm_postgresql_flexible_server.main.name
+}
+
+output "qdrant_vm" {
+  description = "Qdrant's virtual machine, when Qdrant runs on one."
+  value       = one(azurerm_linux_virtual_machine.qdrant[*].name)
+}
+
+output "models_account" {
+  description = "The Azure AI Foundry resource that holds the models."
+  value       = azurerm_cognitive_account.models.name
+}
+
+output "key_vault" {
+  value = azurerm_key_vault.main.name
+}
+
+output "data_storage_account" {
+  description = "Storage account of the file share mounted at /app/data."
+  value       = azurerm_storage_account.data.name
+}
+
+output "transfer_storage_account" {
+  description = "Storage account of the transfer container used by scripts/load-data.sh."
+  value       = azurerm_storage_account.transfer.name
+}
+
+output "customize_assets_dir" {
+  description = "Branding folder the web app image is built with (empty: CUSTOMIZE_ASSETS or the stock customize/ folder)."
+  value       = var.customize_assets_dir
+}
+
+output "microsoft_sign_in_client_id" {
+  description = "Client ID of the app Terraform registered for Microsoft sign-in (empty without microsoft_sign_in)."
+  value       = local.microsoft_sign_in_enabled ? azuread_application.sign_in[0].client_id : ""
+}
+
+output "sleep_after_idle_minutes" {
+  description = "Minutes without use before the site sleeps; 0 when it never does. scripts/start.sh marks a sleeping site awake."
+  value       = var.sleep_after_idle_minutes
+}
+
+output "resource_group_id" {
+  value = azurerm_resource_group.main.id
+}
