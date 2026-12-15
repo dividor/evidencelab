@@ -3,6 +3,7 @@
 // re-creates the citation badges, which would drop a translation mid-request.
 
 import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { SourceReference } from '../../types/api';
 import {
   TranslatableParts,
   translateParts,
@@ -77,3 +78,23 @@ export const useCitationTranslations = (): CitationTranslations => {
 };
 
 export const CitationTranslationContext = React.createContext<CitationTranslations | null>(null);
+
+/**
+ * The translation of one card, and how to change it. `changeLanguage` is
+ * absent without a source or outside a block that keeps translations.
+ */
+export const useCardTranslation = (
+  num: number,
+  source: SourceReference | undefined,
+  section: string | null,
+  body: string,
+): { translation?: CitationTranslation; changeLanguage?: (newLang: string) => void } => {
+  const translations = React.useContext(CitationTranslationContext);
+  if (!source || !translations) return {};
+  const key = source.chunkId || `${source.docId}:${source.page ?? ''}:${num}`;
+  const parts = { title: source.title || '', text: body, headings: section ? [section] : [] };
+  return {
+    translation: translations.byKey.get(key),
+    changeLanguage: (newLang) => void translations.changeLanguage(key, parts, newLang),
+  };
+};
