@@ -33,10 +33,22 @@ cloudfront_enabled = false
 # waf_allowed_ip_ranges = ["203.0.113.0/24"]   # only these addresses
 # waf_rate_limit        = 2000                 # requests per address per 5 minutes
 
-# Email alerts when an Amazon Bedrock model passes a level in a rolling hour
-# (alerts.tf). Each address confirms AWS's first email. See "Limiting and
-# watching AI use" in docs/admin/cloud-deployment.md.
+# Email alerts when the site is down, failing, slow or running out of room
+# (health_alerts.tf and alerts.tf). Each address confirms AWS's first email for
+# each region. See "Alerts on AWS" in docs/admin/cloud-deployment.md.
 # alert_emails = ["ops@example.org"]
+# The levels, with their defaults. health_alerts = false leaves only the
+# database alarms and bedrock_alarms.
+# health_alerts             = true
+# web_alert_server_errors   = 5  # requests with an HTTP 5xx answer in 5 minutes
+# web_alert_slow_seconds    = 5  # waited by 1 in 100 requests over 15 minutes
+# alert_cpu_percent         = 85 # each service, Redis and the Qdrant server
+# alert_memory_percent      = 85 # the same
+# qdrant_alert_disk_percent = 80
+# ai_alert_failures         = 10 # refused or failed Bedrock calls in 15 minutes
+
+# With alert_emails, also email when an Amazon Bedrock model passes a level in a
+# rolling hour. See "Limiting and watching AI use" in the same guide.
 # bedrock_alarms = {
 #   "us.amazon.nova-2-lite-v1:0" = { input_tokens_per_hour = 2000000, output_tokens_per_hour = 300000 }
 #   # A model a group can choose (Group Settings > LLMs) needs its own alarm.
@@ -44,10 +56,13 @@ cloudfront_enabled = false
 #   "amazon.rerank-v1:0"         = { region = "us-west-2", invocations_per_hour = 5000 }
 # }
 # With alert_emails set, the database also emails when it is low on memory,
-# using swap, or near its connection limit. The levels, with their defaults:
-# db_alarm_free_memory_mb = 512
-# db_alarm_swap_mb        = 256
-# db_alarm_connections    = 150
+# using swap, near its connection limit, short of processor or short of disk.
+# The levels, with their defaults:
+# db_alarm_free_memory_mb  = 512
+# db_alarm_swap_mb         = 256
+# db_alarm_connections     = 150
+# db_alarm_cpu_percent     = 80
+# db_alarm_free_storage_gb = 10
 
 # Bedrock's call log (bedrock_logging.tf), on by default: who called which
 # model and how many tokens, without the text, kept 365 days.

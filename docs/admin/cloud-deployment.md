@@ -134,7 +134,7 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | migrate | ECS task on Fargate, run by the deploy script before the services start | 0.5 vCPU, 1 GB |
 | pipeline | ECS task on Fargate, run when you ingest documents | 4 vCPU, 16 GB |
 | Postgres | Amazon RDS for PostgreSQL 17 (`db_engine_version`), Multi-AZ and encrypted, with its own parameter group (see [Database size, settings and alerts](#database-size-settings-and-alerts)). RDS keeps the password in Secrets Manager. | db.t4g.medium (4 GB of memory; db.t4g.small, 2 GB, is the smallest accepted), 50 GB storage, 7 days of backups |
-| Qdrant | Qdrant (`evidencelab-qdrant`, at the version in `evidencelab_version`) on an EC2 instance in a private subnet, or your Qdrant Cloud cluster if you set `qdrant_url`. The instance reads Qdrant's key from its own secret, `<name>/qdrant`, when it starts, with a role that may read that secret and nothing else. It installs Amazon Linux's security updates when it starts and every night at 03:00 UTC. | t4g.medium, 30 GB disk |
+| Qdrant | Qdrant (`evidencelab-qdrant`, at the version in `evidencelab_version`) on an EC2 instance in a private subnet, or your Qdrant Cloud cluster if you set `qdrant_url`. The instance reads Qdrant's key from its own secret, `<name>/qdrant`, when it starts, with a role that may read that secret and, with `health_alerts`, send the server's memory and disk readings to CloudWatch. It installs Amazon Linux's security updates when it starts and every night at 03:00 UTC. | t4g.medium, 30 GB disk |
 | Redis | Amazon ElastiCache (Valkey, compatible with Redis), encrypted in transit. Clients must give a generated password. | cache.t4g.micro |
 | Documents and page images | Amazon EFS, mounted at `/app/data` | Elastic throughput |
 | Web app image | Amazon ECR repository `<name>/ui`. Each build is pushed under a tag of its own, and ECR refuses to overwrite a tag. ECR checks each image for known vulnerabilities when it is pushed. The tag the ui service runs is kept in the SSM parameter `/<name>/ui-image-tag`. | — |
@@ -143,6 +143,7 @@ The sizes are the template's defaults. The demo below uses smaller ones.
 | Model access | An IAM task role for the api, mcp, pipeline and migrate containers, allowed to call only the Amazon Bedrock models `config.json` lists, only in the regions the app calls them in, and only from the NAT gateway's address | — |
 | Bedrock call log | Amazon Bedrock's model invocation logging, in each region the app calls Bedrock in: who called which model, and how many tokens, without the text (`bedrock_call_log`) | Kept 365 days |
 | Logs | Amazon CloudWatch Logs, one log group per service, `/ecs/<name>/<service>` | 30 days |
+| Alerts | With `alert_emails`: CloudWatch alarms, Route 53 checks on the site from outside and AWS's own failure events, all sent by email (see [Alerts on AWS](#alerts-on-aws)) | Off until `alert_emails` is set |
 | Security logs | Off unless `security_logs` is set: load balancer, CloudFront, AWS WAF and VPC flow logs in S3, and the Postgres log in CloudWatch (see [Security logs](#security-logs)) | Kept 90 days |
 | Backups | AWS Backup: a vault and plan named `<name>` backing up Postgres, the EFS file share and Qdrant's instance | Weekly, kept 35 days |
 | Data transfer | A private S3 bucket `<name>-transfer-…` and a restore task with its own role, for moving existing data in | Uploads deleted after 30 days |
@@ -217,13 +218,15 @@ The second command should then show `in-sync`. Later changes to `db_idle_in_tran
 
 **After a major version upgrade** of an existing database (for example from 17 to 18 in the AWS console), set `db_engine_version` to the new version before the next deploy. A parameter group is made for one major version, so the deploy makes a new one for the new version, moves the database to it and deletes the old one. Then restart the database once more, as above.
 
-**Email alerts.** With `alert_emails` set (see [Limiting and watching AI use](#limiting-and-watching-ai-use)), three CloudWatch alarms watch the database and email the same addresses:
+**Email alerts.** With `alert_emails` set (see [Limiting and watching AI use](#limiting-and-watching-ai-use)), five CloudWatch alarms watch the database and email the same addresses:
 
 | Alarm | Sends an email when | Setting (default) |
 |---|---|---|
 | `<name> database low on memory` | Free memory (`FreeableMemory`) stays below the level for 15 minutes | `db_alarm_free_memory_mb` (512 MB) |
 | `<name> database using swap` | Swap, disk used as memory (`SwapUsage`), stays above the level for 15 minutes | `db_alarm_swap_mb` (256 MB) |
 | `<name> database connections near the limit` | The number of connections (`DatabaseConnections`) stays above the level for 5 minutes | `db_alarm_connections` (150) |
+| `<name> database processor busy` | More than this share of the processor (`CPUUtilization`) is used for 15 minutes | `db_alarm_cpu_percent` (80) |
+| `<name> database low on disk space` | Free disk space (`FreeStorageSpace`) stays below the level for 15 minutes. The disk doesn't grow by itself: raise `db_allocated_storage_gb` | `db_alarm_free_storage_gb` (10 GB) |
 
 - **Why these levels.** AWS suggests keeping a quarter of a database's memory free, and 512 MB is a quarter of db.t4g.small's 2 GB. The 1 GB database above had 70 MB free and 1 GB of swap the day before it stopped, past both levels.
 - **The connections level depends on the size.** Postgres refuses new connections beyond `max_connections`. RDS sets it to the instance's memory in bytes divided by 9,531,392: at most 225 on db.t4g.small and 450 on db.t4g.medium, and a little less in practice, because RDS keeps some memory for itself. On a bigger instance, set `db_alarm_connections` to about 90% of what `SHOW max_connections` returns.
@@ -512,6 +515,41 @@ Before you deploy:
 
 Terraform's own tests check these settings, but they have not yet been tried on a real deployment.
 
+### Alerts on AWS
+
+With `alert_emails` set, these alerts email every address in it. `health_alerts` (on by default) turns all of them off together, except the database's memory, connections, processor and disk alarms, which are always on with `alert_emails`.
+
+| Alert | When it sends an email | Setting (default) |
+|---|---|---|
+| Site down, MCP server down | Amazon Route 53 asks `/api/health/ready` and `/mcp/health/ready` every 30 seconds from several places around the world. Those pages answer only when the database and search do (see [Is the site working?](system-monitoring.md#is-the-site-working)). The email comes after about 5 minutes of failures. | — |
+| Web app not answering | No copy of the `ui` service has answered the load balancer for 3 minutes. | — |
+| `api`, `mcp`, `ui` or `embedding` not running | No copy of the service has run for 10 minutes. | — |
+| Server errors | The site answered this many requests or more with a server error (HTTP 5xx) in 5 minutes. | `web_alert_server_errors` (5) |
+| Slow | At least 1 in 100 requests over 15 minutes waited longer than this for an answer to start. | `web_alert_slow_seconds` (5) |
+| Database refusing connections | The `api`, `mcp` or pipeline log shows that the database refused a connection: a wrong password, or too many connections. | — |
+| Database memory, swap, connections, processor, disk space | See [Database size, settings and alerts](#database-size-settings-and-alerts). | `db_alarm_…` |
+| A service, Redis or the Qdrant server: processor busy | More than this share of the processor was used for 15 minutes. | `alert_cpu_percent` (85) |
+| A service, Redis or the Qdrant server: low on memory | More than this share of the memory was used for 10 minutes (a service) or 15 minutes (Redis and Qdrant). | `alert_memory_percent` (85) |
+| Qdrant server low on disk space | The disk was fuller than this for 15 minutes. | `qdrant_alert_disk_percent` (80) |
+| Qdrant server down | The server has been stopped, or has failed AWS's checks, for 10 minutes. | — |
+| AI model calls failing | Amazon Bedrock refused or failed this many calls or more in 15 minutes, in the deployment's region. Every caller in the AWS account counts. Only when `config.json` has a Bedrock model. | `ai_alert_failures` (10) |
+| Certificate about to expire | The domain's certificate has less than 30 days left, and AWS has not renewed it. | — |
+| Container stopped | A container crashed, ran out of memory or could not start. This includes pipeline and migrate tasks. | — |
+| Deployment failed | ECS could not start a new version of a service and went back to the one before. | — |
+| Database event | RDS reports a failure, a restart, a switch to the standby copy or a nearly full disk. | — |
+| Backup failed | An AWS Backup job failed, was cancelled or ran out of time (with `backups_enabled`). | — |
+
+Each email says what is wrong, where to look, and which setting holds the level. Limits on Bedrock use and the daily AI limit have their own alerts: see [Limiting and watching AI use](#limiting-and-watching-ai-use).
+
+- **Confirm the emails first.** AWS sends nothing to an address that hasn't confirmed. The outside checks need a second topic in us-east-1, because Route 53 keeps its readings there, so a deployment in another region asks each address to confirm twice. See [Confirming the alert emails](#confirming-the-alert-emails).
+- **Back to normal.** The alerts for the site, the MCP server, the web app, a service not running, the Qdrant server being down and server errors send a second email when they clear. They also send one when they are first made, so expect about ten "OK" emails after the first deploy.
+- **One problem can send several emails.** When the database refuses connections, for example, the site, the MCP server, server errors and the database alert can all email.
+- **During a deploy** that stops and starts the Qdrant server, search is unavailable for a few minutes, so the site and MCP server alerts may email and then clear.
+- **With a blocking allow list** (`waf_allowed_ip_ranges`), the firewall refuses Route 53's checkers as it refuses everyone else, so there is no check from outside. Every other alert still works.
+- **The Qdrant server's memory and disk.** AWS can't see these from outside the server. Its start-up script installs Amazon's CloudWatch agent, which sends both once a minute. If the readings stop, the memory alert emails with the state `INSUFFICIENT_DATA`. Qdrant Cloud (`qdrant_url`) watches its own servers.
+- **Sending alerts elsewhere too**, for example to a chat channel: subscribe to the topics named `<name>-alerts`, one in the deployment's region and one in us-east-1.
+- **Cost:** about $7 to $10 a month at AWS's US prices in December 2026: two Route 53 health checks over HTTPS ($1.50 to $2.75 each), about 30 CloudWatch alarms ($0.10 each) and three custom metrics. See [Route 53 pricing](https://aws.amazon.com/route53/pricing/) and [CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/).
+
 ### Limiting and watching AI use
 
 **Only the models in `config.json`, only from the deployment.** The containers' task role may call only the Amazon Bedrock models `config.json` offers: the `aws_bedrock` entries of `supported_llms`, `supported_embedding_models` and `supported_rerank_models`. A changed setting or a script running as the role can't call any other model, so it can't run up a bill on a pricier one. To use another Bedrock model, add it to `config.json` and deploy. Every model in `supported_llms` can be chosen per group in Group Settings > LLMs, so the role may call each of them: list only the models you're willing to pay for. A `config.json` with no Bedrock model gives the role no Bedrock permission at all.
@@ -535,7 +573,7 @@ bedrock_alarms = {
 
 | Setting | Default | What it does |
 |---|---|---|
-| `alert_emails` | `[]` | Addresses subscribed to an SNS topic named `<name>-alerts`, made in the deployment's region and in any other region an alarm watches. Each address must confirm AWS's email for each topic within 48 hours, or no alert reaches it: see [Confirming the alert emails](#confirming-the-alert-emails). The same addresses get the database alarms (see [Database size, settings and alerts](#database-size-settings-and-alerts)). |
+| `alert_emails` | `[]` | Addresses subscribed to an SNS topic named `<name>-alerts`, made in the deployment's region and in any other region an alarm watches. Each address must confirm AWS's email for each topic within 48 hours, or no alert reaches it: see [Confirming the alert emails](#confirming-the-alert-emails). The same addresses get every other alert (see [Alerts on AWS](#alerts-on-aws)). |
 | `bedrock_alarms` | `{}` | One CloudWatch alarm per model and level: `input_tokens_per_hour`, `output_tokens_per_hour` and `invocations_per_hour` (requests). Set at least one. `region` is where the model is called, when that isn't the deployment's region; rerank models are offered in only some regions. Needs `alert_emails`. |
 
 - **The key is the `ModelId` CloudWatch records.** A call through an inference profile is recorded under the profile's ID. List the IDs your deployment has used with `aws cloudwatch list-metrics --namespace AWS/Bedrock --region <region>`.
@@ -660,7 +698,7 @@ AWS delivers alerts only to an address that has confirmed it wants them. Terrafo
 
    Without one, use the alarm `<name> database low on memory`, which every deployment with `alert_emails` has.
 
-- **Each region is one more email.** An alarm in another region (`region` in `bedrock_alarms`) gets a topic of its own there, and each address confirms that one too.
+- **Each region is one more email.** An alarm in another region gets a topic of its own there, and each address confirms that one too. The checks on the site from outside use us-east-1, and so does a CloudFront certificate. `region` in `bedrock_alarms` can add others.
 - **Missed the 48 hours?** AWS deletes an unconfirmed subscription; the next deploy subscribes the address again and a new email arrives.
 - **Don't use the unsubscribe link** at the bottom of an alert email. It removes the address (after one more click on the page it opens) until the next deploy subscribes it again, which then needs confirming again. With a group mailbox, anyone in the group can do this.
 
@@ -731,6 +769,15 @@ For a production deployment, keep the state in an S3 bucket instead. The bucket 
 The script applies any changes, rebuilds the web app image, runs the migrations and then replaces the services' tasks.
 
 The first deploy of a release that gives the database its own parameter group needs one database restart afterwards: see [Database size, settings and alerts](#database-size-settings-and-alerts). A database with less than 2 GB of memory needs a bigger `db_instance_class` in `terraform.tfvars`, such as `db.t4g.small`, because the template refuses the smaller ones. The deploy then resizes the database, which takes it offline for a while. Afterwards, check the parameter group as described there, and restart once more if it still shows `pending-reboot`.
+
+#### Upgrading to the release with alerts on the whole site
+
+A deployment with `alert_emails` gets the alerts in [Alerts on AWS](#alerts-on-aws) at its first deploy of this release. Set `health_alerts = false` to leave them out.
+
+- **Confirm a second email.** Outside us-east-1, each address gets a new confirmation email from AWS for the topic in us-east-1. Until it is confirmed, that address isn't told when the site is down.
+- **Qdrant's instance is stopped and started once**, because its start-up script now installs the monitoring agent. Search is unavailable for a few minutes, and the index stays on its disk.
+- **Expect a few emails.** The new health pages exist only once the new `api` and `mcp` copies run, so the site and MCP server alerts may say "down" during this first deploy and clear at the end of it. The alerts that also report recovery send one "OK" email each when they are made.
+- **The role or user that deploys** needs permission to manage Route 53 health checks, EventBridge rules and CloudWatch alarms in us-east-1.
 
 #### Upgrading to the release with Evidence Lab's own Qdrant and embedding images
 

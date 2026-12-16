@@ -240,6 +240,8 @@ curl https://your-instance.example.com/mcp/health
 
 Returns `{"status": "ok", "service": "mcp"}` when the server is running.
 
+To check that the server can also reach the database and search, ask for `/mcp/health/ready`. See [Is the site working?](system-monitoring.md#is-the-site-working).
+
 ## Troubleshooting
 
 ### Connection Refused

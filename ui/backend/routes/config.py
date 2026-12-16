@@ -3,6 +3,7 @@ import os
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 import pipeline.db as pipeline_db
@@ -15,6 +16,7 @@ from pipeline.db import (
 )
 from ui.backend.schemas import LLMConfig, LLMDefaults, ModelComboConfig, ModelConfig
 from ui.backend.services.llm_choice import config_defaults
+from ui.backend.services.readiness import readiness_response
 from ui.backend.utils.app_limits import get_rate_limits, limiter
 from ui.backend.utils.app_state import get_pg_for_source
 
@@ -329,5 +331,15 @@ def get_auth_status():
 
 @router.get("/health")
 def health():
-    """Health check"""
+    """The API is running. It doesn't look at the database or search."""
     return {"status": "healthy"}
+
+
+@router.get("/health/ready")
+@limiter.limit(RATE_LIMIT_DEFAULT)
+async def health_ready(request: Request):
+    """The site can do its job: 200 when the database and search answer, else 503."""
+    status_code, body = await readiness_response()
+    return JSONResponse(
+        status_code=status_code, content=body, headers={"Cache-Control": "no-store"}
+    )
