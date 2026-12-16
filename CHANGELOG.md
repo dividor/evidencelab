@@ -25,7 +25,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Monitoring and sign-in
 
-- `/api/health/ready` and `/mcp/health/ready` say whether a server can open a database connection and reach search: HTTP 200 when it can, 503 when it can't. `/api/health` and `/mcp/health` still only say that the server is running (#863).
+- `/api/health/ready` and `/mcp/health/ready` say whether a server can open a database connection and reach search: HTTP 200 when it can, 503 when it can't. They need no key or sign-in. `/api/health` and `/mcp/health` still only say that the server is running (#863, #864).
 - When a Google or Microsoft sign-in fails because the site itself failed, for example because the database refused the connection, the answer is now a server error that says so. Before, it said that the account already existed (#863).
 
 ### Upgrade Notes

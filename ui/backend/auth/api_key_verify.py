@@ -43,8 +43,16 @@ _EXEMPT_PREFIXES = (
 # lasts. The sign-in screen needs it before anyone is signed in, and a site
 # that requires sign-in builds its web app without a key, so it must not need
 # one. ActiveAuthMiddleware lets it through for the same reason.
+# Load balancers and outside monitors ask for the two health pages without a key.
 _EXEMPT_EXACT = frozenset(
-    ("/health", "/docs", "/redoc", "/openapi.json", "/config/auth-status")
+    (
+        "/health",
+        "/health/ready",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/config/auth-status",
+    )
 )
 # Document thumbnails load as <img> tags, which cannot send the key header.
 _THUMBNAIL_PATH = re.compile(r"^/document/[^/]+/thumbnail$")
