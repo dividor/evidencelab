@@ -42,6 +42,7 @@ import { SearchBox } from './components/SearchBox';
 import { PdfPreviewOverlay } from './components/app/PdfPreviewOverlay';
 import { SearchTabContent } from './components/app/SearchTabContent';
 import { HeatmapTabContent } from './components/app/HeatmapTabContent';
+import type { HeatmapSettings } from './components/app/heatmapMenus';
 import { TabContent } from './components/app/TabContent';
 import { DocsSection, notifyDocsLocation } from './utils/docsLocation';
 import { CookieConsent } from './components/CookieConsent';
@@ -109,6 +110,7 @@ export interface DataSourceConfigItem {
   metadata_panel_fields?: FilterFields;
   example_queries?: string[];
   pipeline?: any; // Add pipeline to access taxonomies
+  heatmap?: HeatmapSettings;
   total_documents?: number;
 }
 
@@ -3014,6 +3016,7 @@ function App() {
       semanticHighlightModelConfig={semanticHighlightModelConfig}
       selectedModelCombo={resolvedModelCombo}
       dataSource={dataSource}
+      heatmapSettings={currentDataSourceConfig?.heatmap}
       selectedDoc={selectedDoc}
       onResultClick={handleResultClick}
       onOpenMetadata={handleOpenSearchMetadata}

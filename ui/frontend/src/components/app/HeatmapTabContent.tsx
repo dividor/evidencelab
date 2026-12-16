@@ -29,6 +29,15 @@ import StarRating from '../ratings/StarRating';
 import RatingModal from '../ratings/RatingModal';
 import { generateUUID } from '../../utils/uuid';
 import { cellModalRowHeading, resolveResultUrl } from './heatmapHelpers';
+import {
+  availableDimension,
+  buildHeatmapMenus,
+  filterFieldNames,
+  latestYears,
+  menuWithCurrent,
+  openingView,
+  type HeatmapSettings,
+} from './heatmapMenus';
 import { canRate } from '../../utils/ratingAccess';
 import { escapeFilterValue, joinFilterValues, splitFilterValues } from '../../utils/filterValues';
 import { requestTranslation, translationErrorMessage } from '../../utils/translation';
@@ -111,6 +120,8 @@ interface HeatmapTabContentProps {
   onFieldBoostFieldsChange: (fields: Record<string, number>) => void;
   selectedModelCombo: string | null;
   dataSource: string;
+  /** The data source's `heatmap` block in config.json, if it has one. */
+  heatmapSettings?: HeatmapSettings;
   selectedDoc: SearchResult | null;
   onResultClick: (result: SearchResult) => void;
   onOpenMetadata: (result: SearchResult) => void;
@@ -1267,6 +1278,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
   onFieldBoostFieldsChange,
   selectedModelCombo,
   dataSource,
+  heatmapSettings,
   selectedDoc,
   onResultClick,
   onOpenMetadata,
@@ -1314,6 +1326,8 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
   const cutoffQueryKeyRef = useRef<string | null>(null);
   const heatmapUrlInitRef = useRef(false);
   const heatmapUrlHadYearFilterRef = useRef(false);
+  // The data source the current view was opened for, and its settings.
+  const openedWithRef = useRef<{ dataSource: string; settings?: HeatmapSettings } | null>(null);
   const heatmapAutoRunRef = useRef(false);
 
   // --- Heatmap rating & activity logging ---
@@ -1325,60 +1339,22 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
   // Heatmap filters are now completely isolated from global filters
   // No syncing needed
 
-  const MAX_HEATMAP_COLUMN_VALUES = 20;
-
-  const columnOptions = useMemo(() => {
-    if (!facets?.filter_fields) return [];
-    return Object.entries(facets.filter_fields)
-      .filter(([value]) => {
-        if (value === 'title') return false;
-        if (value === 'published_year') return true;
-        const values = facets.facets?.[value];
-        return !values || values.length <= MAX_HEATMAP_COLUMN_VALUES;
-      })
-      .map(([value, label]) => ({
-        value,
-        label,
-      }));
-  }, [facets]);
+  const menus = useMemo(() => buildHeatmapMenus(facets, heatmapSettings), [facets, heatmapSettings]);
+  const columnOptions = useMemo(
+    () => menuWithCurrent(menus.columnMenu, menus.columnFields, columnDimension),
+    [columnDimension, menus]
+  );
+  const rowOptions = useMemo(
+    () => menuWithCurrent(menus.rowMenu, menus.rowFields, rowDimension),
+    [menus, rowDimension]
+  );
 
   useEffect(() => {
-    if (columnOptions.length === 0) {
-      return;
-    }
-    const hasSelected = columnOptions.some((option) => option.value === columnDimension);
-    if (!hasSelected) {
-      setColumnDimension(columnOptions[0].value);
-    }
-  }, [columnDimension, columnOptions]);
-
-  const rowOptions = useMemo(() => {
-    if (!facets?.filter_fields) {
-      return [
-        { value: 'queries', label: 'Search query' },
-        { value: 'title', label: 'Report Title' }
-      ];
-    }
-    const facetEntries = Object.entries(facets.filter_fields).filter(([value]) => value !== 'title');
-    return [
-      { value: 'queries', label: 'Search query' },
-      { value: 'title', label: 'Report Title' },
-      ...facetEntries.map(([value, label]) => ({
-        value,
-        label,
-      })),
-    ];
-  }, [facets]);
-
-  useEffect(() => {
-    if (rowOptions.length === 0) {
-      return;
-    }
-    const hasSelected = rowOptions.some((option) => option.value === rowDimension);
-    if (!hasSelected) {
-      setRowDimension('document_type');
-    }
-  }, [rowDimension, rowOptions]);
+    if (!facets) return;
+    setColumnDimension((current) =>
+      availableDimension(current, menus.defaultColumn, menus.columnFields));
+    setRowDimension((current) => availableDimension(current, menus.defaultRow, menus.rowFields));
+  }, [facets, menus]);
 
   const columnValues = useMemo(() => {
     if (!facets?.facets || !columnDimension) return [];
@@ -1747,6 +1723,8 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
     onClearFilters();
   }, [onClearFilters]);
 
+  const filterFieldKeys = filterFieldNames(facets);
+
   const updateHeatmapURL = useCallback(
     (options?: { run?: boolean }) => {
       const url = new URL(window.location.href);
@@ -1768,6 +1746,8 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
         params.set(HEATMAP_URL_KEYS.query, gridQuery.trim());
       }
 
+      // Start from no filters, so one that was cleared leaves the address too.
+      filterFieldKeys.split(' ').forEach((field) => params.delete(field));
       for (const [field, values] of Object.entries(heatmapSelectedFilters)) {
         if (values && values.length > 0) {
           params.set(field, joinFilterValues(values));
@@ -1785,7 +1765,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
       url.search = params.toString();
       window.history.replaceState(null, '', url.toString());
     },
-    [columnDimension, heatmapSelectedFilters, gridQuery, heatmapMetric, rowDimension, rowQueries, similarityCutoff]
+    [columnDimension, filterFieldKeys, heatmapSelectedFilters, gridQuery, heatmapMetric, rowDimension, rowQueries, similarityCutoff]
   );
 
 
@@ -1805,6 +1785,12 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
     }
   };
 
+  /** The filters the Heatmapper opens with: its data source's latest years, if set. */
+  const openingFilters = (): Record<string, string[]> => {
+    const years = latestYears(facets?.facets?.published_year, heatmapSettings?.default_latest_years);
+    return years.length > 0 ? { published_year: years } : {};
+  };
+
   const applyHeatmapUrlParams = (params: URLSearchParams) => {
     const urlRow = params.get(HEATMAP_URL_KEYS.row);
     const urlColumn = params.get(HEATMAP_URL_KEYS.column);
@@ -1812,11 +1798,12 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
     const urlQuery = params.get(HEATMAP_URL_KEYS.query);
     const urlRowQueries = params.getAll(HEATMAP_URL_KEYS.rowQuery);
 
-    if (urlRow && rowOptions.some((option) => option.value === urlRow)) {
-      setRowDimension(urlRow);
-    }
-    if (urlColumn && columnOptions.some((option) => option.value === urlColumn)) {
-      setColumnDimension(urlColumn);
+    const opening = openingView(menus, urlRow, urlColumn);
+    setRowDimension(opening.row);
+    setColumnDimension(opening.column);
+    // A link opens as it was shared; only a plain visit starts on the latest years.
+    if (!opening.isLink) {
+      setHeatmapSelectedFilters((prev) => ({ ...prev, ...openingFilters() }));
     }
     const urlMetric = params.get(HEATMAP_URL_KEYS.metric);
     if (urlMetric === 'documents' || urlMetric === 'chunks') {
@@ -1829,7 +1816,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
       // the auto-run does not replace it.
       cutoffPinnedRef.current = true;
       cutoffQueryKeyRef.current = buildCutoffQueryKey(
-        urlRow && rowOptions.some((option) => option.value === urlRow) ? urlRow : rowDimension,
+        opening.row,
         urlRowQueries.length > 0 ? urlRowQueries : rowQueries,
         urlQuery ?? gridQuery
       );
@@ -1844,6 +1831,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
 
     heatmapAutoRunRef.current = params.get(HEATMAP_URL_KEYS.run) === 'true';
     heatmapUrlInitRef.current = true;
+    openedWithRef.current = { dataSource, settings: heatmapSettings };
   };
 
   useEffect(() => {
@@ -1862,14 +1850,28 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
 
     applyHeatmapUrlParams(params);
   }, [
-    columnOptions,
     dataSource,
     facets,
     facetsDataSource,
     loadingConfig,
-    rowOptions,
+    menus,
     selectedDomain,
   ]);
+
+  // Another data source has been picked: open on its own view, and drop the
+  // years the last one opened on. Without settings on either, the view stays.
+  useEffect(() => {
+    const opened = openedWithRef.current;
+    if (!opened || !facets || opened.dataSource === dataSource || facetsDataSource !== dataSource) {
+      return;
+    }
+    openedWithRef.current = { dataSource, settings: heatmapSettings };
+    if (heatmapSettings || opened.settings) {
+      setRowDimension(menus.defaultRow);
+      setColumnDimension(menus.defaultColumn);
+      setHeatmapSelectedFilters(openingFilters());
+    }
+  }, [dataSource, facets, facetsDataSource, heatmapSettings, menus]);
 
   // Apply default year filter for UNEG data source (years after 2020)
   // Skip if URL already specified published_year values
@@ -3017,9 +3019,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
                     value={rowDimension}
                     onChange={(event) => setRowDimension(event.target.value)}
                   >
-                    <option value="queries">Search query</option>
-                    <option value="title">Report Title</option>
-                    <GroupedSelectOptions options={rowOptions.filter((o) => o.value !== 'queries' && o.value !== 'title')} />
+                    <GroupedSelectOptions options={rowOptions} />
                   </select>
                 </div>
 
@@ -3085,6 +3085,7 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
               )}
             </div>
 
+            {menus.problem && <div className="heatmap-error" role="alert">{menus.problem}</div>}
             {gridError && <div className="heatmap-error">{gridError}</div>}
 
             <HeatmapGridContent

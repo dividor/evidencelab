@@ -12,6 +12,11 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - Reading footnote numbers during document processing no longer slows down sharply on text that starts with many `[^`. A crafted document could stall a pipeline worker for minutes (#842).
 - zizmor checks the GitHub workflows on every pull request, release and daily scan, and any finding fails the build. To pass it, no checkout keeps the GitHub token, nothing is cached between runs, every permission is documented, and only jobs in the `ENV1` environment read secrets. Dependabot waits 7 days after a release before it proposes a version update; security updates are not delayed (#842).
 
+### Heatmapper
+
+- A data source can set the Heatmapper's menus and opening view in `config.json`: which fields are in the Rows and Columns menus and in what order, the rows and columns it opens on, and how many of the latest years it starts with. The filter panels keep their own order. A field listed for columns appears even when it has more than 20 values (#861).
+- **Clear filters** in the Heatmapper now also takes the filters out of the page address. Before, reloading the page brought them back (#861).
+
 ### AWS deployment
 
 - `restore-data.sh restore` and `load-dump` drop the database they replace once the new one is in. They used to keep it, renamed `evidencelab_before_<time>`, which took space on the database server and was never used again. Back the deployment up first if you may need the old data (#857).
