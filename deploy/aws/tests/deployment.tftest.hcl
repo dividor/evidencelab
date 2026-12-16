@@ -751,8 +751,8 @@ run "alert_emails_are_subscribed_to_a_topic_in_the_deployment_region" {
 
 # --- Health alerts -----------------------------------------------------------
 
-# A sign-in outage lasted two days with no email: the database refused new
-# connections while the containers ran and the pages opened.
+# Every part is watched on its own, because the containers can run and the pages
+# can open while the database refuses new connections and nobody can sign in.
 run "health_alerts_watch_every_part_of_a_running_site" {
   command = plan
 

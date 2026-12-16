@@ -6,8 +6,7 @@ API and on the MCP server, uses this module to try what every request needs.
 The database check opens a new connection each time instead of borrowing one
 from a pool. A pool hides the failure that matters most: after the database
 password changes, the connections already open keep working while every new one
-is refused. In December 2026 that broke sign-in on a production deployment for
-two days while ``/health`` said "healthy".
+is refused. Nobody can sign in then, yet ``/health`` still says "healthy".
 """
 
 import asyncio
