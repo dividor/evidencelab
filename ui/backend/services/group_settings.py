@@ -6,6 +6,10 @@ settings they get are merged here; both the ``/users/me/effective-settings``
 route and the API features that apply a group setting server-side (the
 brief Fact Checker's highlighted verdicts) read them through this module,
 so every consumer gets the same answer.
+
+When several groups set the same thing, a named group wins over the default
+group, and between named groups the first by name wins. :func:`user_groups`
+returns the groups in that order.
 """
 
 import uuid
@@ -33,10 +37,11 @@ def personal_impact_enabled(settings: dict) -> bool:
 def merge_tabs(tab_configs: Sequence[dict]) -> dict:
     """Union per-group tab visibility/labels.
 
-    ``tab_configs`` is each group's ``search_settings['tabs']`` dict, ordered by
-    group name ASC. A tab is **enabled if any group enables it**; its label comes
-    from the first (lowest-priority-first) enabling group that sets a non-empty
-    label, else ``None`` (the frontend then uses its default label).
+    ``tab_configs`` is each group's ``search_settings['tabs']`` dict, in the
+    order :func:`user_groups` returns the groups: named groups by name, then the
+    default group. A tab is **enabled if any group enables it**; its label comes
+    from the first enabling group that sets a non-empty label, else ``None``
+    (the frontend then uses its default label).
     """
     result: dict = {}
     for tab in TAB_KEYS:
@@ -63,10 +68,11 @@ def _merge_assistant_default_mode(merged: dict, settings: dict) -> None:
 
 
 def merge_group_settings(groups: Sequence) -> dict:
-    """Merge search_settings from multiple groups (first non-null per key wins).
+    """Merge search_settings from multiple groups (the first group to set a key wins).
 
-    Groups are expected to be ordered by name ASC so that the "Default" group
-    has lowest priority (comes first alphabetically for most custom group names).
+    ``groups`` must be in the order :func:`user_groups` returns them, named
+    groups by name and then the default group, so the default group supplies a
+    setting only when no named group sets it.
 
     The ``tabs`` key is special-cased: instead of first-non-null, it is unioned
     across groups (see :func:`merge_tabs`) so a feature tab shows if *any* group
@@ -97,12 +103,13 @@ def merge_group_settings(groups: Sequence) -> dict:
 
 
 async def user_groups(session: AsyncSession, user_id: uuid.UUID) -> Sequence[UserGroup]:
-    """The groups a user belongs to, by name, so "Default" ranks lowest."""
+    """The groups a user belongs to, highest priority first: named groups by
+    name, then the default group, whatever it is called."""
     stmt = (
         select(UserGroup)
         .join(UserGroupMember, UserGroupMember.group_id == UserGroup.id)
         .where(UserGroupMember.user_id == user_id)
-        .order_by(UserGroup.name)
+        .order_by(UserGroup.is_default, UserGroup.name)
     )
     return (await session.execute(stmt)).scalars().all()
 

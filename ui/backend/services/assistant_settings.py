@@ -165,7 +165,10 @@ def validate_assistant_settings(settings: dict) -> None:
 
 
 def assistant_settings_for_groups(groups: Sequence) -> AssistantSettings:
-    """Take the first configured value for each Assistant setting by group name."""
+    """Take each Assistant setting from the first group that sets it.
+
+    ``groups`` is in ``user_groups`` order, so the default group comes last.
+    """
     values: dict = {}
     prompt_slots = {
         "planningPrompt": "planningInstructions",

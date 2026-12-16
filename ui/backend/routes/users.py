@@ -279,8 +279,8 @@ async def get_effective_settings(
 ):
     """Return merged search settings from all of the current user's groups.
 
-    Settings are merged across groups — first non-null value per key wins,
-    ordered by group name ASC (so "Default" group is lowest priority).
+    When several groups set the same key, the first named group by name wins.
+    The default group supplies a key only when no named group sets it.
     Returns the overridden keys and whether personal impact is available.
     """
     settings = await user_effective_settings(session, user.id)

@@ -279,6 +279,17 @@ You can refresh or bookmark an Admin page. In **Group Settings**, the address in
 
 Select a group using the buttons at the top. The settings are grouped into tabs (Search Settings, Content Settings, Search AI Summary, Assistant, Brief, Document Summaries, LLMs, Features & Tabs, Appearance); **Save Settings** saves the changes on every tab at once.
 
+#### When someone belongs to several groups
+
+New users join the default group, so most people you add to another group are in both. When two of a person's groups set the same setting, Evidence Lab picks one of them in this order:
+
+1. The person's named groups (every group except the default one), in alphabetical order. The first one that sets the setting decides it.
+2. The default group, marked **(Default)** in the list of groups. Its setting is used only when none of the person's named groups sets it.
+
+For example, someone is in Default, Analysts and Research. If Default and Research both set a document summary prompt, they get the prompt from Research. If Analysts sets one too, they get the prompt from Analysts. If only Default turns **Rerank** off, it is off for them.
+
+Each setting is decided separately, so one person can get some settings from one group and some from another. Feature tabs are the exception: a tab shows when any of the person's groups turns it on. The order above then decides only which group's label the tab has, among the groups that turn it on and give it a label.
+
 #### Search Settings
 
 | Setting | Description | Default |
@@ -353,7 +364,7 @@ Use **Section prompt** to guide the writing of researched Brief sections. The se
 
 **Writing rules** lists the rules the Brief writer follows when it researches a section, each with a switch. Above the list, six steps explain how a section is written: search, pick sentences, write (the writer is the model chosen for Brief on the LLMs tab), check, review, and fit to length. The rules are grouped in the same order. Every rule is on until an administrator switches it off for the group. The line at the top says how many are on. **Activate all** and **Deactivate all** switch every rule at once, and **Save Settings** saves them.
 
-A rule whose description says it runs only while another rule is on has no effect while that other rule is off. The automatic citation check is rule 9; it is the same setting as before. For a member of several groups, each rule comes from the first group that set it, in the same order as the other Brief settings.
+A rule whose description says it runs only while another rule is on has no effect while that other rule is off. The automatic citation check is rule 9; it is the same setting as before. For a member of several groups, each rule is decided separately: the first of their named groups, in alphabetical order, that sets the rule decides it, and the default group decides it only when none of them does. See [When someone belongs to several groups](#when-someone-belongs-to-several-groups).
 
 Switching off a rule that checks sources (rules 3, 5 and 9 especially) can let sentences into a brief that cite no source, or that their source does not support. Switching off rule 19 brings back a fault: models that number their headings ("### 1. Coverage") can get empty sections.
 
@@ -414,7 +425,7 @@ Choose the models used by members of the group. Each list offers the models in `
 | **Automatic citation check** | Verifies cited passages while the Assistant or Brief writes. | Uses the run’s evaluation judge. Selecting a checker here overrides that choice. |
 
 - **A choice here overrides `config.json`**, including the model combo a member picks. Members can't change it.
-- **A member of several groups** gets the choice of the first of their groups, by name, that makes one. This is the same rule as every other group setting.
+- **A member of several groups** gets the choice of the first of their named groups, in alphabetical order, that makes one. The default group's choice is used only when none of them makes one. See [When someone belongs to several groups](#when-someone-belongs-to-several-groups).
 - **Evaluation runs** use the judge of the group they run as. A run that isn't run as a group uses the judge chosen by the groups of the administrator who clicked **Run**. A model a group chooses for the search AI summary is also the summary model of runs made as that group.
 - **A model marked "ignores Response variability"** refuses a temperature, so it is called without one (`"supports_temperature": false` in `config.json`, see [Pipeline Configuration](pipeline-configuration.md#llm-models-supported_llms)).
 - **If `config.json` stops offering a chosen model**, the tab shows the choice in red, and that job's requests from the group fail with a message naming the group and the model until you choose another. A group can only save models that `config.json` lists.
@@ -427,7 +438,7 @@ With a [daily AI limit](system-monitoring.md#daily-ai-limit) set, every model a 
 
 To control access to the [personal environmental impact summary](../using-evidence-lab/using-evidence-lab.md#your-environmental-impact), select a group and open **Features & Tabs**. Set **Personal environmental impact** to **On** or **Off**, then click **Save Settings**. **Use system default (On)** clears the group's explicit choice.
 
-If someone belongs to several groups, the first group in alphabetical order with an explicit choice decides whether they have access. If none of their groups makes a choice, they have access by default. Turning the summary off for a user hides the menu item and blocks their access to the summary. Evidence Lab continues recording estimates for the admin LLM Usage report.
+If someone belongs to several groups, the first of their named groups, in alphabetical order, that is set to **On** or **Off** decides whether they have access. The default group decides only when none of them is set. If none of their groups makes a choice, they have access by default. See [When someone belongs to several groups](#when-someone-belongs-to-several-groups). Turning the summary off for a user hides the menu item and blocks their access to the summary. Evidence Lab continues recording estimates for the admin LLM Usage report.
 
 ### User Self-Service
 
