@@ -7,14 +7,14 @@
 # running task opens is refused until the task is replaced. In December 2026
 # that broke sign-in on a production deployment for two days.
 #
-# So the password changes only every db_password_rotation_days (default 90),
-# and when it has changed, the api and mcp services are restarted: an
-# EventBridge rule on Secrets Manager's RotationSucceeded event for this secret
-# starts a state machine that forces a new deployment of each. ECS starts the
-# new task before stopping the old one, so the site stays up; connections
-# opened between the change and the new task (a few minutes) can fail. Pipeline
-# and migrate tasks are started per run and read the password then; a pipeline
-# run that spans a change fails and is run again.
+# So the password changes only on db_credentials_rotation_schedule (by default the
+# first Saturday of each quarter), and when it has changed, the api and mcp
+# services are restarted: an EventBridge rule on Secrets Manager's "Secret
+# Label Updated" event for this secret starts a state machine that forces a new
+# deployment of each. ECS starts the new task before stopping the old one, so
+# the site stays up; connections opened between the change and the new task (a
+# few minutes) can fail. Pipeline and migrate tasks are started per run and read
+# the password then; a pipeline run that spans a change fails and is run again.
 #
 # A restart that fails emails alert_emails (alerts.tf), when set.
 
@@ -55,26 +55,28 @@ locals {
     }
   }
 
-  # Secrets Manager's own event once RDS has changed this secret's password.
+  # Secrets Manager's own event when this secret has a new current password.
+  # Unlike RotationSucceeded, which reaches EventBridge through CloudTrail, it
+  # needs no CloudTrail trail in the account.
   db_password_changed_pattern = {
     source      = ["aws.secretsmanager"]
-    detail-type = ["AWS Service Event via CloudTrail"]
-    detail = {
-      eventSource         = ["secretsmanager.amazonaws.com"]
-      eventName           = ["RotationSucceeded"]
-      additionalEventData = { SecretId = [aws_db_instance.main.master_user_secret[0].secret_arn] }
-    }
+    detail-type = ["Secret Label Updated"]
+    resources   = [aws_db_instance.main.master_user_secret[0].secret_arn]
+    detail      = { labelUpdated = ["AWSCURRENT"] }
   }
 }
 
-# rotate_immediately = false only sets the schedule: applying this never
-# changes the password itself.
+# rotate_immediately = false only sets the schedule: applying this doesn't
+# change the password. The schedule is a cron expression because, with a number
+# of days, AWS may still make the change that the old schedule had booked. RDS
+# changes the password at some point in the hour that starts at the set time.
 resource "aws_secretsmanager_secret_rotation" "db_password" {
   secret_id          = aws_db_instance.main.master_user_secret[0].secret_arn
   rotate_immediately = false
 
   rotation_rules {
-    automatically_after_days = var.db_password_rotation_days
+    schedule_expression = var.db_credentials_rotation_schedule
+    duration            = "1h"
   }
 }
 

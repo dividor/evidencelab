@@ -327,14 +327,15 @@ variable "db_backup_retention_days" {
   default     = 7
 }
 
-variable "db_password_rotation_days" {
-  description = "Days between changes of the database password, which RDS makes and keeps in Secrets Manager. The api and mcp services restart after each change (db_password_rotation.tf). RDS's own default is 7."
-  type        = number
-  default     = 90
+variable "db_credentials_rotation_schedule" {
+  description = "When RDS changes the database password, which it makes and keeps in Secrets Manager, as a Secrets Manager cron expression in UTC. The change happens within the hour that starts then, and the api and mcp services restart after it (db_password_rotation.tf). The default is the first Saturday of January, April, July and October at 01:00. RDS's own default is every 7 days."
+  type        = string
+  default     = "cron(0 1 ? 1/3 SAT#1 *)"
+  nullable    = false
 
   validation {
-    condition     = var.db_password_rotation_days >= 1 && var.db_password_rotation_days <= 1000 && floor(var.db_password_rotation_days) == var.db_password_rotation_days
-    error_message = "db_password_rotation_days must be a whole number of days from 1 to 1000, the range Secrets Manager accepts."
+    condition     = can(regex("^cron\\(0 \\S+ \\S+ \\S+ \\S+ \\*\\)$", var.db_credentials_rotation_schedule))
+    error_message = "db_credentials_rotation_schedule must be a Secrets Manager cron expression that starts on the hour and has * for the year, for example cron(0 1 ? 1/3 SAT#1 *)."
   }
 }
 

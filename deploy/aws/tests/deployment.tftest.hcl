@@ -131,6 +131,9 @@ variables {
   db_engine_version       = "17"
   restore_task            = { cpu = 1024, memory = 4096 }
 
+  # null takes the default: the first Saturday of each quarter.
+  db_credentials_rotation_schedule = null
+
   # null takes the defaults: no alerts, the Bedrock call log on for a year.
   alert_emails                    = null
   bedrock_alarms                  = null
@@ -341,12 +344,16 @@ run "provider_key_names_reach_the_containers_as_secrets" {
   }
 }
 
-run "the_database_password_changes_every_90_days_without_rotating_on_apply" {
+run "the_database_password_changes_on_a_saturday_each_quarter_without_rotating_on_apply" {
   command = plan
 
   assert {
-    condition     = aws_secretsmanager_secret_rotation.db_password.rotation_rules[0].automatically_after_days == 90
-    error_message = "RDS's own default changes the password every 7 days; the deployment's default is 90."
+    condition     = aws_secretsmanager_secret_rotation.db_password.rotation_rules[0].schedule_expression == "cron(0 1 ? 1/3 SAT#1 *)"
+    error_message = "RDS's own default changes the password every 7 days; the deployment's default is the first Saturday of each quarter."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.db_password.rotation_rules[0].duration == "1h"
+    error_message = "The password should change within an hour of the set time, not at any point that day."
   }
   assert {
     condition     = aws_secretsmanager_secret_rotation.db_password.rotate_immediately == false
@@ -363,10 +370,11 @@ run "a_database_password_change_restarts_the_api_and_mcp" {
 
   assert {
     condition = (
-      local.db_password_changed_pattern.detail.eventName == ["RotationSucceeded"] &&
-      local.db_password_changed_pattern.source == ["aws.secretsmanager"]
+      local.db_password_changed_pattern.source == ["aws.secretsmanager"] &&
+      local.db_password_changed_pattern.detail-type == ["Secret Label Updated"] &&
+      local.db_password_changed_pattern.detail.labelUpdated == ["AWSCURRENT"]
     )
-    error_message = "The restart should start when Secrets Manager reports the password changed."
+    error_message = "The restart should start on Secrets Manager's own event for a new current password, which needs no CloudTrail trail."
   }
   assert {
     condition = alltrue([
@@ -402,14 +410,37 @@ run "without_alert_emails_there_is_no_restart_alarm" {
   }
 }
 
-run "db_password_rotation_days_outside_what_secrets_manager_accepts_is_refused" {
+run "db_credentials_rotation_schedule_is_a_setting" {
   command = plan
 
   variables {
-    db_password_rotation_days = 0
+    db_credentials_rotation_schedule = "cron(0 18 ? * SUN *)"
   }
 
-  expect_failures = [var.db_password_rotation_days]
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.db_password.rotation_rules[0].schedule_expression == "cron(0 18 ? * SUN *)"
+    error_message = "db_credentials_rotation_schedule should set when the password changes."
+  }
+}
+
+run "a_db_credentials_rotation_schedule_that_is_not_cron_is_refused" {
+  command = plan
+
+  variables {
+    db_credentials_rotation_schedule = "rate(90 days)"
+  }
+
+  expect_failures = [var.db_credentials_rotation_schedule]
+}
+
+run "a_db_credentials_rotation_schedule_off_the_hour_is_refused" {
+  command = plan
+
+  variables {
+    db_credentials_rotation_schedule = "cron(30 1 ? * SAT *)"
+  }
+
+  expect_failures = [var.db_credentials_rotation_schedule]
 }
 
 run "anonymous_access_is_off_unless_asked_for" {
