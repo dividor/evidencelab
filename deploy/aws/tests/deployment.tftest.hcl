@@ -131,6 +131,9 @@ variables {
   db_engine_version       = "17"
   restore_task            = { cpu = 1024, memory = 4096 }
 
+  # null takes the default: the first Saturday of each quarter.
+  db_credentials_rotation_schedule = null
+
   # null takes the defaults: no alerts, the Bedrock call log on for a year.
   alert_emails                    = null
   bedrock_alarms                  = null
@@ -339,6 +342,105 @@ run "provider_key_names_reach_the_containers_as_secrets" {
     condition     = !contains(keys(local.app_environment), "AZURE_FOUNDRY_KEY")
     error_message = "Provider keys must not be plain container settings."
   }
+}
+
+run "the_database_password_changes_on_a_saturday_each_quarter_without_rotating_on_apply" {
+  command = plan
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.db_password.rotation_rules[0].schedule_expression == "cron(0 1 ? 1/3 SAT#1 *)"
+    error_message = "RDS's own default changes the password every 7 days; the deployment's default is the first Saturday of each quarter."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.db_password.rotation_rules[0].duration == "1h"
+    error_message = "The password should change within an hour of the set time, not at any point that day."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.db_password.rotate_immediately == false
+    error_message = "Setting the schedule must not change the password at once, under running tasks."
+  }
+}
+
+run "a_database_password_change_restarts_the_api_and_mcp" {
+  command = plan
+
+  variables {
+    alert_emails = ["ops@example.org"]
+  }
+
+  assert {
+    condition = (
+      local.db_password_changed_pattern.source == ["aws.secretsmanager"] &&
+      local.db_password_changed_pattern.detail-type == ["Secret Label Updated"] &&
+      local.db_password_changed_pattern.detail.labelUpdated == ["AWSCURRENT"]
+    )
+    error_message = "The restart should start on Secrets Manager's own event for a new current password, which needs no CloudTrail trail."
+  }
+  assert {
+    condition = alltrue([
+      for b in local.db_password_restart_definition.States.Restart.Branches :
+      b.States[b.StartAt].Resource == "arn:aws:states:::aws-sdk:ecs:updateService" &&
+      b.States[b.StartAt].Parameters.ForceNewDeployment == true
+    ])
+    error_message = "Each branch should force a new deployment of its service."
+  }
+  assert {
+    condition = join(",", sort([
+      for b in local.db_password_restart_definition.States.Restart.Branches :
+      b.States[b.StartAt].Parameters.Service
+    ])) == "api,mcp"
+    error_message = "The api and mcp services hold the password from their start and must both restart."
+  }
+  assert {
+    condition     = aws_cloudwatch_event_target.db_password_changed.role_arn == aws_iam_role.db_password_changed.arn
+    error_message = "EventBridge needs its own role to start the restart."
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.db_password_restart_failed) == 1
+    error_message = "A failed restart should email alert_emails: until it runs, new connections are refused."
+  }
+}
+
+run "without_alert_emails_there_is_no_restart_alarm" {
+  command = plan
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.db_password_restart_failed) == 0
+    error_message = "With no one to email there should be no alarm."
+  }
+}
+
+run "db_credentials_rotation_schedule_is_a_setting" {
+  command = plan
+
+  variables {
+    db_credentials_rotation_schedule = "cron(0 18 ? * SUN *)"
+  }
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.db_password.rotation_rules[0].schedule_expression == "cron(0 18 ? * SUN *)"
+    error_message = "db_credentials_rotation_schedule should set when the password changes."
+  }
+}
+
+run "a_db_credentials_rotation_schedule_that_is_not_cron_is_refused" {
+  command = plan
+
+  variables {
+    db_credentials_rotation_schedule = "rate(90 days)"
+  }
+
+  expect_failures = [var.db_credentials_rotation_schedule]
+}
+
+run "a_db_credentials_rotation_schedule_off_the_hour_is_refused" {
+  command = plan
+
+  variables {
+    db_credentials_rotation_schedule = "cron(30 1 ? * SAT *)"
+  }
+
+  expect_failures = [var.db_credentials_rotation_schedule]
 }
 
 run "anonymous_access_is_off_unless_asked_for" {

@@ -19,10 +19,12 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### AWS deployment
 
+- RDS changes the database password on the first Saturday of each quarter instead of every 7 days (`db_credentials_rotation_schedule`), and the `api` and `mcp` services restart by themselves after each change, with an email to `alert_emails` if that fails. The containers receive the password when they start, so each change used to refuse every new database connection until someone restarted them; on a production deployment that broke sign-in for two days. Setting the schedule doesn't change the password (#862).
 - `restore-data.sh restore` and `load-dump` drop the database they replace once the new one is in. They used to keep it, renamed `evidencelab_before_<time>`, which took space on the database server and was never used again. Back the deployment up first if you may need the old data (#857).
 
 ### Upgrade Notes
 
+- **AWS deployments:** the database password now changes on the first Saturday of January, April, July and October, between 01:00 and 02:00 UTC, and the `api` and `mcp` services restart automatically after each change. Set `db_credentials_rotation_schedule` for another time. Applying the update sets the schedule only, without changing the password.
 - **AWS deployments:** a restore or load no longer keeps the database it replaces. Databases named `evidencelab_before_<time>` that earlier restores left behind stay until you drop them.
 - **Repository maintainers:** move the repository secrets the CI jobs read (`API_SECRET_KEY`, `AUTH_SECRET_KEY`, `KEY_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `AZURE_FOUNDRY_KEY`, `HUGGINGFACE_API_KEY`, `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`) into the `ENV1` environment, then delete the repository-level copies. Until then the jobs still read them, but any job can.
 

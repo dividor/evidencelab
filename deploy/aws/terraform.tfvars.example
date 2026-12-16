@@ -88,6 +88,10 @@ provider_secret_names = []
 # backup_retention_days = 35
 # backups_enabled       = false
 
+# When RDS changes the database password (UTC). The api and mcp services restart
+# after each change. The default is the first Saturday of each quarter:
+# db_credentials_rotation_schedule = "cron(0 1 ? 1/3 SAT#1 *)"
+
 # PostgreSQL major version for a new database (an existing one keeps its own):
 # db_engine_version = "17"
 

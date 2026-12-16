@@ -327,6 +327,18 @@ variable "db_backup_retention_days" {
   default     = 7
 }
 
+variable "db_credentials_rotation_schedule" {
+  description = "When RDS changes the database password, which it makes and keeps in Secrets Manager, as a Secrets Manager cron expression in UTC. The change happens within the hour that starts then, and the api and mcp services restart after it (db_password_rotation.tf). The default is the first Saturday of January, April, July and October at 01:00. RDS's own default is every 7 days."
+  type        = string
+  default     = "cron(0 1 ? 1/3 SAT#1 *)"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^cron\\(0 \\S+ \\S+ \\S+ \\S+ \\*\\)$", var.db_credentials_rotation_schedule))
+    error_message = "db_credentials_rotation_schedule must be a Secrets Manager cron expression that starts on the hour and has * for the year, for example cron(0 1 ? 1/3 SAT#1 *)."
+  }
+}
+
 variable "backups_enabled" {
   description = "Scheduled AWS Backup backups of Postgres, the EFS documents and Qdrant's instance (backup.tf). False turns them off."
   type        = bool
