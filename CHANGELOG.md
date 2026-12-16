@@ -6,6 +6,10 @@ All notable changes to Evidence Lab will be documented in this file.
 
 Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
 
+### Admin
+
+- When someone belongs to the default group and to a named group, and both set the same Group Setting, they now get the named group's setting. Before, the first group by name won, so a group called Default beat every group whose name sorts after it. This changes what existing members get: see the Upgrade Notes. The Search AI Summary prompt and the models chosen on the LLMs tab already worked this way (#860).
+
 ### Security
 
 - CodeQL, GitHub's code analysis, checks the Python code, the JavaScript and TypeScript code and the GitHub workflows on every pull request, every release and every day. A high or critical finding fails the build (#842).
@@ -18,6 +22,9 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Upgrade Notes
 
+**Breaking changes: check these before you upgrade.**
+
+- **People in the default group and another group can get different settings after this upgrade, with no change in Group Settings.** It affects settings that the default group and a named group both set, where the named group's name sorts after the default group's. Those people had the default group's setting and now get the named group's. It covers search and content settings, the Assistant, Brief, document summary defaults, the greeting message, tab labels and access to the personal environmental impact summary. Before you upgrade, open Admin → Group Settings and compare the default group with each named group. Where members should keep the default group's setting, clear that setting in the named group (#860).
 - **AWS deployments:** a restore or load no longer keeps the database it replaces. Databases named `evidencelab_before_<time>` that earlier restores left behind stay until you drop them.
 - **Repository maintainers:** move the repository secrets the CI jobs read (`API_SECRET_KEY`, `AUTH_SECRET_KEY`, `KEY_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `AZURE_FOUNDRY_KEY`, `HUGGINGFACE_API_KEY`, `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`) into the `ENV1` environment, then delete the repository-level copies. Until then the jobs still read them, but any job can.
 
