@@ -364,7 +364,34 @@ Each datasource is a named entry under `datasources`. The key is a human-readabl
 | `example_queries` | string[] | Suggested queries shown on the homepage |
 | `default_filter_fields` | object | Filters shown in the search sidebar (field name → display label). A brief's filters use the same fields, plus the taxonomy filters (see [Filters and settings](../using-evidence-lab/brief.md#filters-and-settings) in the Brief guide). If you remove a field that saved briefs use, those briefs show it as no longer available, and they can't be researched until it is removed from them. |
 | `metadata_panel_fields` | object | Fields shown in the document metadata panel |
+| `heatmap` | object | Optional. The Heatmapper's menus and the view it opens on (see [Heatmapper menus and opening view](#heatmapper-menus-and-opening-view)) |
 | `pipeline` | object | Processing pipeline configuration (see below) |
+
+#### Heatmapper menus and opening view
+
+By default, the [Heatmapper](../using-evidence-lab/heatmapper.md) lists its fields in the order of `default_filter_fields`, then the AI-generated tags, and opens on Document Type by Year Published. Add a `heatmap` block to a data source to change this for the Heatmapper only. The filters on the Search page and beside the Heatmapper keep their own order.
+
+```json
+"heatmap": {
+  "rows": ["queries", "region", "country", "published_year", "document_type"],
+  "columns": ["region", "country", "published_year", "document_type"],
+  "default_row": "region",
+  "default_column": "published_year",
+  "default_latest_years": 5
+}
+```
+
+Every key is optional.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `rows` | string[] | The fields in the Rows menu, in order. Use the field names from `default_filter_fields`, `tag_<taxonomy>` for an AI-generated tag, `queries` for Search query and `title` for Report Title. A field you leave out is not in the menu. AI-generated tags always come last, under their own heading. |
+| `columns` | string[] | The fields in the Columns menu, in order. `queries` and `title` can only be rows. Without this list, a field with more than 20 values is left out of the Columns menu. A field you list here always appears, however many values it has. Each value is one column, and each cell is one search, so a field with many values makes a wide grid that takes longer to fill. |
+| `default_row` | string | The field the rows open on. It must be in the Rows menu. Default: `document_type`. |
+| `default_column` | string | The field the columns open on. It must be in the Columns menu. Default: `published_year`. |
+| `default_latest_years` | int | Opens the Heatmapper filtered to this many of the most recent years that have documents. Readers can pick other years, or choose **Clear filters** to see them all. Without it, every year is shown. |
+
+A shared Heatmapper link opens exactly as it was shared, even on a field the menus leave out. If the block names a field the data source doesn't have, the Heatmapper shows a message that names it. The web app reads the block from the API when the page loads, so changing it needs no rebuild of the web app. It doesn't change the Heatmapper inside Claude, where people name the rows and columns themselves.
 
 #### Which data source a request uses when it names none
 

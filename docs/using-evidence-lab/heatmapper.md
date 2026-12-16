@@ -12,6 +12,8 @@ Think of Heatmapper as a configurable cross-tabulation. You choose what goes on 
 - **AI-generated tag × Organization** — compare thematic coverage across publishing agencies.
 - **Search query × Year** — track how frequently specific topics appear in documents over time.
 
+An administrator can choose which fields are in the Rows and Columns menus, their order, and the view the Heatmapper opens on, such as Region × Year for the last five years. You can change the rows, columns and filters at any time, and **Clear filters** shows every year. See [Heatmapper menus and opening view](../admin/pipeline-configuration.md#heatmapper-menus-and-opening-view).
+
 ### Heatmapper Modes
 
 Heatmapper operates in two modes depending on whether you include search queries:
