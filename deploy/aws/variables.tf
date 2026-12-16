@@ -327,6 +327,17 @@ variable "db_backup_retention_days" {
   default     = 7
 }
 
+variable "db_password_rotation_days" {
+  description = "Days between changes of the database password, which RDS makes and keeps in Secrets Manager. The api and mcp services restart after each change (db_password_rotation.tf). RDS's own default is 7."
+  type        = number
+  default     = 90
+
+  validation {
+    condition     = var.db_password_rotation_days >= 1 && var.db_password_rotation_days <= 1000 && floor(var.db_password_rotation_days) == var.db_password_rotation_days
+    error_message = "db_password_rotation_days must be a whole number of days from 1 to 1000, the range Secrets Manager accepts."
+  }
+}
+
 variable "backups_enabled" {
   description = "Scheduled AWS Backup backups of Postgres, the EFS documents and Qdrant's instance (backup.tf). False turns them off."
   type        = bool

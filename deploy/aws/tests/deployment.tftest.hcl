@@ -341,6 +341,77 @@ run "provider_key_names_reach_the_containers_as_secrets" {
   }
 }
 
+run "the_database_password_changes_every_90_days_without_rotating_on_apply" {
+  command = plan
+
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.db_password.rotation_rules[0].automatically_after_days == 90
+    error_message = "RDS's own default changes the password every 7 days; the deployment's default is 90."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret_rotation.db_password.rotate_immediately == false
+    error_message = "Setting the schedule must not change the password at once, under running tasks."
+  }
+}
+
+run "a_database_password_change_restarts_the_api_and_mcp" {
+  command = plan
+
+  variables {
+    alert_emails = ["ops@example.org"]
+  }
+
+  assert {
+    condition = (
+      local.db_password_changed_pattern.detail.eventName == ["RotationSucceeded"] &&
+      local.db_password_changed_pattern.source == ["aws.secretsmanager"]
+    )
+    error_message = "The restart should start when Secrets Manager reports the password changed."
+  }
+  assert {
+    condition = alltrue([
+      for b in local.db_password_restart_definition.States.Restart.Branches :
+      b.States[b.StartAt].Resource == "arn:aws:states:::aws-sdk:ecs:updateService" &&
+      b.States[b.StartAt].Parameters.ForceNewDeployment == true
+    ])
+    error_message = "Each branch should force a new deployment of its service."
+  }
+  assert {
+    condition = join(",", sort([
+      for b in local.db_password_restart_definition.States.Restart.Branches :
+      b.States[b.StartAt].Parameters.Service
+    ])) == "api,mcp"
+    error_message = "The api and mcp services hold the password from their start and must both restart."
+  }
+  assert {
+    condition     = aws_cloudwatch_event_target.db_password_changed.role_arn == aws_iam_role.db_password_changed.arn
+    error_message = "EventBridge needs its own role to start the restart."
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.db_password_restart_failed) == 1
+    error_message = "A failed restart should email alert_emails: until it runs, new connections are refused."
+  }
+}
+
+run "without_alert_emails_there_is_no_restart_alarm" {
+  command = plan
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.db_password_restart_failed) == 0
+    error_message = "With no one to email there should be no alarm."
+  }
+}
+
+run "db_password_rotation_days_outside_what_secrets_manager_accepts_is_refused" {
+  command = plan
+
+  variables {
+    db_password_rotation_days = 0
+  }
+
+  expect_failures = [var.db_password_rotation_days]
+}
+
 run "anonymous_access_is_off_unless_asked_for" {
   command = plan
 
