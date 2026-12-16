@@ -228,6 +228,8 @@ locals {
       region    = var.region
       secret_id = aws_secretsmanager_secret.qdrant[0].arn
       image     = local.qdrant_image
+      # Amazon's CloudWatch agent, for the alarms on memory and disk space.
+      agent_config = local.qdrant_alerts ? local.qdrant_agent_config : ""
     }),
     "--//--",
     "",
@@ -256,7 +258,8 @@ resource "aws_instance" "qdrant" {
     encrypted   = true
   }
 
-  # The instance's role may read Qdrant's key and nothing else (iam.tf).
+  # The instance's role may read Qdrant's key (iam.tf) and, with health_alerts,
+  # send its memory and disk readings (health_alerts.tf), and nothing else.
   iam_instance_profile = aws_iam_instance_profile.qdrant[0].name
 
   # Docker runs Qdrant with its storage on the instance's disk. The start-up

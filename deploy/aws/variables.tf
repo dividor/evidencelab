@@ -440,6 +440,109 @@ variable "db_alarm_connections" {
   }
 }
 
+variable "db_alarm_cpu_percent" {
+  description = "With alert_emails, an email when the database has used more of its processor than this, in percent (CloudWatch's CPUUtilization), for 15 minutes in a row."
+  type        = number
+  default     = 80
+  nullable    = false
+
+  validation {
+    condition     = var.db_alarm_cpu_percent > 0 && var.db_alarm_cpu_percent < 100
+    error_message = "db_alarm_cpu_percent must be more than 0 and less than 100."
+  }
+}
+
+variable "db_alarm_free_storage_gb" {
+  description = "With alert_emails, an email when the database has had less free disk space than this, in GB (CloudWatch's FreeStorageSpace), for 15 minutes in a row. The disk doesn't grow by itself: raise db_allocated_storage_gb. 10 GB is a fifth of the default disk."
+  type        = number
+  default     = 10
+  nullable    = false
+
+  validation {
+    condition     = var.db_alarm_free_storage_gb > 0
+    error_message = "db_alarm_free_storage_gb must be more than 0."
+  }
+}
+
+variable "health_alerts" {
+  description = "With alert_emails, email when the site is down, failing, slow or running out of room (health_alerts.tf). See \"Alerts on AWS\" in docs/admin/cloud-deployment.md. false: only the Bedrock and database alarms."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "web_alert_server_errors" {
+  description = "With health_alerts, an email when this many requests or more get a server error (HTTP 5xx) within 5 minutes."
+  type        = number
+  default     = 5
+  nullable    = false
+
+  validation {
+    condition     = var.web_alert_server_errors >= 1
+    error_message = "web_alert_server_errors must be at least 1."
+  }
+}
+
+variable "web_alert_slow_seconds" {
+  description = "With health_alerts, an email when at least 1 in 100 requests over 15 minutes waits longer than this, in seconds, for an answer to start."
+  type        = number
+  default     = 5
+  nullable    = false
+
+  validation {
+    condition     = var.web_alert_slow_seconds > 0
+    error_message = "web_alert_slow_seconds must be more than 0."
+  }
+}
+
+variable "alert_cpu_percent" {
+  description = "With health_alerts, an email when a service, Redis or the Qdrant server has used more of its processor than this, in percent, for 15 minutes."
+  type        = number
+  default     = 85
+  nullable    = false
+
+  validation {
+    condition     = var.alert_cpu_percent > 0 && var.alert_cpu_percent < 100
+    error_message = "alert_cpu_percent must be more than 0 and less than 100."
+  }
+}
+
+variable "alert_memory_percent" {
+  description = "With health_alerts, an email when a service has used more of its memory than this, in percent, for 10 minutes, or Redis or the Qdrant server for 15."
+  type        = number
+  default     = 85
+  nullable    = false
+
+  validation {
+    condition     = var.alert_memory_percent > 0 && var.alert_memory_percent < 100
+    error_message = "alert_memory_percent must be more than 0 and less than 100."
+  }
+}
+
+variable "qdrant_alert_disk_percent" {
+  description = "With health_alerts, an email when the Qdrant server's disk is fuller than this, in percent."
+  type        = number
+  default     = 80
+  nullable    = false
+
+  validation {
+    condition     = var.qdrant_alert_disk_percent > 0 && var.qdrant_alert_disk_percent < 100
+    error_message = "qdrant_alert_disk_percent must be more than 0 and less than 100."
+  }
+}
+
+variable "ai_alert_failures" {
+  description = "With health_alerts, an email when Amazon Bedrock refuses or fails this many model calls or more within 15 minutes, in the deployment's region. Every caller in the AWS account counts."
+  type        = number
+  default     = 10
+  nullable    = false
+
+  validation {
+    condition     = var.ai_alert_failures >= 1
+    error_message = "ai_alert_failures must be at least 1."
+  }
+}
+
 variable "bedrock_alarms" {
   description = "Email alerts on Amazon Bedrock use, keyed by the model's ModelId as CloudWatch shows it (aws cloudwatch list-metrics --namespace AWS/Bedrock; an inference profile shows as its own ID, such as us.amazon.nova-2-lite-v1:0). Each sets one or more levels for a rolling hour: input_tokens_per_hour, output_tokens_per_hour, invocations_per_hour. region is where the model is called, if not the deployment's region (rerank models are offered in only some). Base the levels on the busiest hour of normal use. Needs alert_emails. Empty sets no alarms."
   type = map(object({

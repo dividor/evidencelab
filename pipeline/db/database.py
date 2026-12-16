@@ -74,6 +74,45 @@ def _split_qdrant_url(host: str) -> tuple[str, str | None]:
     return base_url, prefix
 
 
+def connect_to_qdrant(timeout: Optional[int] = None) -> Any:
+    """A client for the Qdrant server QDRANT_HOST names.
+
+    ``timeout`` is in seconds. Without one it is QDRANT_CLIENT_TIMEOUT, or 60
+    for Qdrant Cloud and 240 elsewhere, which leaves room for heavy operations.
+    """
+    host = os.getenv("QDRANT_HOST", "http://qdrant:6333")
+    api_key = os.getenv("QDRANT_API_KEY")
+
+    if not os.path.exists("/.dockerenv"):
+        host = _swap_internal_host(host)
+    host = _normalize_qdrant_url(host)
+    base_url, prefix = _split_qdrant_url(host)
+
+    logger.info(
+        "Connecting to Qdrant at %s%s",
+        base_url,
+        f" with prefix '{prefix}'" if prefix else "",
+    )
+    if timeout is None:
+        default_timeout = 60 if _is_qdrant_cloud(base_url) else 240
+        timeout = int(os.getenv("QDRANT_CLIENT_TIMEOUT", default_timeout))
+
+    # Use a single initialization path for both local and cloud
+    qdrant_client = importlib.import_module("pipeline.db").QdrantClient
+    # Suppress "Api key is used with an insecure connection" warning for internal
+    # Docker network traffic (http://qdrant:6333). External access should use HTTPS.
+    with warnings.catch_warnings():
+        if base_url.startswith("http://") and api_key:
+            warnings.filterwarnings(
+                "ignore",
+                message="Api key is used with an insecure connection",
+                category=UserWarning,
+            )
+        return qdrant_client(
+            url=base_url, api_key=api_key, prefix=prefix, timeout=timeout
+        )
+
+
 class Database:
     def __init__(
         self,
@@ -101,43 +140,7 @@ class Database:
         if not existing_only:
             self.pg.ensure_sidecar_tables()
 
-        # Get Qdrant configuration
-        host = os.getenv("QDRANT_HOST", "http://qdrant:6333")
-        api_key = os.getenv("QDRANT_API_KEY")
-
-        if not os.path.exists("/.dockerenv"):
-            host = _swap_internal_host(host)
-        host = _normalize_qdrant_url(host)
-        base_url, prefix = _split_qdrant_url(host)
-
-        logger.info(
-            "Connecting to Qdrant at %s%s",
-            base_url,
-            f" with prefix '{prefix}'" if prefix else "",
-        )
-
-        # Use a single initialization path for both local and cloud
-        qdrant_client = importlib.import_module("pipeline.db").QdrantClient
-        # Suppress "Api key is used with an insecure connection" warning for internal
-        # Docker network traffic (http://qdrant:6333). External access should use HTTPS.
-        with warnings.catch_warnings():
-            if base_url.startswith("http://") and api_key:
-                warnings.filterwarnings(
-                    "ignore",
-                    message="Api key is used with an insecure connection",
-                    category=UserWarning,
-                )
-            self.client = qdrant_client(
-                url=base_url,
-                api_key=api_key,
-                prefix=prefix,
-                timeout=int(
-                    os.getenv(
-                        "QDRANT_CLIENT_TIMEOUT",
-                        60 if _is_qdrant_cloud(base_url) else 240,
-                    )
-                ),  # Default: 60s cloud, 240s local. Override for heavy ops.
-            )
+        self.client = connect_to_qdrant()
 
         logger.info(
             "Using collections: %s, %s",

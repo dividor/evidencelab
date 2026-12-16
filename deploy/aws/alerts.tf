@@ -7,12 +7,16 @@
 # a rolling hour. CloudWatch evaluates them every minute, so an alert arrives
 # within minutes of the level being passed. Hours with no use count as normal.
 #
-# The database alarms (at the end) are made whenever alert_emails is set.
+# The database alarms (at the end) are made whenever alert_emails is set. The
+# alerts on the site itself are in health_alerts.tf.
 
 locals {
   alert_regions = length(var.alert_emails) == 0 ? [] : distinct(concat(
     [var.region],
     [for a in values(var.bedrock_alarms) : coalesce(a.region, var.region)],
+    # health_alerts.tf: the checks from outside, and CloudFront's certificate.
+    length(local.outside_checks) > 0 ? [local.global_region] : [],
+    local.health_alerts && local.domain ? [local.certificate_region] : [],
   ))
 
   bedrock_alarm_metrics = {
@@ -113,8 +117,8 @@ resource "aws_cloudwatch_metric_alarm" "ai_daily_limit" {
   alarm_actions = [aws_sns_topic.alerts[var.region].arn]
 }
 
-# The database: with alert_emails set, three alarms on the RDS instance warn
-# before it runs out of memory or connections. RDS sends these metrics to
+# The database: with alert_emails set, five alarms on the RDS instance warn
+# before it runs out of memory, connections, processor or disk. RDS sends these metrics to
 # CloudWatch every minute. FreeableMemory and SwapUsage must stay past their
 # level for 15 minutes in a row, as in AWS's recommended FreeableMemory alarm,
 # so a short burst of work sends no email. DatabaseConnections must stay past
@@ -142,6 +146,20 @@ locals {
       threshold  = var.db_alarm_connections
       minutes    = 5
       what       = "has had more than ${var.db_alarm_connections} connections for 5 minutes. Beyond max_connections it refuses new ones, and every connection uses memory. See which clients hold them in pg_stat_activity. The level is db_alarm_connections."
+    }
+    "processor busy" = {
+      metric     = "CPUUtilization"
+      comparison = "GreaterThanThreshold"
+      threshold  = var.db_alarm_cpu_percent
+      minutes    = 15
+      what       = "has used more than ${var.db_alarm_cpu_percent}% of its processor for 15 minutes, so the site is slow. Look in pg_stat_activity for heavy or long queries, or choose a bigger db_instance_class. The level is db_alarm_cpu_percent."
+    }
+    "low on disk space" = {
+      metric     = "FreeStorageSpace"
+      comparison = "LessThanThreshold"
+      threshold  = var.db_alarm_free_storage_gb * 1073741824
+      minutes    = 15
+      what       = "has less than ${var.db_alarm_free_storage_gb} GB of free disk space. A full database stops accepting changes. Raise db_allocated_storage_gb. The level is db_alarm_free_storage_gb."
     }
   }
 

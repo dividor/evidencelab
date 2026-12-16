@@ -38,6 +38,7 @@ from mcp_server.oauth import (
     register_client,
 )
 from ui.backend.services.ai_daily_limit import validate_ai_daily_limit_setting
+from ui.backend.services.readiness import readiness_response
 from ui.backend.utils.llm_footprint import validate_footprint_settings
 
 logger = logging.getLogger(__name__)
@@ -177,6 +178,22 @@ async def _handle_register(scope, receive, send) -> None:
     await send({"type": "http.response.body", "body": json.dumps(result).encode()})
 
 
+async def _handle_ready(send) -> None:
+    """200 when this server can reach the database and search, otherwise 503."""
+    status_code, result = await readiness_response()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status_code,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"cache-control", b"no-store"),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": json.dumps(result).encode()})
+
+
 class MCPApp:
     """Minimal ASGI app that routes /mcp to the session manager."""
 
@@ -228,6 +245,11 @@ class MCPApp:
                 }
             )
             await send({"type": "http.response.body", "body": body})
+            return
+
+        # Can this server do its job: reach the database and search?
+        if path == "/health/ready":
+            await _handle_ready(send)
             return
 
         # OAuth 2.0 Protected Resource Metadata (RFC 9728)

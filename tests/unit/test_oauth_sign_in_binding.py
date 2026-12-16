@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from fastapi_users.exceptions import UserAlreadyExists
 from fastapi_users.jwt import decode_jwt, generate_jwt
 from fastapi_users.router.oauth import STATE_TOKEN_AUDIENCE, generate_state_token
 from httpx_oauth.clients.google import GoogleOAuth2
@@ -605,10 +606,27 @@ class TestFailureLogging:
         with caplog.at_level("ERROR", logger="ui.backend.routes.auth"):
             response = _finish(client, state)
 
-        assert response.status_code == 400
+        assert response.status_code == 500
+        assert response.json()["detail"].startswith(
+            "Sign-in failed because of a problem on this site"
+        )
         assert "database unavailable" not in response.text
         assert "could not create or link the user" in caplog.text
         assert "RuntimeError: database unavailable" in caplog.text
+
+    def test_callback_when_the_address_has_another_account_then_says_so(
+        self, client, monkeypatch
+    ):
+        async def refuse(self, *args, **kwargs):
+            raise UserAlreadyExists()
+
+        monkeypatch.setattr(FakeUserManager, "oauth_callback", refuse)
+        state, _ = _start(client)
+
+        response = _finish(client, state)
+
+        assert response.status_code == 400
+        assert response.json() == {"detail": "OAUTH_USER_ALREADY_EXISTS"}
 
 
 class RecordingUserManager(FakeUserManager):

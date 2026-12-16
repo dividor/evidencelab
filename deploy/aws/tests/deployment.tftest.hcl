@@ -151,7 +151,18 @@ variables {
   db_alarm_free_memory_mb                = null
   db_alarm_swap_mb                       = null
   db_alarm_connections                   = null
+  db_alarm_cpu_percent                   = null
+  db_alarm_free_storage_gb               = null
   deletion_protection                    = null
+
+  # null takes the defaults: with alert_emails, the health alerts are on.
+  health_alerts             = null
+  web_alert_server_errors   = null
+  web_alert_slow_seconds    = null
+  alert_cpu_percent         = null
+  alert_memory_percent      = null
+  qdrant_alert_disk_percent = null
+  ai_alert_failures         = null
 }
 
 run "without_a_domain_serves_plain_http_on_the_load_balancer" {
@@ -596,12 +607,22 @@ run "without_alert_emails_there_is_no_topic_and_no_alarm" {
     condition     = length(aws_cloudwatch_metric_alarm.database) == 0
     error_message = "With no one to email, the database should get no alarms."
   }
+  assert {
+    condition = (
+      length(aws_cloudwatch_metric_alarm.health) == 0
+      && length(aws_cloudwatch_event_rule.health) == 0
+      && length(aws_cloudwatch_log_metric_filter.database_refused) == 0
+      && length(aws_sns_topic_policy.alerts) == 0
+      && length(aws_iam_role_policy.qdrant_send_metrics) == 0
+    )
+    error_message = "With no one to email, there should be no health alerts."
+  }
 }
 
 # A deployment's 1 GB database ran out of memory and stopped accepting
 # connections. The day before, CloudWatch showed 70 MB of free memory and 1 GB
 # of swap: the default levels must have fired on those numbers.
-run "database_alarms_watch_memory_swap_and_connections_when_alerts_are_on" {
+run "database_alarms_watch_memory_connections_processor_and_disk_when_alerts_are_on" {
   command = plan
 
   variables {
@@ -609,8 +630,8 @@ run "database_alarms_watch_memory_swap_and_connections_when_alerts_are_on" {
   }
 
   assert {
-    condition     = sort(keys(aws_cloudwatch_metric_alarm.database)) == sort(["low on memory", "using swap", "connections near the limit"])
-    error_message = "With alert_emails, the database should get alarms on memory, swap and connections."
+    condition     = sort(keys(aws_cloudwatch_metric_alarm.database)) == sort(["low on memory", "using swap", "connections near the limit", "processor busy", "low on disk space"])
+    error_message = "With alert_emails, the database should get alarms on memory, swap, connections, processor and disk."
   }
   assert {
     condition = alltrue([
@@ -655,6 +676,17 @@ run "database_alarms_watch_memory_swap_and_connections_when_alerts_are_on" {
     error_message = "The connections alarm should fire after 5 minutes above 150 connections."
   }
   assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.database["processor busy"].metric_name == "CPUUtilization"
+      && aws_cloudwatch_metric_alarm.database["processor busy"].comparison_operator == "GreaterThanThreshold"
+      && aws_cloudwatch_metric_alarm.database["processor busy"].threshold == 80
+      && aws_cloudwatch_metric_alarm.database["low on disk space"].metric_name == "FreeStorageSpace"
+      && aws_cloudwatch_metric_alarm.database["low on disk space"].comparison_operator == "LessThanThreshold"
+      && aws_cloudwatch_metric_alarm.database["low on disk space"].threshold == 10 * 1073741824
+    )
+    error_message = "The database should email above 80% of its processor and below 10 GB of free disk."
+  }
+  assert {
     condition     = strcontains(aws_cloudwatch_metric_alarm.database["low on memory"].alarm_description, "db_alarm_free_memory_mb")
     error_message = "An alarm's email should name the setting that holds its level."
   }
@@ -668,6 +700,9 @@ run "database_alarm_levels_are_settings" {
     db_alarm_free_memory_mb = 1024
     db_alarm_swap_mb        = 128
     db_alarm_connections    = 400
+
+    db_alarm_cpu_percent     = 95
+    db_alarm_free_storage_gb = 25
   }
 
   assert {
@@ -675,8 +710,10 @@ run "database_alarm_levels_are_settings" {
       aws_cloudwatch_metric_alarm.database["low on memory"].threshold == 1024 * 1048576
       && aws_cloudwatch_metric_alarm.database["using swap"].threshold == 128 * 1048576
       && aws_cloudwatch_metric_alarm.database["connections near the limit"].threshold == 400
+      && aws_cloudwatch_metric_alarm.database["processor busy"].threshold == 95
+      && aws_cloudwatch_metric_alarm.database["low on disk space"].threshold == 25 * 1073741824
     )
-    error_message = "The database alarm levels should come from db_alarm_free_memory_mb (MB), db_alarm_swap_mb (MB) and db_alarm_connections."
+    error_message = "The database alarm levels should come from the db_alarm settings."
   }
 }
 
@@ -710,6 +747,409 @@ run "alert_emails_are_subscribed_to_a_topic_in_the_deployment_region" {
     )
     error_message = "Each address should be subscribed by email."
   }
+}
+
+# --- Health alerts -----------------------------------------------------------
+
+# A sign-in outage lasted two days with no email: the database refused new
+# connections while the containers ran and the pages opened.
+run "health_alerts_watch_every_part_of_a_running_site" {
+  command = plan
+
+  variables {
+    alert_emails     = ["ops@example.org"]
+    services_enabled = true
+  }
+
+  assert {
+    condition = sort(keys(aws_cloudwatch_metric_alarm.health)) == sort([
+      "api not running", "api processor busy", "api low on memory",
+      "mcp not running", "mcp processor busy", "mcp low on memory",
+      "ui not running", "ui processor busy", "ui low on memory",
+      "embedding not running", "embedding processor busy", "embedding low on memory",
+      "web app not answering",
+      "database refusing connections",
+      "Redis processor busy", "Redis low on memory",
+      "Qdrant server down", "Qdrant server processor busy", "Qdrant server low on memory", "Qdrant server low on disk space",
+    ])
+    error_message = "Every service, the load balancer, the database's refusals, Redis and the Qdrant server should be watched."
+  }
+  assert {
+    condition     = alltrue([for k, a in aws_cloudwatch_metric_alarm.health : a.alarm_name == "evidencelab ${k}" && a.datapoints_to_alarm == a.evaluation_periods && startswith(a.alarm_description, "Evidence Lab deployment evidencelab: ")])
+    error_message = "Each alarm should be named after the deployment and what is wrong, and need its whole window."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.health["api not running"].namespace == "AWS/ECS"
+      && aws_cloudwatch_metric_alarm.health["api not running"].statistic == "SampleCount"
+      && aws_cloudwatch_metric_alarm.health["api not running"].dimensions == tomap({ ClusterName = "evidencelab", ServiceName = "api" })
+      && aws_cloudwatch_metric_alarm.health["api not running"].treat_missing_data == "breaching"
+      && aws_cloudwatch_metric_alarm.health["Qdrant server down"].treat_missing_data == "breaching"
+    )
+    error_message = "A stopped service or server sends no readings at all, so missing readings must set the alarm off."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.health["api low on memory"].threshold == 85
+      && aws_cloudwatch_metric_alarm.health["api processor busy"].threshold == 85
+      && aws_cloudwatch_metric_alarm.health["Qdrant server low on disk space"].threshold == 80
+    )
+    error_message = "The default levels should be 85% of processor and memory, and 80% of the Qdrant server's disk."
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_metric_alarm.health["api low on memory"].alarm_description, "alert_memory_percent") && strcontains(aws_cloudwatch_metric_alarm.health["Qdrant server low on disk space"].alarm_description, "qdrant_alert_disk_percent")
+    error_message = "An alarm's email should name the setting that holds its level."
+  }
+}
+
+run "the_site_is_checked_from_outside_by_the_pages_that_test_the_database" {
+  command = plan
+
+  variables {
+    alert_emails       = ["ops@example.org"]
+    services_enabled   = true
+    cloudfront_enabled = true
+  }
+
+  assert {
+    condition = (
+      aws_route53_health_check.outside["site"].resource_path == "/api/health/ready"
+      && aws_route53_health_check.outside["MCP server"].resource_path == "/mcp/health/ready"
+      && alltrue([for c in aws_route53_health_check.outside : c.type == "HTTPS" && c.port == 443 && c.fqdn == "d111111abcdef8.cloudfront.net"])
+    )
+    error_message = "Route 53 should ask the site's own HTTPS address for the pages that reach the database and search, not /health, which answers while they are down."
+  }
+  assert {
+    condition = alltrue([
+      for k, a in aws_cloudwatch_metric_alarm.outside :
+      a.region == "us-east-1" && a.metric_name == "HealthCheckStatus" && a.statistic == "Minimum" && a.threshold == 1
+      && a.comparison_operator == "LessThanThreshold" && a.evaluation_periods == 3 && a.alarm_name == "evidencelab ${k} down"
+    ])
+    error_message = "Route 53's readings are only in us-east-1, so its alarms must be there too."
+  }
+  assert {
+    condition     = sort(keys(aws_sns_topic.alerts)) == tolist(["us-east-1", "us-east-2"]) && length(aws_sns_topic_subscription.alerts) == 2
+    error_message = "An alarm can only email through a topic in its own region, so us-east-1 needs one."
+  }
+}
+
+run "without_a_domain_or_cloudfront_the_outside_check_uses_plain_http" {
+  command = plan
+
+  override_resource {
+    target          = aws_lb.main
+    override_during = plan
+    values = {
+      arn        = "arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/app/evidencelab/123"
+      arn_suffix = "app/evidencelab/123"
+      dns_name   = "evidencelab-123.us-east-2.elb.amazonaws.com"
+    }
+  }
+
+  variables {
+    alert_emails     = ["ops@example.org"]
+    services_enabled = true
+  }
+
+  assert {
+    condition     = aws_route53_health_check.outside["site"].type == "HTTP" && aws_route53_health_check.outside["site"].port == 80 && aws_route53_health_check.outside["site"].fqdn == "evidencelab-123.us-east-2.elb.amazonaws.com"
+    error_message = "A test deployment has only the load balancer's plain HTTP address."
+  }
+}
+
+run "behind_an_allow_list_there_is_no_outside_check" {
+  command = plan
+
+  variables {
+    alert_emails          = ["ops@example.org"]
+    services_enabled      = true
+    cloudfront_enabled    = true
+    waf_allowed_ip_ranges = ["203.0.113.0/24"]
+  }
+
+  assert {
+    condition     = length(aws_route53_health_check.outside) == 0 && length(aws_cloudwatch_metric_alarm.outside) == 0
+    error_message = "The firewall refuses Route 53's checkers too, so an outside check would always say the site is down."
+  }
+  assert {
+    condition     = contains(keys(aws_cloudwatch_metric_alarm.health), "web app not answering") && length(aws_cloudwatch_metric_alarm.server_errors) == 1
+    error_message = "The alarms inside AWS should still watch the site."
+  }
+}
+
+run "before_the_services_start_nothing_reports_them_as_down" {
+  command = plan
+
+  variables {
+    alert_emails = ["ops@example.org"]
+  }
+
+  assert {
+    condition = (
+      length(aws_route53_health_check.outside) == 0
+      && length([for k in keys(aws_cloudwatch_metric_alarm.health) : k if strcontains(k, "not running") || strcontains(k, "not answering")]) == 0
+      && length(aws_cloudwatch_metric_alarm.server_errors) == 0
+    )
+    error_message = "A new deployment's first apply runs no services yet, so nobody should be told they are down."
+  }
+}
+
+run "server_errors_and_slow_answers_email" {
+  command = plan
+
+  variables {
+    alert_emails     = ["ops@example.org"]
+    services_enabled = true
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.server_errors[0].threshold == 5
+      && aws_cloudwatch_metric_alarm.server_errors[0].comparison_operator == "GreaterThanOrEqualToThreshold"
+      && toset(flatten([for q in aws_cloudwatch_metric_alarm.server_errors[0].metric_query : [for m in q.metric : "${m.metric_name} ${m.period}"]])) == toset(["HTTPCode_Target_5XX_Count 300", "HTTPCode_ELB_5XX_Count 300"])
+    )
+    error_message = "Errors from the site and from a load balancer with nobody to ask should count together, over 5 minutes."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.slow[0].threshold == 5
+      && contains(flatten([for q in aws_cloudwatch_metric_alarm.slow[0].metric_query : [for m in q.metric : "${m.metric_name} ${m.stat}"]]), "TargetResponseTime p99")
+    )
+    error_message = "The slowness alarm should look at the slowest 1 in 100 requests."
+  }
+}
+
+run "failed_bedrock_calls_email_when_the_app_uses_bedrock" {
+  command = plan
+
+  variables {
+    alert_emails     = ["ops@example.org"]
+    config_json_path = "tests/fixtures/bedrock-config.json"
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.ai_failures[0].threshold == 10
+      && toset(flatten([for q in aws_cloudwatch_metric_alarm.ai_failures[0].metric_query : [for m in q.metric : m.metric_name]])) == toset(["InvocationClientErrors", "InvocationServerErrors", "InvocationThrottles"])
+    )
+    error_message = "Refused, failed and throttled model calls should count together."
+  }
+}
+
+run "without_bedrock_there_is_no_alarm_on_its_calls" {
+  command = plan
+
+  variables {
+    alert_emails = ["ops@example.org"]
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.ai_failures) == 0
+    error_message = "A deployment without Bedrock models has no Bedrock calls to watch."
+  }
+}
+
+run "refused_database_connections_are_read_from_the_logs" {
+  command = plan
+
+  variables {
+    alert_emails = ["ops@example.org"]
+  }
+
+  assert {
+    condition = (
+      sort([for f in values(aws_cloudwatch_log_metric_filter.database_refused) : f.log_group_name]) == tolist(["/ecs/evidencelab/api", "/ecs/evidencelab/mcp", "/ecs/evidencelab/pipeline"])
+      && alltrue([for f in values(aws_cloudwatch_log_metric_filter.database_refused) : strcontains(f.pattern, "\"password authentication failed\"")])
+    )
+    error_message = "A password the database refuses should be counted in each log that could show it."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.health["database refusing connections"].namespace == one(values(aws_cloudwatch_log_metric_filter.database_refused)[0].metric_transformation).namespace
+      && aws_cloudwatch_metric_alarm.health["database refusing connections"].metric_name == one(values(aws_cloudwatch_log_metric_filter.database_refused)[0].metric_transformation).name
+      && aws_cloudwatch_metric_alarm.health["database refusing connections"].threshold == 0
+    )
+    error_message = "One refused connection should be enough."
+  }
+}
+
+run "crashes_failed_deploys_database_events_and_failed_backups_email" {
+  command = plan
+
+  variables {
+    alert_emails = ["ops@example.org"]
+  }
+
+  assert {
+    condition     = sort(keys(aws_cloudwatch_event_rule.health)) == tolist(["backup-failed", "container-stopped", "database-event", "deployment-failed"])
+    error_message = "Each kind of failure AWS reports as an event should have a rule."
+  }
+  assert {
+    condition     = alltrue([for k, t in aws_cloudwatch_event_target.health : t.rule == "evidencelab-${k}" && startswith(one(t.input_transformer).input_template, "\"Evidence Lab evidencelab") && !strcontains(one(t.input_transformer).input_template, "\\u003c")])
+    error_message = "The email should be a readable sentence, with placeholders EventBridge can fill in."
+  }
+  assert {
+    condition = alltrue(flatten([
+      for k, t in aws_cloudwatch_event_target.health : [
+        for name in flatten(regexall("<([a-z]+)>", one(t.input_transformer).input_template)) :
+        contains(keys(one(t.input_transformer).input_paths), name)
+      ]
+    ]))
+    error_message = "Every placeholder in an email should have a value to fill it."
+  }
+  assert {
+    condition = (
+      toset(one(data.aws_iam_policy_document.alerts_topic[0].statement).actions) == toset(["sns:Publish"])
+      && toset(one(one(data.aws_iam_policy_document.alerts_topic[0].statement).principals).identifiers) == toset(["cloudwatch.amazonaws.com", "events.amazonaws.com"])
+      && one(one(data.aws_iam_policy_document.alerts_topic[0].statement).condition).variable == "aws:SourceAccount"
+    )
+    error_message = "Only this account's alarms and events may publish to the topic. Without the alarms in the policy, no alarm could email."
+  }
+}
+
+run "without_backups_there_is_no_backup_rule" {
+  command = plan
+
+  variables {
+    alert_emails    = ["ops@example.org"]
+    backups_enabled = false
+  }
+
+  assert {
+    condition     = !contains(keys(aws_cloudwatch_event_rule.health), "backup-failed")
+    error_message = "With backups off there is nothing to fail."
+  }
+}
+
+run "the_qdrant_server_sends_its_memory_and_disk_readings" {
+  command = plan
+  # A state of its own: the runs above apply mocked resources to theirs.
+  state_key = "network_keys"
+
+  override_resource {
+    target          = aws_secretsmanager_secret.qdrant
+    override_during = plan
+    values          = { arn = "arn:aws:secretsmanager:us-east-2:123456789012:secret:evidencelab/qdrant-AbCdEf" }
+  }
+
+  variables {
+    alert_emails = ["ops@example.org"]
+  }
+
+  assert {
+    condition = (
+      strcontains(aws_instance.qdrant[0].user_data, "dnf install -y amazon-cloudwatch-agent")
+      && strcontains(aws_instance.qdrant[0].user_data, "$${aws:InstanceId}")
+      && length(split("docker run -d --name qdrant", split("dnf install -y amazon-cloudwatch-agent", aws_instance.qdrant[0].user_data)[0])) == 2
+    )
+    error_message = "The agent should be installed after Qdrant has started, so a failed install can't stop search."
+  }
+  assert {
+    condition = (
+      jsondecode(local.qdrant_agent_config).metrics.namespace == aws_cloudwatch_metric_alarm.health["Qdrant server low on memory"].namespace
+      && aws_cloudwatch_metric_alarm.health["Qdrant server low on memory"].metric_name == "mem_used_percent"
+      && aws_cloudwatch_metric_alarm.health["Qdrant server low on disk space"].metric_name == "disk_used_percent"
+      && length(aws_cloudwatch_metric_alarm.health["Qdrant server low on memory"].insufficient_data_actions) == 1
+    )
+    error_message = "The alarms should read what the agent sends, and say when it stops sending."
+  }
+  assert {
+    condition = (
+      data.aws_iam_policy_document.qdrant_send_metrics[0].statement[0].actions == toset(["cloudwatch:PutMetricData"])
+      && one(data.aws_iam_policy_document.qdrant_send_metrics[0].statement[0].condition).variable == "cloudwatch:namespace"
+      && one(data.aws_iam_policy_document.qdrant_send_metrics[0].statement[0].condition).values == tolist(["EvidenceLab/evidencelab"])
+    )
+    error_message = "The Qdrant server may send readings to this deployment's namespace and no other."
+  }
+}
+
+run "with_a_qdrant_url_there_is_no_qdrant_server_to_watch" {
+  command = plan
+
+  variables {
+    alert_emails = ["ops@example.org"]
+    qdrant_url   = "https://cluster.us-east-2-0.aws.cloud.qdrant.io:6333"
+  }
+
+  assert {
+    condition     = length([for k in keys(aws_cloudwatch_metric_alarm.health) : k if startswith(k, "Qdrant")]) == 0
+    error_message = "Qdrant Cloud watches its own servers."
+  }
+}
+
+run "a_certificate_aws_cannot_renew_emails" {
+  command = plan
+
+  variables {
+    alert_emails       = ["ops@example.org"]
+    cloudfront_enabled = true
+    domain_name        = "evidencelab.example.org"
+    route53_zone_id    = "Z0123456789"
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.certificate[0].region == "us-east-1" && aws_cloudwatch_metric_alarm.certificate[0].threshold == 30 && contains(keys(aws_sns_topic.alerts), "us-east-1")
+    error_message = "CloudFront's certificate is in us-east-1, so its alarm and topic are too."
+  }
+}
+
+run "health_alert_levels_are_settings" {
+  command = plan
+
+  variables {
+    alert_emails              = ["ops@example.org"]
+    services_enabled          = true
+    config_json_path          = "tests/fixtures/bedrock-config.json"
+    web_alert_server_errors   = 20
+    web_alert_slow_seconds    = 12
+    alert_cpu_percent         = 70
+    alert_memory_percent      = 75
+    qdrant_alert_disk_percent = 60
+    ai_alert_failures         = 50
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.server_errors[0].threshold == 20
+      && aws_cloudwatch_metric_alarm.slow[0].threshold == 12
+      && aws_cloudwatch_metric_alarm.health["mcp processor busy"].threshold == 70
+      && aws_cloudwatch_metric_alarm.health["Redis low on memory"].threshold == 75
+      && aws_cloudwatch_metric_alarm.health["Qdrant server low on disk space"].threshold == 60
+      && aws_cloudwatch_metric_alarm.ai_failures[0].threshold == 50
+    )
+    error_message = "Each level should come from its setting."
+  }
+}
+
+run "health_alerts_can_be_turned_off" {
+  command = plan
+
+  variables {
+    alert_emails     = ["ops@example.org"]
+    services_enabled = true
+    health_alerts    = false
+  }
+
+  assert {
+    condition = (
+      length(aws_cloudwatch_metric_alarm.health) == 0
+      && length(aws_route53_health_check.outside) == 0
+      && length(aws_cloudwatch_event_rule.health) == 0
+      && length(aws_cloudwatch_metric_alarm.database) == 5
+    )
+    error_message = "health_alerts = false should leave only the Bedrock and database alarms."
+  }
+}
+
+run "a_processor_level_of_100_percent_is_refused" {
+  command = plan
+
+  variables {
+    alert_emails      = ["ops@example.org"]
+    alert_cpu_percent = 100
+  }
+
+  expect_failures = [var.alert_cpu_percent]
 }
 
 run "bedrock_alarms_watch_each_model_and_level_in_its_region" {
@@ -2060,6 +2500,10 @@ run "qdrants_key_is_not_in_its_start_up_script" {
   assert {
     condition     = aws_secretsmanager_secret_version.qdrant[0].secret_string == "test-qdrant-key-not-real"
     error_message = "Qdrant's own secret should hold the key the containers use."
+  }
+  assert {
+    condition     = !strcontains(aws_instance.qdrant[0].user_data, "amazon-cloudwatch-agent")
+    error_message = "Without health alerts there should be no monitoring agent."
   }
   assert {
     condition     = strcontains(aws_instance.qdrant[0].user_data, "- [scripts-user, always]")

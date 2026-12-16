@@ -44,7 +44,8 @@ resource "aws_iam_role_policy" "read_secrets" {
 # --- Qdrant's instance -----------------------------------------------------
 
 # The Qdrant instance's role. Its start-up script reads Qdrant's key with it
-# (data.tf). It may read that one secret and nothing else.
+# (data.tf). It may read that one secret. With health_alerts it may also send
+# its memory and disk readings (health_alerts.tf). Nothing else.
 data "aws_iam_policy_document" "ec2_assume" {
   statement {
     actions = ["sts:AssumeRole"]
