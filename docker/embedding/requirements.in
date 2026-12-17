@@ -7,7 +7,7 @@
 # above the plain one, and the Dockerfile fails if it ever doesn't.
 torch==2.15.0
 sentence-transformers==6.3.0
-transformers==5.26.0
+transformers==5.27.0
 huggingface-hub==2.6.0
 fastapi==0.165.2
 uvicorn==0.55.0
