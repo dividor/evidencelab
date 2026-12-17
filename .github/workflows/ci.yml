@@ -205,7 +205,7 @@ jobs:
       # Pull requests from forks get a read-only token, so their results are
       # kept in the run instead of uploaded; the gate below reads them either way.
       - name: Analyse with CodeQL
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:${{ matrix.language }}
           output: codeql-results
