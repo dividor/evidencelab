@@ -13,7 +13,7 @@
     "@modelcontextprotocol/ext-apps": "2.0.4"
   },
   "devDependencies": {
-    "@fontsource/open-sans": "5.3.0",
+    "@fontsource/open-sans": "5.3.1",
     "@fontsource/poppins": "5.3.0",
     "esbuild": "^0.28.2"
   }
