@@ -6,6 +6,10 @@ All notable changes to Evidence Lab will be documented in this file.
 
 Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
 
+## [1.7.1] - 2026-12-17
+
+Evidence Lab 1.7.1 makes AWS deployments tell their administrators when something goes wrong, and stops the database password change that broke sign-in on a production deployment. With `alert_emails` set, the template now emails when the site is down, failing, slow or running out of room. The database password now changes once a quarter, and the services that use it restart by themselves afterwards. New readiness pages say whether a server can reach its database and search. The release also fixes the high security findings from GitHub's code analysis, keeps sign-up and password-reset links out of the logs, and publishes the `main` image only after its tests pass. Read the Upgrade Notes before upgrading an AWS deployment.
+
 ### Security
 
 - CodeQL, GitHub's code analysis, checks the Python code, the JavaScript and TypeScript code and the GitHub workflows on every pull request, every release and every day. A high or critical finding fails the build (#842).
