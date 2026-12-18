@@ -11,6 +11,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - CodeQL, GitHub's code analysis, checks the Python code, the JavaScript and TypeScript code and the GitHub workflows on every pull request, every release and every day. A high or critical finding fails the build (#842).
 - Reading footnote numbers during document processing no longer slows down sharply on text that starts with many `[^`. A crafted document could stall a pipeline worker for minutes (#842).
 - zizmor checks the GitHub workflows on every pull request, release and daily scan, and any finding fails the build. To pass it, no checkout keeps the GitHub token, nothing is cached between runs, every permission is documented, and only jobs in the `ENV1` environment read secrets. Dependabot waits 7 days after a release before it proposes a version update; security updates are not delayed (#842).
+- The Caddy and Mailpit images no longer carry the high advisories published on 17 December 2026 in Go 1.27.4, golang.org/x/net v0.63.0 and klauspost/compress v1.20.1. Caddy is rebuilt with Go 1.27.5, x/net v0.64.0 and compress v1.20.2, and Mailpit moves to v1.35.1, which is built with the fixed versions.
 
 ### Heatmapper
 
