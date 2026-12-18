@@ -22,7 +22,7 @@ PyMuPDF==1.28.2
 pdfplumber==0.11.9
 
 # Docling for advanced PDF parsing with dependencies
-docling==2.156.0
+docling==2.158.0
 docling-core==2.109.0
 # Held at 0.1.2: from 0.1.6 the add-in turns numbered paragraphs and list items
 # into headings, filing whole chapters under the wrong section and changing
