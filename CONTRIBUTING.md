@@ -458,7 +458,7 @@ quick checks, in about ten minutes. Each one blocks the merge when it fails:
 
 - **code-quality**: the pre-commit hooks (formatting, linting, type checks, code complexity, Bandit, Gitleaks, Hadolint, detect-secrets).
 - **security-scan**: dependency audits (pip-audit of every requirements file, npm audit of the web app and the Heatmapper app, failing on high and critical), Bandit, Hadolint, Gitleaks, and zizmor on the workflows, which fails on any finding.
-- **codeql** (python, javascript-typescript, actions): GitHub's code analysis. A finding scored 7.0 or more (high or critical) fails it, and every finding is listed in the job's log.
+- **codeql** (python, javascript-typescript, actions): GitHub's code analysis. A finding scored 7.0 or more (high or critical) fails it, wherever it is in the code and not only on the changed lines. Every finding is listed in the job's log. The only exceptions are the three lines that check a key made in Admin > API Keys, which the owner accepted (SECURITY.md, `codeql` job). Fix a new finding in the code: never add to `ACCEPTED` in `scripts/ci/codeql_gate.py` without the owner's decision.
 - **container-scan**: Trivy on the production web image, always. Trivy on the API image only when the pull request changes what goes into it (the Dockerfile, the requirements files, the Heatmapper app's packages or `ci.yml`), because building and scanning it takes about 13 minutes.
 - **service-images** (caddy, embedding, mailpit, postgres, qdrant, redis): Hadolint on each service image's Dockerfile, always. Each image is built and scanned with Trivy only when the pull request changes its folder in `docker/` or `ci.yml`.
 - **tests**: the Python unit tests (`pytest tests/unit/`).
@@ -466,7 +466,8 @@ quick checks, in about ten minutes. Each one blocks the merge when it fails:
 - **terraform** (aws, azure, gcp), **docs-check** and the image builds from Publish images: **build (amd64)** and **build (arm64)** for the Python image, and **build embedding** and **build qdrant** for both platforms.
 
 **A merge to `main`** runs the same checks again, except container-scan and
-service-images, which its pull request ran.
+service-images, which its pull request ran. The commit's image is published only
+when this run passes, so a failed run publishes nothing.
 
 **A release** runs everything above plus the big tests, and the release is
 published only when they pass (see [Release Process](#release-process)). A
@@ -512,7 +513,15 @@ fails on a `zizmor.yml` file or an ignore comment.
 
 **Publish images** (`.github/workflows/publish-images.yml`) builds the Python
 image on every PR without publishing it, publishes it on every merge to
-`main`, and adds a release's names to it once the release's tests have passed.
+`main` once that commit's CI run has passed, and adds a release's names to it
+once the release's tests have passed.
+
+If CI failed on `main`, the Publish images run's **publish** job fails too and
+says why. Fix the problem in a new PR. If the cause was outside the code, such
+as a service being down, re-run CI's failed jobs, then re-run all the jobs of
+the Publish images run. When two PRs merge within a few minutes, the second
+merge cancels the first commit's CI, so only the second commit's image is
+published.
 
 ### Dependabot
 
@@ -696,7 +705,7 @@ the image that was tested, with the same digest under every name.
 
 | Docker tag | Meaning |
 |---|---|
-| `main` | The newest commit of `main`. Moves with every merge. |
+| `main` | The newest commit of `main`. Moves with every merge, once its CI run has passed. |
 | `sha-<commit>` | The image of one commit (its first 7 characters). Never moves. |
 | `X.Y.Z-rc.N` | A release candidate. |
 | `X.Y.Z` | A release. |
@@ -706,8 +715,8 @@ the image that was tested, with the same digest under every name.
 ### Testing before a release
 
 1. **Every PR:** the quick checks must pass before merging (required checks).
-2. **Every merge to `main`:** the image is published as `main` and
-   `sha-<commit>`, with the Qdrant and embedding server images under the same
+2. **Every merge to `main`:** once the commit's CI run on `main` has passed,
+   the image is published as `main` and `sha-<commit>`, with the Qdrant and embedding server images under the same
    names. A deployment that follows `main`, such as a dev or staging
    site, picks it up and shows how the merged PRs work together.
 3. **Release candidate:** tag a commit of `main` as `vX.Y.Z-rc.N`. The tag
@@ -735,8 +744,8 @@ the image that was tested, with the same digest under every name.
    into the entry in the same way before tagging it.
 
 2. **Tag the candidate** on the merged commit, once its Publish images run has
-   succeeded (that run publishes `sha-<commit>`) and its CI run on `main` has
-   passed:
+   succeeded (that run waits for the commit's CI run on `main` to pass, then
+   publishes `sha-<commit>`):
    ```bash
    git fetch origin
    git tag -a v1.2.0-rc.1 -m "Release candidate 1 for v1.2.0" origin/main
@@ -806,9 +815,10 @@ git push -u origin release-1.2
 ```
 
 Open a PR against `release-1.2` with only the fix (cherry-picked from `main`)
-and the `CHANGELOG.md` entry for `1.2.1`. Every push to `release-1.2` publishes
-`release-1.2` and `sha-<commit>`, and runs the release's tests (the
-integration tests, the full image scans, the SBOM and Demo E2E). Tag the
+and the `CHANGELOG.md` entry for `1.2.1`. Every push to `release-1.2` runs the
+release's tests (the integration tests, the full image scans, the SBOM and
+Demo E2E), and publishes `release-1.2` and `sha-<commit>` once its CI run has
+passed. Tag the
 merged commit as above (`v1.2.1`, optionally after `v1.2.1-rc.1`) once they
 have passed; the tag's run checks them. The patch moves `1.2`, and moves
 `latest` only if it is the newest release overall. The fix must reach `main`

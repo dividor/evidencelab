@@ -100,7 +100,23 @@ Bandit skips no check and no file. The pre-commit hook also ignores `# nosec` co
 
 CodeQL is GitHub's code analysis. Bandit and ESLint check one line at a time for known dangerous patterns. CodeQL follows data from where it enters (a request, a file, an environment variable) to where it is used (a database query, a file path, a command, a web page), across functions and files. It runs three times, once for each language: `python`, `javascript-typescript` and `actions` (the workflows themselves). It uses the `security-extended` queries, which find more than the default set.
 
+A pull request is checked in full, not only on its changed lines. CodeQL's default on a pull request is to report only on the changed lines, so from 6 to 16 December 2026 pull requests passed while the same check failed on `main`. The job turns that default off (`CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"`), and `tests/unit/test_ci_scanners_block.py` fails if it comes back.
+
 CodeQL's own step passes whatever it finds. `scripts/ci/codeql_gate.py` then reads its results, lists every finding in the log with its score, file and line, and fails the job on any finding scored 7.0 or more, which GitHub calls high or critical. The results also go to the repository's Security tab, except on a pull request from a fork, whose token can't write there.
+
+Three findings don't fail the job, and the repository's owner accepted them on 17 December 2026. They are the lines that check a key made in **Admin > API Keys** against the SHA-256 fingerprints the database holds, in `ui/backend/auth/api_key_verify.py`, `ui/backend/auth/active_auth.py` and `mcp_server/auth.py`. CodeQL treats every API key like a password, which should be stored with a slow hash. These keys are 256 random bits that Evidence Lab makes itself, so a fast hash is safe for them. A slow hash would also stop every key already issued from working, because the database holds only the fingerprints. The gate lists each accepted finding with its reason. It still fails on any other finding, on the same rule in any other line, and when an accepted line no longer matches a finding, so an exception can't outlive its code. `ACCEPTED` in `scripts/ci/codeql_gate.py` holds the list, and `tests/unit/test_ci_scanners_block.py` fails if it changes, so a new exception needs the owner's decision.
+
+#### What a failed check stops
+
+A failed check stops three things:
+
+1. **The merge.** Every check marked Yes in the table above is a required check on `main`, and nobody can bypass them.
+2. **The `main` image.** After a merge, CI runs again on the merged commit. The Publish images workflow waits for that run and publishes the commit's image, as `main` and `sha-<commit>`, only if it passed. Deployments that follow `main` therefore never receive a commit whose CI failed. Until December 2026 the two workflows ran side by side, and seven merges whose CI failed were published.
+3. **A release.** A version tag is published only for a commit whose release CI and Demo E2E runs passed.
+
+`tests/unit/test_ci_scanners_block.py` fails if Publish images could name an image before it has checked CI.
+
+Two things are not stopped. A server that is updated by hand from a checkout of the code runs whatever was checked out, so check that CI passed on that commit first. An image that is already running keeps running when a later scan fails (see [When a new advisory is published](#when-a-new-advisory-is-published)).
 
 #### Daily scan of `main`
 
@@ -580,6 +596,11 @@ MD4, MD5 (for security purposes), RC4, single DES, 3DES, SHA-1 (for security pur
 | eslint-plugin-security | JS security linting | https://github.com/eslint-community/eslint-plugin-security |
 
 ## Changelog
+
+- **2026-12-16**: A failed check on `main` stops its image from being published
+  - New section: [What a failed check stops](#what-a-failed-check-stops)
+  - CodeQL checks all the code on a pull request, not only the changed lines
+  - The high CodeQL findings are fixed in the code, except three lines the owner accepted (see the `codeql` job). No query was switched off and no finding was dismissed in GitHub
 
 - **2026-12-06**: This document says what happens when an advisory is published and what the scans don't cover
   - New sections: [When a new advisory is published](#when-a-new-advisory-is-published) and [What the scans don't cover](#what-the-scans-dont-cover)

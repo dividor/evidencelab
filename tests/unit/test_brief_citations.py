@@ -2,6 +2,7 @@
 
 import copy
 import json
+import time
 
 import pytest
 
@@ -630,6 +631,21 @@ class TestAgentReferenceList:
         self, entries
     ):
         text = f"{PROSE}\n\n## References\n\n{entries}\n"
+        assert bc.strip_trailing_reference_list(text) == PROSE
+
+    def test_strip_trailing_reference_list_when_line_is_long_then_still_fast(self):
+        # A bullet followed by a long run of spaces took time that grew with
+        # the square of its length: 15 seconds for this line on the machine
+        # that measured it, and a few milliseconds since.
+        text = f"{PROSE}\n\n* {' ' * 200_000}x"
+        started = time.perf_counter()
+        assert bc.strip_trailing_reference_list(text) == text
+        assert time.perf_counter() - started < 2
+
+    def test_strip_trailing_reference_list_when_bullet_widely_spaced_then_removed(self):
+        text = (
+            f"{PROSE}\n\nSources\n*      WFP (2023), Annual report [1]\n-\tFAO [2, 3]"
+        )
         assert bc.strip_trailing_reference_list(text) == PROSE
 
     def test_strip_trailing_reference_list_when_entries_inline_then_removed(self):

@@ -130,7 +130,7 @@ SMTP_USE_TLS=true
 APP_BASE_URL=https://yourdomain.com    # Used in email links
 ```
 
-If `SMTP_HOST` is left empty, emails are silently skipped (but logged to the container output so you can still see verification tokens during development).
+If `SMTP_HOST` is left empty, no email is sent, so nobody can verify a new account or reset a password. The API log then names each email it skipped, with the address and the subject. It never shows the email's content, because the link in it gives access to the account. To receive these emails during development, use Mailpit (step 6 below).
 
 **Token lifetimes** (optional, in seconds):
 ```env

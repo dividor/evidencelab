@@ -128,6 +128,15 @@ def _get_client_ip(scope: dict) -> str:
     return client[0] if client else "unknown"
 
 
+def _sign_in_kind(principal: dict) -> str:
+    """How a caller proved who they are, for the server log.
+
+    The log gets the kind only. Who called is in the audit log, with the call
+    itself (``mcp_server.audit.log_mcp_call``).
+    """
+    return "API key" if principal.get("type") == "api_key" else "signed-in user"
+
+
 async def _read_body_up_to(request: Request, limit: int) -> bytes | None:
     """The request's body, or None as soon as it is known to exceed *limit* bytes."""
     declared = request.headers.get("content-length", "")
@@ -467,7 +476,7 @@ class MCPApp:
                     )
                     request_client_ip.set(_get_client_ip(scope))
                     await limit_to_principal(principal or {})
-                    logger.info("MCP auth OK: %s", principal)
+                    logger.info("MCP auth OK (%s)", _sign_in_kind(principal))
                 except PermissionError as exc:
                     logger.warning("MCP auth DENIED: %s", exc)
                     body = json.dumps({"detail": str(exc)}).encode()
