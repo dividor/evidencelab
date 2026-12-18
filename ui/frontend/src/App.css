@@ -4072,8 +4072,15 @@ h6,
   line-height: 1.35;
   color: var(--gray-900);
 }
-.citation-hover-meta {
+/* Page on the left, the language dropdown that translates the card on the
+   right. */
+.citation-hover-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-top: 2px;
+}
+.citation-hover-meta {
   font-size: 0.75rem;
   color: var(--gray-500);
 }

@@ -1,8 +1,7 @@
 import React, { memo, useRef, useEffect, useState, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { SearchResult } from '../types/api';
-import { LANGUAGES } from '../constants';
-import { RainbowText } from './RainbowText';
+import { LanguageSelector } from './LanguageSelector';
 import { TranslationErrorNotice } from './TranslationErrorNotice';
 import { SearchResultElements } from './SearchResultElements';
 import { buildOrderedElements, shouldShowSnippetText } from './searchResultCardUtils';
@@ -131,57 +130,13 @@ const ResultSubtitleRow = ({
             <div>
                 <MetadataSubtitle result={result} />
             </div>
-            <div
-                className="result-language-selector"
-                onClick={(e) => e.stopPropagation()}
-                style={{ position: 'relative', display: 'inline-block', flexShrink: 0 }}
-            >
-                {result.is_translating && (
-                    <div
-                        className="rainbow-overlay translating-dropdown"
-                        style={{
-                            position: 'absolute',
-                            top: 0,
-                            left: 0,
-                            width: '100%',
-                            height: '100%',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            background: 'white',
-                            pointerEvents: 'none',
-                            fontSize: '0.8rem',
-                            borderRadius: '4px',
-                            zIndex: 1
-                        }}
-                    >
-                        <RainbowText text={LANGUAGES[result.translated_language || 'en'] || '...'} />
-                    </div>
-                )}
-                <select
-                    aria-label="Language"
-                    value={result.translated_language || result.language || result.metadata?.language || 'en'}
-                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                        onLanguageChange(result, e.target.value)
-                    }
-                    style={{
-                        fontSize: '0.8rem',
-                        padding: '2px 4px',
-                        border: 'none',
-                        borderRadius: '4px',
-                        backgroundColor: 'transparent',
-                        color: '#6b7280',
-                        cursor: 'pointer',
-                        visibility: result.is_translating ? 'hidden' : 'visible'
-                    }}
-                >
-                    {Object.entries(LANGUAGES).map(([code, name]) => (
-                        <option key={code} value={code}>
-                            {name}
-                        </option>
-                    ))}
-                </select>
-            </div>
+            <LanguageSelector
+                value={result.translated_language || result.language || result.metadata?.language || 'en'}
+                isTranslating={Boolean(result.is_translating)}
+                translatingLang={result.translated_language}
+                onChange={(newLang) => onLanguageChange(result, newLang)}
+                style={{ flexShrink: 0 }}
+            />
         </div>
     );
 };

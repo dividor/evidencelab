@@ -4,8 +4,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { SearchResult, DrilldownNode, SummaryModelConfig } from '../types/api';
 import API_BASE_URL from '../config';
-import { LANGUAGES } from '../constants';
 import { RainbowText } from './RainbowText';
+import { LanguageSelector } from './LanguageSelector';
 import { TranslationErrorNotice } from './TranslationErrorNotice';
 import { AiSummaryWithCitations } from './AiSummaryWithCitations';
 import { AiSummaryReferences } from './AiSummaryReferences';
@@ -630,70 +630,6 @@ const DrilldownNavRow = ({
   </div>
 );
 
-const LanguageSelector = ({
-  selectedLang,
-  isTranslating,
-  translatingLang,
-  onLanguageChange,
-}: {
-  selectedLang: string;
-  isTranslating: boolean;
-  translatingLang?: string | null;
-  onLanguageChange: (newLang: string) => void;
-}) => (
-  <div
-    className="result-language-selector"
-    onClick={(e) => e.stopPropagation()}
-    style={{ position: 'relative', display: 'inline-block', marginLeft: 'auto' }}
-  >
-    {isTranslating && (
-      <div
-        className="rainbow-overlay translating-dropdown"
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: '#fefce8',
-          pointerEvents: 'none',
-          fontSize: '0.8rem',
-          borderRadius: '4px',
-          zIndex: 1
-        }}
-      >
-        <RainbowText text={LANGUAGES[translatingLang || 'en'] || '...'} />
-      </div>
-    )}
-    <select
-      aria-label="Language"
-      value={selectedLang}
-      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-        onLanguageChange(e.target.value)
-      }
-      style={{
-        fontSize: '0.8rem',
-        padding: '2px 4px',
-        border: 'none',
-        borderRadius: '4px',
-        backgroundColor: 'transparent',
-        color: '#6b7280',
-        cursor: 'pointer',
-        visibility: isTranslating ? 'hidden' : 'visible'
-      }}
-    >
-      {Object.entries(LANGUAGES).map(([code, name]) => (
-        <option key={code} value={code}>
-          {name}
-        </option>
-      ))}
-    </select>
-  </div>
-);
-
 const AiSummaryHeader = ({
   isDrilldown,
   collapsed,
@@ -723,10 +659,12 @@ const AiSummaryHeader = ({
     </h3>
     {aiSummary && !loading && !showGraph && onLanguageChange && (
       <LanguageSelector
-        selectedLang={selectedLang}
+        value={selectedLang}
         isTranslating={isTranslating}
         translatingLang={translatingLang}
-        onLanguageChange={onLanguageChange}
+        onChange={onLanguageChange}
+        overlayBackground="#fefce8"
+        style={{ marginLeft: 'auto' }}
       />
     )}
     <button className="ai-summary-toggle" type="button" onClick={onToggleCollapsed}>
