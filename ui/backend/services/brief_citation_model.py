@@ -87,11 +87,13 @@ REFERENCE_HEADING_RE = re.compile(
 
 # One entry of such a list: a `[n]` marker or a short list number first
 # (optionally after a bullet), or a bullet whose text carries a marker. A
-# four-digit year followed by a period is prose, not a list number.
+# four-digit year followed by a period is prose, not a list number. One `\s`
+# before `.*`, not `\s+`: both can match spaces, so a long run of them made the
+# matching time grow with the square of the line's length.
 REFERENCE_ENTRY_RE = re.compile(
     r"^\s*(?:"
     r"(?:[-*+\u2022]\s*)?(?:\[\d+(?:,\s*\d+)*\]|\d{1,3}[.)]\s)"
-    r"|[-*+\u2022]\s+.*\[\d+(?:,\s*\d+)*\]"
+    r"|[-*+\u2022]\s.*\[\d+(?:,\s*\d+)*\]"
     r")"
 )
 

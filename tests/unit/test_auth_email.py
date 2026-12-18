@@ -1,10 +1,11 @@
 """Unit tests for the email sending utility."""
 
+import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ui.backend.auth.email import send_email
+from ui.backend.auth.email import password_reset_email_html, send_email
 
 
 class TestSendEmail:
@@ -16,6 +17,22 @@ class TestSendEmail:
         with patch("ui.backend.auth.email.SMTP_HOST", ""):
             # Should not raise
             await send_email("user@test.com", "Test", "<p>Hello</p>")
+
+    @pytest.mark.asyncio
+    async def test_skipped_email_when_logged_then_its_link_is_not(self, caplog):
+        """The link in a reset email opens the account, so it never reaches the
+        log; the log still says which email was skipped and why."""
+        link = "https://example.org?reset-password=the-token"
+        body = password_reset_email_html(link)
+        with (
+            patch("ui.backend.auth.email.SMTP_HOST", ""),
+            caplog.at_level(logging.DEBUG),
+        ):
+            await send_email("user@test.com", "Reset your password", body)
+        assert "the-token" not in caplog.text
+        assert "reset-password" not in caplog.text
+        assert "user@test.com (Reset your password)" in caplog.text
+        assert "SMTP_HOST is not set" in caplog.text
 
     @pytest.mark.asyncio
     async def test_sends_email_when_configured(self):

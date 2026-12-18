@@ -9,6 +9,8 @@ import time
 import pytest
 from starlette.requests import Request
 
+from mcp_server import rate_limit
+from mcp_server.audit import request_auth
 from mcp_server.auth import verify_mcp_auth
 
 
@@ -42,7 +44,10 @@ def _no_browser_key(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_valid_env_api_key(monkeypatch):
-    """A request with the correct API_SECRET_KEY header passes auth."""
+    """A request with the correct API_SECRET_KEY header passes auth.
+
+    The caller is named "env_key" and no hash of the key is kept: whoever set
+    up the site chose it, so a short one could be guessed from its hash."""
     monkeypatch.setenv("API_SECRET_KEY", "test-secret-key-123")
 
     request = _make_request(headers={"x-api-key": "test-secret-key-123"})
@@ -50,8 +55,20 @@ async def test_valid_env_api_key(monkeypatch):
 
     assert info["type"] == "api_key"
     assert info["user_id"] == "env_key"
-    expected_hash = hashlib.sha256(b"test-secret-key-123").hexdigest()[:16]
-    assert info["key_hash"] == expected_hash
+    assert info["key_hash"] is None
+    assert hashlib.sha256(b"test-secret-key-123").hexdigest()[:16] not in str(info)
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_when_global_key_then_counted_as_one_caller(monkeypatch):
+    """Without a key hash, the rate limiter counts the global key by its name."""
+    monkeypatch.setenv("API_SECRET_KEY", "test-secret-key-123")
+    request = _make_request(headers={"x-api-key": "test-secret-key-123"})
+    token = request_auth.set(await verify_mcp_auth(request))
+    try:
+        assert rate_limit._caller() == "env_key"
+    finally:
+        request_auth.reset(token)
 
 
 @pytest.mark.asyncio

@@ -206,7 +206,8 @@ def password_reset_email_html(reset_url: str) -> str:
 
 
 async def send_email(to: str, subject: str, body_html: str) -> None:
-    """Send an email via SMTP.
+    """Send an email via SMTP. Without ``SMTP_HOST`` nothing is sent, and the
+    log names the email that was skipped, never its content.
 
     Args:
         to: Recipient email address.
@@ -214,12 +215,13 @@ async def send_email(to: str, subject: str, body_html: str) -> None:
         body_html: HTML body content.
     """
     if not SMTP_HOST:
-        logger.warning("SMTP_HOST not configured — skipping email to %s", to)
-        logger.info(
-            "Email content for %s:\n  Subject: %s\n  Body: %s",
+        # The content stays out of the log: its link signs in, or resets the
+        # password of, the person it was written to.
+        logger.warning(
+            "Email not sent to %s (%s): SMTP_HOST is not set. Use a mail server, "
+            "or Mailpit in development, to receive it.",
             to,
             subject,
-            body_html,
         )
         return
 
