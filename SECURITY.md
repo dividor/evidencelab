@@ -224,7 +224,7 @@ Dependabot's version updates (`.github/dependabot.yml`) open PRs for newer versi
 
 - **Python (pip)**: `requirements.txt`, `ui/backend/requirements.txt` and `notebooks/requirements.txt`
 - **JavaScript (npm)**: `ui/frontend/package.json`, `mcp_server/resources/heatmap/package.json` and `.github/review/ux/package.json`
-- **Python (pip)**, the embedding server: `docker/embedding/requirements.txt`
+- **Python (pip)**, the embedding server: `docker/embedding/requirements.txt`, which Dependabot regenerates from `requirements.in` with pip-compile
 - **Docker**: the base images in `Dockerfile`, `ui/frontend/Dockerfile*` and each service image in `docker/<name>/`. Major versions are left out. Qdrant moves only between patch releases, because it can't skip a minor version when it opens its data, and the embedding server's Python stays on 3.12
 - **GitHub Actions**: the pinned actions
 

@@ -11,6 +11,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - CodeQL, GitHub's code analysis, checks the Python code, the JavaScript and TypeScript code and the GitHub workflows on every pull request, every release and every day. A high or critical finding fails the build (#842).
 - Reading footnote numbers during document processing no longer slows down sharply on text that starts with many `[^`. A crafted document could stall a pipeline worker for minutes (#842).
 - zizmor checks the GitHub workflows on every pull request, release and daily scan, and any finding fails the build. To pass it, no checkout keeps the GitHub token, nothing is cached between runs, every permission is documented, and only jobs in the `ENV1` environment read secrets. Dependabot waits 7 days after a release before it proposes a version update; security updates are not delayed (#842).
+- Dependabot's updates to the embedding server's packages can pass CI. Dependabot regenerates `docker/embedding/requirements.txt` with pip-compile, which pins PyTorch as `torch==X+cpu`; pip-audit can't look that version up on PyPI, so every such pull request failed. The list now keeps the `+cpu` version, and CI audits it as the same release without `+cpu`. torch moves to 2.16.0, transformers to 5.27.0, FastAPI to 0.166.0 and uvicorn to 0.56.0 in the embedding server.
 
 ### Heatmapper
 

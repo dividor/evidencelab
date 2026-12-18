@@ -20,6 +20,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.ci.embedding_audit_requirements import without_local_versions
+
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,6 +93,14 @@ def test_pip_audit_when_read_then_fails_the_build_on_an_advisory():
     step = STEPS[PIP_AUDIT]
     _assert_step_can_fail(step)
     audited = set(re.findall(r"-r (\S+)", step["run"]))
+    # The embedding server's list is audited through a copy without +cpu,
+    # written by embedding_audit_requirements.py from the list itself.
+    (convert,) = re.findall(
+        r"embedding_audit_requirements\.py (\S+) (\S+)", step["run"]
+    )
+    source, copy = convert
+    audited.remove(copy)
+    audited.add(source)
     # Every requirements file in the repository, not a chosen few.
     assert audited == set(_tracked("*requirements*.txt"))
 
@@ -98,16 +108,23 @@ def test_pip_audit_when_read_then_fails_the_build_on_an_advisory():
 def test_pip_audit_when_read_then_embedding_server_audit_skips_no_package():
     # The embedding server's file is a complete list of exact versions, checked
     # as written. --strict fails the step when a package can't be looked up:
-    # torch pinned as 2.15.0+cpu was skipped as "not found on PyPI".
-    lines = [
-        line
-        for line in STEPS[PIP_AUDIT]["run"].splitlines()
-        if "docker/embedding/requirements.txt" in line
+    # torch pinned as 2.15.0+cpu was skipped as "not found on PyPI", so CI
+    # audits a copy with the +cpu label removed.
+    lines = STEPS[PIP_AUDIT]["run"].splitlines()
+    (convert,) = [line for line in lines if "embedding_audit_requirements.py" in line]
+    assert convert.split()[2:] == [
+        "docker/embedding/requirements.txt",
+        '"$RUNNER_TEMP/embedding-requirements.txt"',
     ]
-    assert len(lines) == 1
-    assert {"--no-deps", "--disable-pip", "--strict"} <= set(lines[0].split())
+    (audit,) = [
+        line
+        for line in lines
+        if line.startswith("pip-audit") and "embedding-requirements.txt" in line
+    ]
+    assert {"--no-deps", "--disable-pip", "--strict"} <= set(audit.split())
     pins = (ROOT / "docker" / "embedding" / "requirements.txt").read_text()
-    assert re.search(r"^torch==[\d.]+$", pins, re.MULTILINE)
+    assert re.search(r"^torch==[\d.]+\+cpu$", pins, re.MULTILINE)
+    assert re.search(r"^torch==[\d.]+$", without_local_versions(pins), re.MULTILINE)
 
 
 def test_npm_audit_when_read_then_web_app_audit_fails_on_high_or_critical():

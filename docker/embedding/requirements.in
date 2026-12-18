@@ -1,13 +1,21 @@
 # Top-level packages for the embedding server image (docker/embedding/Dockerfile).
-# requirements.txt holds the full, exact set installed from these.
+# requirements.txt holds the full, exact set installed from these. pip-compile
+# writes it, and so does Dependabot, which runs pip-compile whenever a
+# requirements.in sits beside a requirements.txt. To regenerate it by hand,
+# in a Python 3.12 Linux container:
+#   pip install pip-tools==7.7.0
+#   pip-compile --allow-unsafe --no-header --no-annotate \
+#     --output-file=requirements.txt requirements.in
+# then put the comment at the top of requirements.txt back.
 --extra-index-url https://download.pytorch.org/whl/cpu
-# PyTorch's CPU-only build, for both amd64 and arm64: no CUDA libraries.
-# The plain version is pinned so pip-audit can look it up on PyPI. pip still
-# installs 2.15.0+cpu from PyTorch's index, because a local version sorts
-# above the plain one, and the Dockerfile fails if it ever doesn't.
-torch==2.15.0
+# PyTorch's CPU-only build, for both amd64 and arm64: no CUDA libraries. The
+# +cpu version exists only on PyTorch's index, so pip-audit can't look it up
+# on PyPI; CI audits it as the plain version, the same release
+# (scripts/ci/embedding_audit_requirements.py). The Dockerfile fails if the
+# installed torch is ever not the CPU-only build.
+torch==2.16.0+cpu
 sentence-transformers==6.3.0
-transformers==5.26.0
+transformers==5.27.0
 huggingface-hub==2.6.0
-fastapi==0.165.2
-uvicorn==0.55.0
+fastapi==0.166.0
+uvicorn==0.56.0
