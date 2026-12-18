@@ -153,9 +153,10 @@ def test_npm_audit_when_read_then_every_npm_app_is_audited():
 def _dependabot_dirs(ecosystem: str) -> set[str]:
     config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())
     return {
-        update["directory"].strip("/") or "."
+        directory.strip("/") or "."
         for update in config["updates"]
         if update["package-ecosystem"] == ecosystem
+        for directory in update.get("directories", [update.get("directory")])
     }
 
 
