@@ -19,7 +19,7 @@ setuptools==84.2.1
 
 # PDF processing
 PyMuPDF==1.28.2
-pdfplumber==0.11.9
+pdfplumber==0.11.11
 
 # Docling for advanced PDF parsing with dependencies
 docling==2.158.0
