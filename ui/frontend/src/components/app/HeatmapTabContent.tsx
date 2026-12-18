@@ -2538,7 +2538,10 @@ export const HeatmapTabContent: React.FC<HeatmapTabContentProps> = ({
             if (axios.isCancel(error)) return;
             const status = cellRequestStatus(error);
             failedStatuses.push(status);
-            console.error(`Heatmap cell ${cellKey} failed (HTTP ${status ?? 'n/a'}):`, error);
+            // The cell's name is its row and column values, such as a document
+            // title, so it goes in as a value: the console reads `%` signs in
+            // its first argument as formatting.
+            console.error('Heatmap cell %s failed (HTTP %s):', cellKey, status ?? 'n/a', error);
             accumulatedResults[cellKey] = [];
             setGridResults((prev) => ({ ...prev, [cellKey]: [] }));
           }

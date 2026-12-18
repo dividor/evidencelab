@@ -125,9 +125,13 @@ async def handle_a2a_request(
                 rpc_id, params, scope, send, method, _auth, client_ip, principal
             )
         elif method == "tasks/get":
-            await _handle_tasks_get(rpc_id, params, send, principal)
+            await _handle_tasks_get(
+                rpc_id, params, send, method, _auth, client_ip, principal
+            )
         elif method == "tasks/cancel":
-            await _handle_tasks_cancel(rpc_id, params, send, principal)
+            await _handle_tasks_cancel(
+                rpc_id, params, send, method, _auth, client_ip, principal
+            )
         else:
             await _send_error(
                 send, rpc_id, JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method}"
@@ -273,36 +277,54 @@ async def _handle_tasks_send_subscribe(
     )
 
 
-def _check_task_ownership(
-    entry: tuple[Task, str | None] | None,
+def _find_own_task(
     task_id: str,
+    method: str,
+    auth_info: Dict[str, Any],
+    client_ip: str,
     principal: str | None,
-) -> tuple[Task | None, str | None]:
-    """Return (task, error_message).
+) -> Task | None:
+    """The stored task, or None when there is none that ``principal`` may use.
 
-    Returns an error when the task does not exist or when ``principal`` does not
-    own it.  Two principals are considered equal when either side is ``None``
+    Two principals are considered equal when either side is ``None``
     (auth disabled / legacy client) so that deployments without REQUIRE_AUTH
     still work correctly.
+
+    A task that belongs to someone else also gives None, so the caller gets the
+    same "not found" answer and can't learn that the task exists. The attempt
+    goes to the audit log, which is where administrators see who called.
     """
+    from mcp_server.audit import log_mcp_call
+
+    entry = _tasks.get(task_id)
     if entry is None:
-        return None, f"Task not found: {task_id}"
+        return None
     task, owner = entry
-    if principal is not None and owner is not None and principal != owner:
-        # Return the same "not found" message to avoid leaking that the task
-        # exists but belongs to a different user.
-        logger.warning(
-            "A2A ownership mismatch: principal=%r owner=%r task=%s",
-            principal,
-            owner,
-            task_id,
-        )
-        return None, f"Task not found: {task_id}"
-    return task, None
+    if principal is None or owner is None or principal == owner:
+        return task
+    logger.warning("A2A %s refused: the task belongs to another caller", method)
+    log_mcp_call(
+        tool_name=method,
+        auth_info=auth_info,
+        client_ip=client_ip,
+        input_params={"task_id": task_id},
+        output_summary="",
+        duration_ms=0.0,
+        status="error",
+        error_message="The task belongs to another caller",
+        protocol="a2a",
+    )
+    return None
 
 
 async def _handle_tasks_get(
-    rpc_id: Any, params: Any, send, principal: str | None
+    rpc_id: Any,
+    params: Any,
+    send,
+    method: str,
+    auth_info: Dict[str, Any],
+    client_ip: str,
+    principal: str | None,
 ) -> None:
     """tasks/get — retrieve a previously submitted task."""
     try:
@@ -311,11 +333,11 @@ async def _handle_tasks_get(
         await _send_error(send, rpc_id, JSONRPC_INVALID_PARAMS, str(exc))
         return
 
-    task, err = _check_task_ownership(
-        _tasks.get(query_params.id), query_params.id, principal
-    )
+    task = _find_own_task(query_params.id, method, auth_info, client_ip, principal)
     if task is None:
-        await _send_error(send, rpc_id, A2A_TASK_NOT_FOUND, err or "Task not found")
+        await _send_error(
+            send, rpc_id, A2A_TASK_NOT_FOUND, f"Task not found: {query_params.id}"
+        )
         return
 
     response = JSONRPCResponse(id=rpc_id, result=task.model_dump(exclude_none=True))
@@ -323,7 +345,13 @@ async def _handle_tasks_get(
 
 
 async def _handle_tasks_cancel(
-    rpc_id: Any, params: Any, send, principal: str | None
+    rpc_id: Any,
+    params: Any,
+    send,
+    method: str,
+    auth_info: Dict[str, Any],
+    client_ip: str,
+    principal: str | None,
 ) -> None:
     """tasks/cancel — cancel a task (not supported for completed tasks)."""
     try:
@@ -332,9 +360,11 @@ async def _handle_tasks_cancel(
         await _send_error(send, rpc_id, JSONRPC_INVALID_PARAMS, str(exc))
         return
 
-    task, err = _check_task_ownership(_tasks.get(id_params.id), id_params.id, principal)
+    task = _find_own_task(id_params.id, method, auth_info, client_ip, principal)
     if task is None:
-        await _send_error(send, rpc_id, A2A_TASK_NOT_FOUND, err or "Task not found")
+        await _send_error(
+            send, rpc_id, A2A_TASK_NOT_FOUND, f"Task not found: {id_params.id}"
+        )
         return
 
     if task.status.state == TaskState.COMPLETED:

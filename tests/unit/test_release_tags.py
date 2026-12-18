@@ -240,6 +240,63 @@ B156148_RUNS = [
 ]
 
 
+class TestCheckBranchCi:
+    """An image gets the name ``main`` only for a commit whose CI passed there."""
+
+    def test_check_branch_ci_when_push_run_passed_then_accepted(self):
+        runs = [_run("CI", branch="main"), _run("Publish images", branch="main")]
+        assert rt.check_branch_ci(runs, "main", SHA) == "CI passed for 3db0bba on main"
+
+    def test_check_branch_ci_when_patch_branch_then_its_own_run_counts(self):
+        runs = [_run("CI", branch="release-1.7")]
+        assert "on release-1.7" in rt.check_branch_ci(runs, "release-1.7", SHA)
+        with pytest.raises(rt.NotFinished):
+            rt.check_branch_ci(runs, "main", SHA)
+
+    @pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out"])
+    def test_check_branch_ci_when_run_did_not_pass_then_refused(self, conclusion):
+        runs = [_run("CI", branch="main", conclusion=conclusion)]
+        with pytest.raises(ValueError, match=f"ended '{conclusion}'") as refused:
+            rt.check_branch_ci(runs, "main", SHA)
+        assert not isinstance(refused.value, rt.NotFinished)
+
+    @pytest.mark.parametrize("status", ["queued", "in_progress", "waiting"])
+    def test_check_branch_ci_when_run_is_going_then_not_finished(self, status):
+        runs = [_run("CI", branch="main", status=status)]
+        with pytest.raises(rt.NotFinished, match="hasn't finished"):
+            rt.check_branch_ci(runs, "main", SHA)
+
+    @pytest.mark.parametrize(
+        "other",
+        [
+            _run("CI", event="pull_request", branch="fix/x"),
+            _run("CI", event="schedule", branch="main"),
+            _run("CI", event="workflow_dispatch", branch="main"),
+            _run("CI", branch="v1.7.1-rc.1"),
+            _run("CI", branch="main", sha=OLDER_SHA),
+            _run("Demo E2E", branch="main"),
+        ],
+        ids=["pull-request", "daily", "by-hand", "tag", "other-commit", "other-run"],
+    )
+    def test_check_branch_ci_when_only_another_run_passed_then_still_waits(self, other):
+        with pytest.raises(rt.NotFinished, match="has not started"):
+            rt.check_branch_ci([other], "main", SHA)
+
+    def test_check_branch_ci_when_run_again_then_newest_decides(self):
+        failed = _run("CI", branch="main", conclusion="failure", number=7)
+        passed = _run("CI", branch="main", number=8)
+        assert rt.check_branch_ci([passed, failed], "main", SHA)
+        failed["run_number"] = 9
+        with pytest.raises(ValueError, match="ended 'failure'"):
+            rt.check_branch_ci([passed, failed], "main", SHA)
+
+    def test_check_branch_ci_when_other_branch_or_short_commit_then_refused(self):
+        with pytest.raises(ValueError, match="not 'feat/x'"):
+            rt.check_branch_ci([_run("CI", branch="feat/x")], "feat/x", SHA)
+        with pytest.raises(ValueError, match="full 40-character"):
+            rt.check_branch_ci([], "main", SHA[:7])
+
+
 class TestCheckTested:
     def test_check_tested_when_ci_and_demo_passed_then_accepted(self):
         runs = [_run("CI", number=2130), _run("Demo E2E", number=320)]
@@ -439,6 +496,25 @@ class TestMain:
         assert rt.main([*args, "--missing-is-pending"]) == 3
         assert "waiting: CI has no release run" in capsys.readouterr().err
         assert rt.main(args) == 1
+
+    @pytest.mark.parametrize(
+        "runs, code, text",
+        [
+            ([_run("CI", branch="main")], 0, "CI passed for 3db0bba on main"),
+            ([_run("CI", branch="main", status="in_progress")], 3, "waiting: CI for"),
+            ([], 3, "waiting: CI has not started for 3db0bba on main"),
+            ([_run("CI", branch="main", conclusion="failure")], 1, "error: CI for"),
+        ],
+    )
+    def test_main_when_check_branch_ci_then_exit_code_says_what_to_do(
+        self, tmp_path, capsys, runs, code, text
+    ):
+        listing = tmp_path / "runs.json"
+        listing.write_text(json.dumps({"workflow_runs": runs}))
+        args = ["check-branch-ci", "--branch", "main", "--sha", SHA]
+        assert rt.main([*args, "--runs", str(listing)]) == code
+        printed = capsys.readouterr()
+        assert text in printed.out + printed.err
 
     def test_main_when_source_tag_then_prints_fixed_name(self, capsys):
         assert rt.main(["source-tag", "--sha", SHA]) == 0

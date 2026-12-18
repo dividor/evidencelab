@@ -186,6 +186,12 @@ jobs:
       actions: read          # the analysis reads this run's workflow details
       contents: read         # check out the code
       security-events: write # upload the results to the Security tab
+    env:
+      # Report findings in all the code on a pull request too. By default
+      # CodeQL reports there only on the changed lines, so a finding elsewhere
+      # passed the pull request and failed CI after the merge: main stayed red
+      # from 6 to 16 December 2026.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
     strategy:
       fail-fast: false
       matrix:

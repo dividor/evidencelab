@@ -965,6 +965,58 @@ def _pdf_path_sync(doc_id: str, data_source: Optional[str]) -> Path:
 ALLOWED_FILE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 
 
+def _path_under_data(file_path: str) -> tuple[Path, Path]:
+    """The real path of a requested file, and the same path from ``data/``.
+
+    ``file_path`` comes from the address, so it is untrusted. Every step that
+    reads it is here: it is decoded, put in its final form (``realpath``
+    follows symbolic links and removes ``.`` and ``..``) and then refused
+    unless that final path is inside the data folder. Nothing touches the file
+    before that check.
+    """
+    # Security: URL decode the path to catch encoded traversal attempts
+    # Double decode to catch double-encoding attacks (%252e%252e -> %2e%2e -> ..)
+    decoded_path = unquote(unquote(file_path))
+
+    # Reject null bytes which can be used for path truncation attacks
+    if "\x00" in decoded_path or "\x00" in file_path:
+        logger.warning(f"Null byte injection attempt blocked: {file_path}")
+        raise HTTPException(status_code=400, detail="Invalid file path")
+
+    # Check for path traversal sequences in decoded path
+    if ".." in decoded_path:
+        logger.warning(f"Path traversal attempt blocked: {file_path}")
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    # Convert absolute path to relative if needed
+    # Images may be stored with DATA_MOUNT_PATH prefix, need to convert to data/ prefix
+    data_mount_path = os.environ.get("DATA_MOUNT_PATH") or "/mnt/files/evaluation-db"
+    # Strip leading slash from both for comparison (since file_path comes from URL)
+    data_mount_normalized = data_mount_path.lstrip("/")
+    if data_mount_normalized and decoded_path.startswith(data_mount_normalized):
+        # Replace mount path with 'data'
+        decoded_path = "data" + decoded_path[len(data_mount_normalized) :]
+
+    # Files are relative to APP_ROOT (defaults to /app)
+    app_root = os.environ.get("APP_ROOT", "/app")
+    data_folder = os.path.realpath(os.path.join(app_root, "data"))
+    try:
+        full_path = os.path.realpath(os.path.join(app_root, decoded_path))
+    except (ValueError, OSError) as e:
+        logger.warning(f"Invalid path resolution: {file_path} - {e}")
+        raise HTTPException(status_code=400, detail="Invalid file path")
+
+    # The separator matters: without it, a sibling folder named data-old
+    # would count as inside data.
+    if not full_path.startswith(data_folder + os.sep):
+        logger.warning(
+            f"Path traversal attempt blocked (outside data dir): {file_path}"
+        )
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    return Path(full_path), Path(full_path).relative_to(data_folder)
+
+
 @router.get("/file/{file_path:path}")
 async def serve_file(file_path: str):
     """
@@ -972,55 +1024,11 @@ async def serve_file(file_path: str):
     Used for table images and other extracted content.
     """
     try:
-        # Security: URL decode the path to catch encoded traversal attempts
-        # Double decode to catch double-encoding attacks (%252e%252e -> %2e%2e -> ..)
-        decoded_path = unquote(unquote(file_path))
-
-        # Reject null bytes which can be used for path truncation attacks
-        if "\x00" in decoded_path or "\x00" in file_path:
-            logger.warning(f"Null byte injection attempt blocked: {file_path}")
-            raise HTTPException(status_code=400, detail="Invalid file path")
-
-        # Check for path traversal sequences in decoded path
-        if ".." in decoded_path:
-            logger.warning(f"Path traversal attempt blocked: {file_path}")
-            raise HTTPException(status_code=403, detail="Access denied")
-
-        # Convert absolute path to relative if needed
-        # Images may be stored with DATA_MOUNT_PATH prefix, need to convert to data/ prefix
-        data_mount_path = (
-            os.environ.get("DATA_MOUNT_PATH") or "/mnt/files/evaluation-db"
-        )
-        # Strip leading slash from both for comparison (since file_path comes from URL)
-        data_mount_normalized = data_mount_path.lstrip("/")
-        if data_mount_normalized and decoded_path.startswith(data_mount_normalized):
-            # Replace mount path with 'data'
-            decoded_path = "data" + decoded_path[len(data_mount_normalized) :]
-
-        # Construct full path - files are relative to APP_ROOT (defaults to /app)
-        app_root = Path(os.environ.get("APP_ROOT", "/app")).resolve()
-
-        # Resolve the path to get canonical form and prevent traversal
-        try:
-            full_path = (app_root / decoded_path).resolve()
-        except (ValueError, OSError) as e:
-            logger.warning(f"Invalid path resolution: {file_path} - {e}")
-            raise HTTPException(status_code=400, detail="Invalid file path")
-
-        # Verify the resolved path is under the allowed base directory
-        allowed_base = (app_root / "data").resolve()
-        try:
-            relative = full_path.relative_to(allowed_base)
-        except ValueError:
-            # Path is not under the allowed base directory
-            logger.warning(
-                f"Path traversal attempt blocked (outside data dir): {file_path}"
-            )
-            raise HTTPException(status_code=403, detail="Access denied")
+        full_path, relative = _path_under_data(file_path)
 
         # The first folder under data/ is the data source's storage name
         # (data_subdir): a signed-in user sees only their groups' images.
-        check_request_grant(relative.parts[0] if relative.parts else "")
+        check_request_grant(relative.parts[0])
 
         # Verify file extension is allowed
         if full_path.suffix.lower() not in ALLOWED_FILE_EXTENSIONS:

@@ -6,7 +6,10 @@ tested place:
 
 - A merge to ``main`` (or a push to a ``release-X.Y`` patch branch) builds the
   image once. It is published as ``sha-<7 characters of the commit>``, which
-  never moves, and as the branch name, which moves to the newest commit.
+  never moves, and as the branch name, which moves to the newest commit. Both
+  names are given only after the commit's own CI run on that branch passed, so
+  a deployment that follows ``main`` never picks up a commit that failed a
+  test or a security scan.
 - A release tag on a commit adds names to that commit's image without
   rebuilding it: ``vX.Y.Z-rc.N`` adds ``X.Y.Z-rc.N``; ``vX.Y.Z`` adds
   ``X.Y.Z``, plus ``X.Y`` and ``latest`` when it is the newest release of its
@@ -33,10 +36,13 @@ Usage:
   release_tags.py release-title --tag vX.Y.Z --tag-type tag --subject "<headline>"
   release_tags.py check-tested --sha <full commit> --runs <workflow runs JSON>
                   [--missing-is-pending]
+  release_tags.py check-branch-ci --branch main --sha <full commit>
+                  --runs <workflow runs JSON>
 
 Each command prints its result, one item per line, and exits non-zero with a
-message on anything it cannot accept. ``check-tested`` exits 3 when the release
-runs have not finished yet, so the workflow can wait for them.
+message on anything it cannot accept. ``check-tested`` and ``check-branch-ci``
+exit 3 when the runs have not finished yet, so the workflow can wait for them
+(scripts/release/wait_for_runs.sh).
 """
 
 from __future__ import annotations
@@ -52,6 +58,7 @@ from typing import Iterable, List, Optional, Sequence
 _VERSION_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$")
 _PATCH_BRANCH = re.compile(r"^release-\d+\.\d+$")
 _COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
+_FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 _SHORT_SHA = 7
 # Changes merged since the last release are listed under this heading, at the
 # top of CHANGELOG.md, until a release entry takes them.
@@ -112,11 +119,7 @@ def branch_image_tags(branch: str, sha: str, head: str) -> List[str]:
     moves only while ``sha`` is still the head, so a slower build of an older
     commit never moves it backwards.
     """
-    if branch != "main" and not _PATCH_BRANCH.match(branch):
-        raise ValueError(
-            f"Images are published from main and release-X.Y patch branches only, "
-            f"not {branch!r}"
-        )
+    _check_publishing_branch(branch)
     tags = [source_tag(sha)]
     if head == sha:
         tags.insert(0, branch)
@@ -251,7 +254,20 @@ _RELEASE_REF = re.compile(r"v\d+\.\d+\.\d+-rc\.\d+|release-\d+\.\d+")
 
 
 class NotFinished(ValueError):
-    """The release runs exist (or are about to) but have not all finished."""
+    """The runs exist (or are about to) but have not all finished."""
+
+
+def _check_full_commit(sha: str) -> None:
+    if not _FULL_COMMIT.fullmatch(sha):
+        raise ValueError(f"Expected a full 40-character commit hash, not {sha!r}")
+
+
+def _check_publishing_branch(branch: str) -> None:
+    if branch != "main" and not _PATCH_BRANCH.match(branch):
+        raise ValueError(
+            f"Images are published from main and release-X.Y patch branches only, "
+            f"not {branch!r}"
+        )
 
 
 def _run_problem(name: str, runs: List[dict], short: str) -> Optional[tuple]:
@@ -307,8 +323,7 @@ def check_tested(
     going, or (with ``missing_is_pending``, for a candidate tag whose runs are
     just starting) has not appeared yet. Raises ValueError for anything else.
     """
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise ValueError(f"Expected a full 40-character commit hash, not {sha!r}")
+    _check_full_commit(sha)
     short = sha[:_SHORT_SHA]
     runs = list(runs)
     problems = [
@@ -327,6 +342,44 @@ def check_tested(
     )
     if all(kind in pending for kind, _text in problems):
         raise NotFinished(message)
+    raise ValueError(message)
+
+
+def check_branch_ci(runs: Iterable[dict], branch: str, sha: str) -> str:
+    """Refuse to publish a branch commit whose CI run hasn't passed.
+
+    Only the run started by pushing this commit to ``branch`` counts: it runs
+    the tests and security scans on the commit itself. A pull request's run
+    tested a preview of the merge, and the daily scan runs no tests.
+
+    Raises :class:`NotFinished` while that run is going or has not appeared
+    yet (GitHub starts it together with the publishing run), and ValueError
+    when it failed or was cancelled.
+    """
+    _check_publishing_branch(branch)
+    _check_full_commit(sha)
+    short = sha[:_SHORT_SHA]
+    pushes = [
+        run
+        for run in runs
+        if run.get("name") == "CI"
+        and run.get("event") == "push"
+        and run.get("head_branch") == branch
+        and run.get("head_sha") == sha
+    ]
+    if not pushes:
+        raise NotFinished(f"CI has not started for {short} on {branch}")
+    problem = _run_problem("CI", pushes, short)
+    if problem is None:
+        return f"CI passed for {short} on {branch}"
+    kind, text = problem
+    message = (
+        f"{text}. An image is published only for a commit whose CI passed. A newer "
+        f"push to {branch} cancels an older commit's CI: the newer commit's image "
+        "is published instead"
+    )
+    if kind == "running":
+        raise NotFinished(text)
     raise ValueError(message)
 
 
@@ -382,6 +435,18 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="a release run that has not appeared yet is still to come (exit 3)",
     )
+
+    branch_ci = commands.add_parser(
+        "check-branch-ci", help="refuse a branch commit whose CI hasn't passed"
+    )
+    branch_ci.add_argument("--branch", required=True)
+    branch_ci.add_argument("--sha", required=True, help="the full commit hash")
+    branch_ci.add_argument(
+        "--runs",
+        required=True,
+        type=Path,
+        help="GitHub's workflow runs for the commit, as JSON",
+    )
     return parser
 
 
@@ -404,6 +469,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             output = check_tested(
                 listing["workflow_runs"], args.sha, args.missing_is_pending
             )
+        elif args.command == "check-branch-ci":
+            listing = json.loads(args.runs.read_text())
+            output = check_branch_ci(listing["workflow_runs"], args.branch, args.sha)
         else:
             output = release_title(args.tag, args.tag_type, args.subject)
     except NotFinished as exc:

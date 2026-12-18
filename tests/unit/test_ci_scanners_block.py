@@ -409,3 +409,52 @@ def test_codeql_when_read_then_every_language_is_analysed_and_findings_fail():
     gate = steps["Fail on high and critical CodeQL findings"]
     _assert_step_can_fail(gate)
     assert gate["run"] == "python3 scripts/ci/codeql_gate.py codeql-results"
+
+
+def test_codeql_when_read_then_only_the_owners_three_exceptions_are_accepted():
+    # The repository's owner accepted these on 17 December 2026: each checks a
+    # random key made in Admin > API Keys against its SHA-256 fingerprint, and
+    # a slow hash would stop every existing key from working. Changing this
+    # list needs the owner's decision, so this test names it in full.
+    from scripts.ci.codeql_gate import ACCEPTED
+
+    assert [(entry.rule, entry.path) for entry in ACCEPTED] == [
+        ("py/weak-sensitive-data-hashing", "ui/backend/auth/api_key_verify.py"),
+        ("py/weak-sensitive-data-hashing", "ui/backend/auth/active_auth.py"),
+        ("py/weak-sensitive-data-hashing", "mcp_server/auth.py"),
+    ]
+    assert all(entry.reason for entry in ACCEPTED)
+
+
+def test_codeql_when_read_then_pull_requests_are_checked_in_full():
+    # By default CodeQL reports only on a pull request's changed lines, so its
+    # check passed while main failed on the same code (6-16 December 2026).
+    assert JOBS["codeql"]["env"]["CODEQL_ACTION_DIFF_INFORMED_QUERIES"] == "false"
+
+
+def test_publishing_when_read_then_no_image_is_named_before_ci_passed():
+    """Deployments follow the image named ``main``. Until December 2026 it was
+    published whether or not the commit's CI passed."""
+    jobs = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "publish-images.yml").read_text()
+    )["jobs"]
+    waits = {
+        "merge": "Wait for this commit's CI and check it passed",
+        "release": "Wait for the release tests and check they passed",
+    }
+    naming = [
+        (job_name, index)
+        for job_name, job in jobs.items()
+        for index, step in enumerate(job["steps"])
+        if "imagetools create" in step.get("run", "")
+    ]
+    assert {job_name for job_name, _ in naming} == set(waits)
+    for job_name, index in naming:
+        steps = jobs[job_name]["steps"]
+        wait = next(i for i, s in enumerate(steps) if s.get("name") == waits[job_name])
+        assert wait < index
+        _assert_step_can_fail(steps[wait])
+        assert "if" not in steps[wait]
+        assert "scripts/release/wait_for_runs.sh" in steps[wait]["run"]
+        for step in steps[wait + 1 : index + 1]:
+            assert "always()" not in step.get("if", ""), step["name"]
