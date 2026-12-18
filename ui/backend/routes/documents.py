@@ -965,6 +965,12 @@ def _pdf_path_sync(doc_id: str, data_source: Optional[str]) -> Path:
 ALLOWED_FILE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 
 
+def _for_log(value: object) -> str:
+    """``value`` as one line of log text, its line breaks written as ``\\r``
+    and ``\\n``, so a value from a request can't start a fake log entry."""
+    return str(value).replace("\r", "\\r").replace("\n", "\\n")
+
+
 def _path_under_data(file_path: str) -> tuple[Path, Path]:
     """The real path of a requested file, and the same path from ``data/``.
 
@@ -980,12 +986,12 @@ def _path_under_data(file_path: str) -> tuple[Path, Path]:
 
     # Reject null bytes which can be used for path truncation attacks
     if "\x00" in decoded_path or "\x00" in file_path:
-        logger.warning(f"Null byte injection attempt blocked: {file_path}")
+        logger.warning("Null byte injection attempt blocked: %s", _for_log(file_path))
         raise HTTPException(status_code=400, detail="Invalid file path")
 
     # Check for path traversal sequences in decoded path
     if ".." in decoded_path:
-        logger.warning(f"Path traversal attempt blocked: {file_path}")
+        logger.warning("Path traversal attempt blocked: %s", _for_log(file_path))
         raise HTTPException(status_code=403, detail="Access denied")
 
     # Convert absolute path to relative if needed
@@ -1003,14 +1009,17 @@ def _path_under_data(file_path: str) -> tuple[Path, Path]:
     try:
         full_path = os.path.realpath(os.path.join(app_root, decoded_path))
     except (ValueError, OSError) as e:
-        logger.warning(f"Invalid path resolution: {file_path} - {e}")
+        logger.warning(
+            "Invalid path resolution: %s - %s", _for_log(file_path), _for_log(e)
+        )
         raise HTTPException(status_code=400, detail="Invalid file path")
 
     # The separator matters: without it, a sibling folder named data-old
     # would count as inside data.
     if not full_path.startswith(data_folder + os.sep):
         logger.warning(
-            f"Path traversal attempt blocked (outside data dir): {file_path}"
+            "Path traversal attempt blocked (outside data dir): %s",
+            _for_log(file_path),
         )
         raise HTTPException(status_code=403, detail="Access denied")
 
@@ -1032,7 +1041,7 @@ async def serve_file(file_path: str):
 
         # Verify file extension is allowed
         if full_path.suffix.lower() not in ALLOWED_FILE_EXTENSIONS:
-            logger.warning(f"Disallowed file type requested: {file_path}")
+            logger.warning("Disallowed file type requested: %s", _for_log(file_path))
             raise HTTPException(status_code=403, detail="File type not allowed")
 
         if not full_path.exists():

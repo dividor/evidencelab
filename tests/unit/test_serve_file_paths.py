@@ -1,5 +1,6 @@
 """GET /file/... serves images from the data folder and nothing else."""
 
+import logging
 from urllib.parse import quote
 
 import pytest
@@ -74,3 +75,24 @@ async def test_serve_file_when_absolute_path_outside_data_then_refused(root):
     with pytest.raises(HTTPException) as refused:
         await serve_file(str(root / "elsewhere" / "figure.png"))
     assert refused.value.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "requested",
+    [
+        # FastAPI hands the handler the path already decoded once.
+        "data/../x\nERROR forged entry",  # refused by the .. check
+        "config/x\r\nERROR forged entry",  # outside the data folder
+        "data/uneg/x\nERROR forged entry.txt",  # not an image
+    ],
+)
+async def test_serve_file_when_refused_then_path_is_logged_on_one_line(
+    root, caplog, requested
+):
+    with caplog.at_level(logging.WARNING, logger="ui.backend.routes.documents"):
+        with pytest.raises(HTTPException):
+            await serve_file(requested)
+    (message,) = [record.getMessage() for record in caplog.records]
+    assert "\n" not in message and "\r" not in message
+    assert "\\n" in message
