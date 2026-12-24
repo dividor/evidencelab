@@ -10,7 +10,7 @@ webdriver-manager==4.1.2
 # which pip-audit checks on every pull request.
 pillow==13.0.0
 lxml==6.2.1
-soupsieve==4.1.4
+soupsieve==4.1.5
 
 # The Python base image ships setuptools 79, which bundles copies of
 # jaraco.context and wheel with known advisories. pip-audit can't see bundled
