@@ -47,7 +47,7 @@ tokenizers==0.23.3
 tomlkit==0.15.3
 torch==2.16.0+cpu
 tqdm==4.70.1
-transformers==5.27.0
+transformers==5.27.1
 truststore==0.10.5
 typer==0.29.3
 typing-extensions==4.16.0
