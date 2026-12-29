@@ -22,14 +22,14 @@ PyMuPDF==1.28.2
 pdfplumber==0.11.9
 
 # Docling for advanced PDF parsing with dependencies
-docling==2.158.0
+docling==2.159.1
 docling-core==2.109.0
 # Held at 0.1.2: from 0.1.6 the add-in turns numbered paragraphs and list items
 # into headings, filing whole chapters under the wrong section and changing
 # their chunks. tests/unit/test_parser_heading_postprocessor.py fails if a
 # newer version still does.
 docling-hierarchical-pdf==0.1.2
-docling-ibm-models==4.0.5
+docling-ibm-models==4.0.6
 docling-parse==7.28.0
 # Reads Word files for Docling, and pipeline/processors/parsing/word_footnotes.py
 # reads their footnotes with it. Nothing else declares it.
