@@ -127,7 +127,7 @@ docker compose exec -T pipeline alembic upgrade head
 
 # Security scans
 bandit -r pipeline/ ui/backend/ mcp_server/ a2a_server/ scripts/ -ll   # what CI runs: fails on medium and above
-pip-audit -r requirements.txt --desc on
+python scripts/ci/pip_audit_gate.py -r requirements.txt   # what CI runs: fails on high and critical
 cd ui/frontend && npm audit --audit-level=high
 
 # Run pipeline on host (Mac/Linux, no Docker)
@@ -242,7 +242,7 @@ Follow `SECURITY.md` protocols. Key rules:
 - Password history enforcement, account lockout after N failures, email domain whitelist for registration.
 
 ### Dependency Advisories
-- **A critical or high advisory must never reach `main`.** Every dependency and image scanner fails CI on critical and high findings: pip-audit, Trivy on the API, web and six service images, npm audit of the Heatmapper app, and npm audit of the web app. `tests/unit/test_ci_scanners_block.py` fails if one goes back to only reporting. SECURITY.md's "Which checks block a merge" table must match.
+- **A critical or high advisory must never reach `main`.** Every dependency and image scanner fails CI on critical and high findings: pip-audit (through `scripts/ci/pip_audit_gate.py`, which also fails on an advisory it can't find a rating for), Trivy on the API, web and six service images, npm audit of the Heatmapper app, and npm audit of the web app. `tests/unit/test_ci_scanners_block.py` fails if one goes back to only reporting. SECURITY.md's "Which checks block a merge" table must match.
 - **A scanner that only reports is a defect, fixed at once.** Never add `|| true`, `continue-on-error`, `--exit-zero` or a "reports only" step, and never leave one in place. Until December 2026 the web app's npm audit only reported, and a critical advisory in plotly.js, a library shipped to every user, sat unread with an ordinary fix available.
 - **Fix findings with real upgrades.** No npm `overrides` or `resolutions`, no `--force`, no audit exceptions or ignore-lists. If no fixed version exists upstream, stop and tell the user which advisory and package chain it is.
 - **Read the scan before describing it.** Run the scanner and read each finding's package chain and fixed version before saying it "comes from" a package, "has no fix" or "is build-time only". Use `npm audit --package-lock-only --json` and `pip-audit -r requirements.txt` (never `npm install` on the host).
