@@ -52,7 +52,7 @@ truststore==0.10.5
 typer==0.29.3
 typing-extensions==4.16.0
 typing-inspection==0.4.5
-uvicorn==0.56.0
+uvicorn==0.58.0
 
 # The following packages are considered to be unsafe in a requirements file:
 setuptools==84.2.1
