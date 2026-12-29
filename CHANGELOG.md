@@ -6,6 +6,10 @@ All notable changes to Evidence Lab will be documented in this file.
 
 Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
 
+### Security
+
+- transformers moves from 5.24.1 to 5.27.1, which fixes a high-severity advisory (GHSA-p9cj-vqc4-6qf6). Before 5.25.0, transformers' `serve` command let anyone who could reach it load any model. Evidence Lab never runs that command, but the security scan fails on the old version. transformers 5.25.0 and later need huggingface-hub 2.x, so fastembed moves from 0.9.1 to 0.10.0, its first release that allows it. Search is unchanged: BM25 and the dense models give exactly the same embeddings with fastembed 0.10.0, so documents don't need to be indexed again.
+
 ## [1.7.1] - 2026-12-17
 
 Evidence Lab 1.7.1 makes AWS deployments tell their administrators when something goes wrong, and stops the database password change that broke sign-in on a production deployment. With `alert_emails` set, the template now emails when the site is down, failing, slow or running out of room. The database password now changes once a quarter, and the services that use it restart by themselves afterwards. New readiness pages say whether a server can reach its database and search. The release also fixes the high security findings from GitHub's code analysis, keeps sign-up and password-reset links out of the logs, and publishes the `main` image only after its tests pass. Read the Upgrade Notes before upgrading an AWS deployment.
