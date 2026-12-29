@@ -36,7 +36,7 @@ It answers `POST /embeddings` (infinity's request and response format), `GET /mo
 
 ## Security
 
-The image is checked by Evidence Lab's CI on every release and every day. Trivy scans it, and a high or critical advisory that has a fixed version fails the check. pip-audit checks its Python packages and fails on any known advisory. Advisories that Debian hasn't fixed yet don't fail the image check, because no build can clear them. They appear in the CI log until a fix is published. See [SECURITY.md](https://github.com/dividor/evidencelab/blob/main/SECURITY.md).
+The image is checked by Evidence Lab's CI on every release and every day. Trivy scans it, and a high or critical advisory that has a fixed version fails the check. pip-audit checks its Python packages, and a high or critical advisory fails the check. Advisories that Debian hasn't fixed yet don't fail the image check, because no build can clear them. They appear in the CI log until a fix is published. See [SECURITY.md](https://github.com/dividor/evidencelab/blob/main/SECURITY.md).
 
 ## License
 
