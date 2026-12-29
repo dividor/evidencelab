@@ -1,7 +1,7 @@
 # Development web app: the Vite development server (`npm start`), which
 # reloads the page when a file changes. docker-compose.yml mounts the source.
 # Node 22 LTS, pinned by digest like the Python image's Dockerfile.
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 
 WORKDIR /app
 
