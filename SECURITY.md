@@ -64,7 +64,7 @@ The GitHub Actions workflow includes dedicated security jobs:
 
 | Check | Tool | Description |
 |-------|------|-------------|
-| Python Dependencies | pip-audit | Scans `requirements.txt`, `ui/backend/requirements.txt`, `requirements.metrics.txt` and `security-requirements.txt` for known vulnerabilities |
+| Python Dependencies | pip-audit | Scans every requirements file in the repository for known advisories, through `scripts/ci/pip_audit_gate.py`. A high or critical advisory fails the build |
 | JavaScript Dependencies | npm audit | Checks the installed packages in `package-lock.json`, dev dependencies included, for known advisories |
 | Python SAST | Bandit | Static analysis for security issues (JSON report artifact) |
 | Dockerfile Linting | Hadolint | Checks the three application Dockerfiles (`Dockerfile`, `ui/frontend/Dockerfile.prod`, `ui/frontend/Dockerfile`) for security best practices. The `service-images` job checks the six in `docker/` |
@@ -79,7 +79,7 @@ The GitHub Actions workflow includes dedicated security jobs:
 | Gitleaks in `security-scan` | Yes |
 | Bandit in `security-scan`, medium and high severity, every check on, in `pipeline/`, `ui/backend/`, `mcp_server/`, `a2a_server/` and `scripts/` | Yes |
 | Trivy on the UI image in `container-scan`, high and critical | Yes |
-| pip-audit in `security-scan`, any known advisory, in every requirements file (the embedding server's with `--strict`, so a package it can't look up fails too) | Yes |
+| pip-audit in `security-scan`, high and critical, plus any advisory whose rating can't be found, in every requirements file (the embedding server's with `--strict`, so a package it can't look up fails too) | Yes |
 | Hadolint in `security-scan`, every Dockerfile, every level down to info | Yes |
 | npm audit of the web app in `security-scan`, high and critical, dev dependencies included | Yes |
 | npm audit of the Heatmapper app in `security-scan`, high and critical | Yes |
@@ -89,6 +89,8 @@ The GitHub Actions workflow includes dedicated security jobs:
 | CodeQL in `codeql`, high and critical (a security-severity score of 7.0 or more), for the Python code, the JavaScript and TypeScript code and the workflows | Yes |
 
 The web app's npm audit fails on a high or critical advisory, dev dependencies included, the same level as the other scanners. It finds nothing at any severity today. It only reported until December 2026: Create React App (`react-scripts`), the build tool then, is no longer maintained and had advisories with no fixed version. The web app now builds with Vite and tests with Vitest.
+
+The Python check runs pip-audit through `scripts/ci/pip_audit_gate.py`, because pip-audit fails on every advisory and can't filter by severity. The gate looks up GitHub's rating of each advisory in the OSV database (osv.dev) and lists every advisory in the log. It fails on high and critical ones. It also fails when it can't find an advisory's rating, because an unrated advisory could be critical, and when pip-audit fails for any other reason. Until December 2026 CI failed on every advisory. From 22 December 2026 a moderate one in Pillow, which had no fixed version yet, failed every pull request and every daily scan.
 
 The API image scan skips findings that Debian has not fixed yet, because nothing in this repository can clear them. The service image scans skip the findings their upstream images have no fix for, for the same reason. The log still lists them, and the daily run fails as soon as a fix is published.
 
@@ -226,11 +228,10 @@ The scans block only what can be fixed. Measured on 6 December 2026, these remai
 
 - **Advisories with no fixed version yet.** The API and service images carry high and critical advisories in their Debian packages that Debian hasn't fixed. The scans skip them, because no build can clear them, and the CI log lists them. When Debian publishes a fix, the next daily scan fails and the fix is a rebuild. Most are in packages the services don't call (terminal, login and printing tools that come with the base system), but nobody has checked each one.
 - **The Postgres image stays on Debian 12 (bookworm)**, which has more of these than Debian 13. Moving it changes the C library's text sorting, which needs every index on text rebuilt, so it is a planned upgrade of its own.
-- **Medium and low advisories** don't fail anything. Their fixes arrive with Dependabot's updates and the next rebuild. CodeQL's medium and low findings are listed in the job's log and the Security tab but don't fail it either.
+- **Medium and low advisories** don't fail anything. Their fixes arrive with Dependabot's updates and the next rebuild. The Python check lists them in the job's log, and GitHub's Dependabot alerts show them too. CodeQL's medium and low findings are listed in the job's log and the Security tab but don't fail it either.
 - **No configuration scan of the Terraform files** in `deploy/` yet. Their tests check particular settings, not security settings in general. Trivy's configuration scan finds high and critical settings in the AWS template (the load balancer, outbound network rules and storage encryption), and some of them are choices about how a deployment works. It will block once those are fixed.
 - **Nothing tests the running site from outside** (no dynamic scan or penetration test).
 - **The server under a single-server deployment** (its operating system and Docker) is the operator's to patch. Turn on the operating system's automatic security updates, and check now and then that they are still running: an Ubuntu server's updates can stop silently.
-- **`notebooks/requirements.txt`** isn't audited. The notebooks are for analysis on a developer's machine and are not in any image.
 
 ## Dependency Management
 

@@ -6,6 +6,15 @@ All notable changes to Evidence Lab will be documented in this file.
 
 Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
 
+### Security
+
+- transformers moves from 5.24.1 to 5.27.1, which fixes a high-severity advisory (GHSA-p9cj-vqc4-6qf6). Before 5.25.0, transformers' `serve` command let anyone who could reach it load any model. Evidence Lab never runs that command, but the security scan fails on the old version. transformers 5.25.0 and later need huggingface-hub 2.x, so fastembed moves from 0.9.1 to 0.10.0, its first release that allows it. Search is unchanged: BM25 and the dense models give exactly the same embeddings with fastembed 0.10.0, so documents don't need to be indexed again.
+- The Python dependency check (pip-audit) fails only on high and critical advisories, like npm audit, the image scans and CodeQL. It used to fail on every advisory. From 22 December 2026 a moderate one in Pillow, which has no fixed version yet, failed every pull request and every daily scan. Moderate and low advisories are still listed in the job's log and in GitHub's Dependabot alerts. An advisory whose rating can't be found still fails the check, because it could be critical. `scripts/ci/pip_audit_gate.py` runs pip-audit and looks up each advisory's rating in the OSV database.
+
+### Dependencies
+
+- The document parser, Docling, moves from 2.158.0 to 2.159.1, with its layout and table models (docling-ibm-models) from 4.0.5 to 4.0.6. Docling 2.159.1 needs the newer models, so Dependabot's update to Docling alone could not install. Docling's own fixes in these releases are for table cell positions, nested section headings and formats Evidence Lab doesn't ingest, such as LaTeX and MediaWiki.
+
 ### Tests
 
 - Two Feedback dialog tests no longer fail now and then in CI. They checked that the dialog had focus as soon as it appeared. The dialog takes focus a moment later, so the tests now wait for it.

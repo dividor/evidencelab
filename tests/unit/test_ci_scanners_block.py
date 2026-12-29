@@ -35,7 +35,8 @@ STEPS = {
     if "name" in step
 }
 
-PIP_AUDIT = "Run pip-audit"
+PIP_AUDIT = "Run pip-audit (fails on high and critical)"
+PIP_AUDIT_GATE = "python scripts/ci/pip_audit_gate.py"
 WEB_APP_AUDIT = "Audit the web app dependencies"
 HEATMAPPER_AUDIT = "Audit the Heatmapper app dependencies"
 UX_TOOL_AUDIT = "Audit the UX review tool's dependencies"
@@ -89,9 +90,24 @@ def _tracked(pattern: str) -> list[str]:
     return found
 
 
-def test_pip_audit_when_read_then_fails_the_build_on_an_advisory():
+def test_pip_audit_when_read_then_fails_the_build_on_a_high_or_critical_advisory():
+    from scripts.ci.pip_audit_gate import BLOCKING
+
     step = STEPS[PIP_AUDIT]
     _assert_step_can_fail(step)
+    # Every audit runs through the gate, which fails on high and critical
+    # advisories and on any it can't find a rating for. pip-audit on its own
+    # fails on every advisory, so a moderate one with no fix blocked every
+    # pull request for days in December 2026.
+    audits = [line for line in step["run"].splitlines() if " -r " in line]
+    assert len(audits) == 3
+    assert all(line.startswith(PIP_AUDIT_GATE + " ") for line in audits)
+    assert BLOCKING == ("HIGH", "CRITICAL")
+    assert not any(
+        "pip-audit" in s.get("run", "")
+        for name, s in STEPS.items()
+        if name != PIP_AUDIT
+    )
     audited = set(re.findall(r"-r (\S+)", step["run"]))
     # The embedding server's list is audited through a copy without +cpu,
     # written by embedding_audit_requirements.py from the list itself.
@@ -119,7 +135,7 @@ def test_pip_audit_when_read_then_embedding_server_audit_skips_no_package():
     (audit,) = [
         line
         for line in lines
-        if line.startswith("pip-audit") and "embedding-requirements.txt" in line
+        if line.startswith(PIP_AUDIT_GATE) and "embedding-requirements.txt" in line
     ]
     assert {"--no-deps", "--disable-pip", "--strict"} <= set(audit.split())
     pins = (ROOT / "docker" / "embedding" / "requirements.txt").read_text()
