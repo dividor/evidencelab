@@ -92,7 +92,8 @@ const SELECT_STYLE: React.CSSProperties = {
   borderRadius: 4,
   border: '1px solid #d1d5db',
   fontSize: '0.9rem',
-  minWidth: '18rem',
+  // A phone's panel is narrower than 18rem: the list then fills the panel.
+  minWidth: 'min(18rem, 100%)',
   maxWidth: '100%',
 };
 
