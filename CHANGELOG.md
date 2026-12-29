@@ -15,6 +15,10 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 - The document parser, Docling, moves from 2.158.0 to 2.159.1, with its layout and table models (docling-ibm-models) from 4.0.5 to 4.0.6. Docling 2.159.1 needs the newer models, so Dependabot's update to Docling alone could not install. Docling's own fixes in these releases are for table cell positions, nested section headings and formats Evidence Lab doesn't ingest, such as LaTeX and MediaWiki.
 
+### Tests
+
+- Two Feedback dialog tests no longer fail now and then in CI. They checked that the dialog had focus as soon as it appeared. The dialog takes focus a moment later, so the tests now wait for it.
+
 ## [1.7.1] - 2026-12-17
 
 Evidence Lab 1.7.1 makes AWS deployments tell their administrators when something goes wrong, and stops the database password change that broke sign-in on a production deployment. With `alert_emails` set, the template now emails when the site is down, failing, slow or running out of room. The database password now changes once a quarter, and the services that use it restart by themselves afterwards. New readiness pages say whether a server can reach its database and search. The release also fixes the high security findings from GitHub's code analysis, keeps sign-up and password-reset links out of the logs, and publishes the `main` image only after its tests pass. Read the Upgrade Notes before upgrading an AWS deployment.
