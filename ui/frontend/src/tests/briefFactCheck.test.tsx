@@ -327,6 +327,9 @@ describe('Fact Checker on an open brief', () => {
     expect(screen.getByRole('button', { name: 'Ask AI for Findings' })).toBeDisabled();
     screen.getAllByRole('button', { name: 'Edit', exact: true }).forEach(button => expect(button).toBeDisabled());
     expect(screen.getByRole('button', { name: 'Brief Central' })).toBeEnabled();
+    // The page asks for the check's progress in an effect that can run just
+    // after the Stop button appears, so wait for that request before answering it.
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith(FACT_CHECK_URL + '/runs/chk1'));
     checked = true;
     await act(async () => finish({ data: { ...pending, status: 'completed' } }));
     expect(await screen.findByText('Showing fact check results')).toBeVisible();

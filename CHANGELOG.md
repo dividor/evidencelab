@@ -18,6 +18,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 ### Tests
 
 - Two Feedback dialog tests no longer fail now and then in CI. They checked that the dialog had focus as soon as it appeared. The dialog takes focus a moment later, so the tests now wait for it.
+- A Fact Checker test no longer fails now and then in CI. It answered the page's first request for the check's progress before the page had sent it. The test now waits for that request.
 
 ## [1.7.1] - 2026-12-17
 
