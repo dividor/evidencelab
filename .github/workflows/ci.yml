@@ -590,10 +590,9 @@ jobs:
       DATA_MOUNT_PATH: ${{ vars.DATA_MOUNT_PATH }}
       SHORT_QUERY_DENSE_WEIGHT: ${{ vars.SHORT_QUERY_DENSE_WEIGHT }}
       HUGGINGFACE_API_KEY: ${{ secrets.HUGGINGFACE_API_KEY }}
-      # Translation in this stack uses the project's Azure Foundry model
-      # (gpt-4.1-mini), not Google. The translation step below says why.
+      # Translation in this stack uses an AI model on the project's Azure
+      # Foundry, not Google. The translation step below says why.
       TRANSLATION_PROVIDER: llm
-      TRANSLATION_LLM_MODEL: gpt-4.1-mini
     steps:
       - name: Check the model keys are set
         run: |
@@ -680,7 +679,6 @@ jobs:
           KEY_ENCRYPTION_KEY=${KEY_ENCRYPTION_KEY}
           POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
           TRANSLATION_PROVIDER=${TRANSLATION_PROVIDER}
-          TRANSLATION_LLM_MODEL=${TRANSLATION_LLM_MODEL}
           EOF
         working-directory: ${{ github.workspace }}
 
@@ -753,10 +751,11 @@ jobs:
       # service and check that French comes back with the citation numbers
       # intact. A failure here fails the job.
       #
-      # The stack uses the LLM translation provider with gpt-4.1-mini on the
-      # project's Azure Foundry (TRANSLATION_PROVIDER and
-      # TRANSLATION_LLM_MODEL in the job's env above), using the
-      # AZURE_FOUNDRY_KEY the job already has. It does not use the stock
+      # The stack uses the LLM translation provider (TRANSLATION_PROVIDER in
+      # the job's env above). config.json names no translation model, so the
+      # default model combo's summary model translates: gpt-4.1-mini on the
+      # project's Azure Foundry, with the AZURE_FOUNDRY_KEY the job already
+      # has. It does not use the stock
       # default, Google's free translate page: Google refuses requests from
       # GitHub's runners with "too many requests", so with Google these tests
       # failed on every run.

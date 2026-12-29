@@ -76,6 +76,8 @@ export interface GroupLlmChoices {
   judgeModel?: string;
   /** The model that checks citations before Assistant and Brief results are shown. */
   citationCheckModel?: string;
+  /** The model that translates, when the site translates with an AI model. */
+  translationModel?: string;
 }
 
 /** Overrides for conversations in the Assistant tab. */

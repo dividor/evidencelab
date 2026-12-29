@@ -75,12 +75,21 @@ def test_build_provider_libretranslate_reads_url_and_key():
 
 
 @pytest.mark.unit
-def test_build_provider_llm_reads_model_key():
-    provider = build_translation_provider(
-        {"TRANSLATION_PROVIDER": "llm", "TRANSLATION_LLM_MODEL": "gpt-4.1-mini"}
-    )
+def test_build_provider_when_llm_then_llm_provider_with_no_model_yet():
+    provider = build_translation_provider({"TRANSLATION_PROVIDER": "llm"})
     assert isinstance(provider, LlmTranslationProvider)
-    assert provider._model_key == "gpt-4.1-mini"
+    assert provider._model_key is None
+
+
+@pytest.mark.unit
+def test_build_provider_when_old_model_setting_present_then_refused_naming_config():
+    with pytest.raises(TranslationConfigError) as refused:
+        build_translation_provider(
+            {"TRANSLATION_PROVIDER": "llm", "TRANSLATION_LLM_MODEL": "gpt-4.1-mini"}
+        )
+    message = str(refused.value)
+    assert "TRANSLATION_LLM_MODEL is no longer read" in message
+    assert '"translation"' in message and "Group Settings > LLMs" in message
 
 
 @pytest.mark.unit
@@ -230,7 +239,7 @@ def test_llm_provider_uses_configured_model_at_zero_temperature():
     llm = MagicMock()
     llm.invoke.return_value = SimpleNamespace(content="  Bonjour __REF_1__  ")
     with patch("utils.llm_factory.get_llm", return_value=llm) as get_llm:
-        provider = LlmTranslationProvider("my-model")
+        provider = LlmTranslationProvider().for_call("my-model", None)
         result = provider.translate("Hello __REF_1__", "en", "fr")
 
     assert result == "Bonjour __REF_1__"
@@ -245,11 +254,27 @@ def test_llm_provider_uses_configured_model_at_zero_temperature():
 
 
 @pytest.mark.unit
+def test_llm_provider_when_no_model_chosen_then_refuses_without_calling_a_model():
+    with patch("utils.llm_factory.get_llm") as get_llm:
+        with pytest.raises(TranslationConfigError, match="No model was chosen"):
+            LlmTranslationProvider().translate("Hello", "en", "fr")
+    get_llm.assert_not_called()
+
+
+@pytest.mark.unit
+def test_llm_provider_for_call_when_used_then_shared_provider_unchanged():
+    shared = LlmTranslationProvider()
+    call = shared.for_call("nova-pro", "usage")
+    assert (call._model_key, call._usage) == ("nova-pro", "usage")
+    assert (shared._model_key, shared._usage) == (None, None)
+
+
+@pytest.mark.unit
 def test_llm_provider_prompt_asks_for_detection_when_source_is_auto():
     llm = MagicMock()
     llm.invoke.return_value = SimpleNamespace(content="x")
     with patch("utils.llm_factory.get_llm", return_value=llm):
-        LlmTranslationProvider().translate("Hello", "auto", "de")
+        LlmTranslationProvider().for_call("m", None).translate("Hello", "auto", "de")
 
     system = llm.invoke.call_args.args[0][0].content
     assert "from its original language" in system
@@ -263,4 +288,4 @@ def test_llm_provider_rejects_empty_output():
     llm.invoke.return_value = SimpleNamespace(content="   ")
     with patch("utils.llm_factory.get_llm", return_value=llm):
         with pytest.raises(TranslationError, match="empty"):
-            LlmTranslationProvider().translate("Hello", "en", "fr")
+            LlmTranslationProvider().for_call("m", None).translate("Hello", "en", "fr")

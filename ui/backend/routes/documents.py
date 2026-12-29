@@ -227,9 +227,12 @@ def _build_document_filters(
 async def _translate_documents(
     documents: List[Dict[str, Any]],
     target_language: Optional[str],
+    user: Any,
 ) -> None:
     if not target_language or target_language.lower() == "en":
         return
+    model = await translation_service.model_for(user)
+    user_id = getattr(user, "id", None)
 
     async def translate_doc(doc):
         doc_lang = doc.get("language", "en") or "en"
@@ -243,7 +246,7 @@ async def _translate_documents(
 
         if doc.get("title"):
             doc["title"] = await translation_service.translate_text(
-                doc["title"], target_language
+                doc["title"], target_language, model=model, user_id=user_id
             )
 
         if doc.get("full_summary"):
@@ -252,11 +255,11 @@ async def _translate_documents(
                 parts = summary[:2000].rsplit(".", 1)
                 to_translate = parts[0] + "."
                 doc["full_summary"] = await translation_service.translate_text(
-                    to_translate, target_language
+                    to_translate, target_language, model=model, user_id=user_id
                 )
             else:
                 doc["full_summary"] = await translation_service.translate_text(
-                    summary, target_language
+                    summary, target_language, model=model, user_id=user_id
                 )
 
     tasks = [translate_doc(doc) for doc in documents]
@@ -364,7 +367,7 @@ async def get_documents(
         # The Postgres implementation returns a dict structure very similar to
         # what normalize expects.
 
-        await _translate_documents(result["documents"], target_language)
+        await _translate_documents(result["documents"], target_language, user)
         return result
 
     except (TranslationDisabledError, TranslationConfigError) as exc:
@@ -634,6 +637,7 @@ async def get_document_chunks(
     target_language: Optional[str] = Query(
         None, description="Target language for translation (e.g., 'fr', 'es')"
     ),
+    user: Any = Depends(resolve_optional_user),
 ):
     """Get all chunks for a specific document"""
     try:
@@ -646,6 +650,8 @@ async def get_document_chunks(
         )
 
         if needs_translation:
+            model = await translation_service.model_for(user)
+            user_id = getattr(user, "id", None)
 
             async def translate_chunk(chunk):
                 """Translate a chunk's text into the target language."""
@@ -653,7 +659,7 @@ async def get_document_chunks(
                     chunk["_original_text"] = chunk["text"]
                     chunk["_translated"] = True
                     chunk["text"] = await translation_service.translate_text(
-                        chunk["text"], target_language
+                        chunk["text"], target_language, model=model, user_id=user_id
                     )
 
             # Translate in parallel

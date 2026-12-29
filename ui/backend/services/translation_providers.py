@@ -10,8 +10,10 @@ request. The service that does the work is chosen by ``TRANSLATION_PROVIDER``:
   ``LIBRETRANSLATE_URL``; add ``LIBRETRANSLATE_API_KEY`` when the server
   requires one.
 - ``llm``: the deployment's own configured LLM via ``utils.llm_factory``.
-  ``TRANSLATION_LLM_MODEL`` picks a model key from ``config.json``; unset
-  means the default model.
+  The model is chosen per request (``llm_choice.translation_model``): the
+  reader's group choice in Group Settings > LLMs, else
+  ``application.translation.model`` in ``config.json``, else the default
+  model combo's summary model.
 - ``off``: translation is disabled. The translate endpoints answer 501.
 
 A provider translates one piece of text that already fits its request cap.
@@ -39,6 +41,10 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PROVIDER = "google"
 PROVIDER_ENV = "TRANSLATION_PROVIDER"
+# Chose the LLM provider's model until config.json's
+# ``application.translation.model`` replaced it. A deployment that still sets
+# it is told so, instead of having it ignored.
+REMOVED_MODEL_ENV = "TRANSLATION_LLM_MODEL"
 
 # Google Translate rejects requests of 5000+ characters outright. The margin
 # below 5000 absorbs marker inflation and keeps every request inside the cap.
@@ -180,15 +186,15 @@ class LlmTranslationProvider(TranslationProvider):
     """Translate with the deployment's configured LLM.
 
     Uses the same ``utils.llm_factory`` path as every other LLM call, so the
-    model, provider and credentials are whatever ``config.json`` and the
-    environment already define. Temperature is pinned to 0 for faithful
-    output.
+    model's provider and credentials are whatever ``config.json`` and the
+    environment already define. Each request names its model with
+    :meth:`for_call`. Temperature is pinned to 0 for faithful output.
     """
 
     name = "llm"
 
-    def __init__(self, model_key: Optional[str] = None) -> None:
-        self._model_key = model_key or None
+    def __init__(self) -> None:
+        self._model_key: Optional[str] = None
         self._usage: Optional[Any] = None
         env = Environment(loader=FileSystemLoader(str(_PROMPTS_DIR)), autoescape=True)
         self._system_template = env.get_template("translate_system.j2")
@@ -200,10 +206,12 @@ class LlmTranslationProvider(TranslationProvider):
 
         return resolve_effective_model_key(self._model_key)
 
-    def counting_usage(self, usage: Any) -> "LlmTranslationProvider":
-        """A copy for one request whose LLM calls add their token usage to
-        ``usage`` (a LangChain ``UsageMetadataCallbackHandler``)."""
+    def for_call(self, model_key: str, usage: Any) -> "LlmTranslationProvider":
+        """A copy for one request that translates with ``model_key`` (a
+        ``supported_llms`` key) and adds its token usage to ``usage`` (a
+        LangChain ``UsageMetadataCallbackHandler``)."""
         call = copy.copy(self)
+        call._model_key = model_key
         call._usage = usage
         return call
 
@@ -212,6 +220,11 @@ class LlmTranslationProvider(TranslationProvider):
 
         from utils.llm_factory import get_llm, message_text
 
+        if not self._model_key:
+            raise TranslationConfigError(
+                "No model was chosen for this translation: ask for one with "
+                "for_call()"
+            )
         llm = get_llm(
             model=self._model_key,
             temperature=0.0,
@@ -254,7 +267,14 @@ def build_translation_provider(env: Mapping[str, str]) -> TranslationProvider:
             )
         return LibreTranslateProvider(base_url, env.get("LIBRETRANSLATE_API_KEY"))
     if name == "llm":
-        return LlmTranslationProvider(env.get("TRANSLATION_LLM_MODEL"))
+        if (env.get(REMOVED_MODEL_ENV) or "").strip():
+            raise TranslationConfigError(
+                f"{REMOVED_MODEL_ENV} is no longer read. Set the translation "
+                'model in config.json as "application": {"translation": '
+                '{"model": "<supported_llms key>"}}, or per group in Group '
+                f"Settings > LLMs, and remove {REMOVED_MODEL_ENV}"
+            )
+        return LlmTranslationProvider()
     raise TranslationConfigError(
         f"Unknown {PROVIDER_ENV} '{name}'; expected google, libretranslate, llm or off"
     )

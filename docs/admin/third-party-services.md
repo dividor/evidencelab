@@ -18,8 +18,27 @@ Search results, AI summaries and document text can be translated into the reader
 |-------|--------------|----------------|
 | `google` (default) | Google Translate's free web page (`translate.google.com/m`), so no key is needed, but every request leaves your infrastructure. Google refuses requests it judges to be too many. It refused every request from GitHub's test servers, so Evidence Lab's own tests use `llm`. If your users often see "Translation failed", switch to `libretranslate` or `llm`. | none |
 | `libretranslate` | A [LibreTranslate](https://libretranslate.com/) server (AGPL, self-hostable, runs offline). | `LIBRETRANSLATE_URL` (required), `LIBRETRANSLATE_API_KEY` (if your server requires one) |
-| `llm` | The deployment's own configured LLM, through the same model factory as every other AI feature. | `TRANSLATION_LLM_MODEL` (optional model key from `config.json`; unset uses the default model) |
+| `llm` | The deployment's own configured LLM, through the same model factory as every other AI feature. Each translation counts towards the [daily AI limit](system-monitoring.md#daily-ai-limit) and is recorded in the usage log against the reader. | Optional: `application.translation.model` in `config.json` (see below) |
 | `off` | Translation is disabled. The `/translate` endpoint and the `target_language` parameter on document endpoints answer `501 Not Implemented`. The page keeps the original text and shows a message that translation is disabled. | none |
+
+### Which model translates with `llm`
+
+With `TRANSLATION_PROVIDER=llm`, the model is chosen for each request:
+
+1. The model a reader's group chooses for **Translation** on Group Settings > **LLMs** (see [User Administration](user-administration.md#llms)).
+2. Otherwise, `application.translation.model` in `config.json`, which names a `supported_llms` key:
+
+   ```json
+   "application": {
+     "translation": { "model": "nova-2-lite" }
+   }
+   ```
+
+3. Otherwise, the `summarization_model` of the default model combo.
+
+Translation uses one model for the whole site. It doesn't follow the model combo a reader picks.
+
+`TRANSLATION_LLM_MODEL` chose the model in earlier releases and is no longer read. If it is still set, translation requests answer `501` with a message saying to move the model to `config.json`.
 
 When the provider fails or sends back no text, the request fails with `502 Bad Gateway` and the message "Translation failed. Please try again." The page shows that message where the user asked for the translation and keeps the original text. It never shows the original text as if it were the translation. The provider's own error goes to the API log, starting `Translation failed:`. A long text is translated in pieces, and if any piece fails, the whole translation fails.
 

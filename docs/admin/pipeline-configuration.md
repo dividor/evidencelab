@@ -56,6 +56,7 @@ The `application` section controls global behavior:
 | `search.page_size` | int | Default number of results per page |
 | `search.heatmap_cell_limit` | int | Results one Heatmap cell asks for, at most the API's `SEARCH_MAX_LIMIT`. Baked into the web app at build time, so rebuild the ui after changing it. See [Search response size](performance-and-scaling.md#search-response-size) |
 | `search.default_dense_model` | string | Fallback embedding model name if no datasource specifies one |
+| `translation.model` | string | The `supported_llms` key of the model that translates search results, AI summaries and documents, when `TRANSLATION_PROVIDER=llm` (see [Optional Third-Party Services](third-party-services.md#translation)). Without it, the default model combo's `summarization_model` translates. A group can choose another model on Group Settings > **LLMs** ([User Administration](user-administration.md#llms)) |
 | `judge.max_tokens` | int | The most output tokens one judge answer may use, in experiments and Brief checks (see [Evaluation](evaluation.md)). An answer stops when it is complete, so this only limits a judge that writes at length; one cut off by the limit is recorded as an error. Default: 4000. Any value other than a positive whole number stops the check with an error |
 
 ---

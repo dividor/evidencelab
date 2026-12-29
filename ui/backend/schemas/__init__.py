@@ -176,13 +176,15 @@ class LLMConfig(BaseModel):
 
 
 class LLMDefaults(BaseModel):
-    """config.json's model for each AI job (in the default model combo): what a
-    group gets when Group Settings > LLMs leaves the job on "Default"."""
+    """config.json's model for each AI job (in the default model combo, and the
+    site's translation model): what a group gets when Group Settings > LLMs
+    leaves the job on "Default"."""
 
     summary: Optional[str] = None
     brief: Optional[str] = None
     judge: Optional[str] = None
     citation_check: Optional[str] = None
+    translation: Optional[str] = None
 
 
 class ModelComboConfig(BaseModel):
