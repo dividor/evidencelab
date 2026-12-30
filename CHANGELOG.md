@@ -16,6 +16,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - Administrators can choose which AI model translates, when the site translates with an AI model (`TRANSLATION_PROVIDER=llm`). `config.json` names it as `application.translation.model`. Without it, the default model combo's summary model translates. A group can choose another model on Group Settings > **LLMs**, in the new **Translation** list. The model is chosen once per request, so translating a long document still reads the group's choice only once.
 - An AI translation is recorded in the usage log against the reader who asked for it. Before, it was recorded with no reader.
 - On a phone, the model lists on Group Settings > **LLMs** fit inside their panel. They were at least 18rem wide and spilled past its right edge.
+- A translated search result shows its footnote markers as small raised numbers, as the original passage does. The translation showed them as raw text, such as `[^110]`.
 
 ### Upgrade Notes
 
