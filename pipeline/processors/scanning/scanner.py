@@ -20,6 +20,7 @@ from pipeline.db import Database, get_db, make_stage
 from pipeline.db.postgres_client import PostgresClient
 from pipeline.processors.base import BaseProcessor
 from pipeline.processors.scanning.scanner_mapping import ScannerMappingMixin
+from pipeline.processors.scanning.scanner_updates import ScannerUpdateMixin
 from pipeline.utilities.id_utils import generate_doc_id
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,7 @@ def clean_title(title: str) -> str:
     return URL_SUFFIX_PATTERN.sub("", title).strip()
 
 
-class ScanProcessor(ScannerMappingMixin, BaseProcessor):
+class ScanProcessor(ScannerMappingMixin, ScannerUpdateMixin, BaseProcessor):
     """
     File scanner processor for syncing filesystem to Qdrant.
 
@@ -408,18 +409,6 @@ class ScanProcessor(ScannerMappingMixin, BaseProcessor):
                 except Exception as ex:
                     logger.error("Single upsert failed for %s: %s", point.id, ex)
 
-    def _merge_document_payload(self, doc_id: str, payload: Dict[str, Any]) -> None:
-        """Merge scanned fields into an existing document point."""
-        try:
-            self.db.client.set_payload(
-                collection_name=self.db.documents_collection,
-                payload=payload,
-                points=[doc_id],
-                wait=False,
-            )
-        except Exception as exc:
-            logger.error("Failed to merge payload for %s: %s", doc_id, exc)
-
     def _scan_metadata_files(self) -> List[Path]:
         """Scan for JSON metadata files."""
         base_path = Path(self.base_dir)
@@ -745,8 +734,22 @@ class ScanProcessor(ScannerMappingMixin, BaseProcessor):
         error_message: str,
         error_checksum: str,
         change_type: str,
+        previous_metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        """Save a scanned document and return its search-index fields.
+
+        ``previous_metadata`` is ``None`` for a new document. For an existing
+        one it is the source metadata stored before; every field the new
+        metadata leaves empty is returned as ``None``, so it is cleared in
+        Postgres, on the document's point and on its chunks.
+        """
         qdrant_metadata = self._build_qdrant_metadata(metadata)
+        if previous_metadata is not None:
+            qdrant_metadata.update(
+                dict.fromkeys(
+                    self._fields_no_longer_set(qdrant_metadata, previous_metadata)
+                )
+            )
         sys_fields = self._build_sys_fields(
             normalized_path=normalized_path,
             current_status=current_status,
@@ -757,7 +760,11 @@ class ScanProcessor(ScannerMappingMixin, BaseProcessor):
             error_checksum=error_checksum,
             change_type=change_type,
         )
-        _, map_fields = self._apply_field_mapping(metadata)
+        map_fields = {
+            key: value
+            for key, value in qdrant_metadata.items()
+            if key.startswith("map_")
+        }
         sys_summary = metadata.get("sys_summary")
         if "sys_summary" in sys_fields:
             sys_fields.pop("sys_summary", None)
@@ -825,6 +832,10 @@ class ScanProcessor(ScannerMappingMixin, BaseProcessor):
 
         if should_upsert:
             self._apply_change_side_effects(str(doc_id), change_type)
+            if change_type in ("file", "both"):
+                # The re-parse just queued must not be undone when the row is
+                # saved: the document's chunks are gone, so its old status is wrong.
+                effective_status = "downloaded"
             qdrant_metadata = self._upsert_doc_payload(
                 doc_id=str(doc_id),
                 metadata=metadata,
@@ -836,6 +847,7 @@ class ScanProcessor(ScannerMappingMixin, BaseProcessor):
                 error_message=error_message,
                 error_checksum=error_checksum,
                 change_type=change_type,
+                previous_metadata=self._previous_metadata(str(doc_id), existing),
             )
 
             if change_type:
@@ -847,70 +859,6 @@ class ScanProcessor(ScannerMappingMixin, BaseProcessor):
             return (doc_id, qdrant_metadata, existing is not None)
 
         return None
-
-    def _apply_change_side_effects(self, doc_id: str, change_type: str) -> None:
-        """React to a document whose file content changed.
-
-        The scanner records the new checksum, but nothing downstream re-reads
-        it: the document keeps its status and its stale chunks. Reset it to
-        ``downloaded`` and clear the parsed output so the normal stage
-        collection picks it up for a fresh parse.
-        """
-        if change_type not in ("file", "both"):
-            return
-        logger.info("  ♻️  Content changed, queueing re-parse: %s", doc_id)
-        try:
-            removed = self.db.delete_document_chunks(doc_id)
-            if removed:
-                logger.info("     removed %s stale chunks", removed)
-        except Exception as exc:
-            logger.error("Failed to delete chunks for %s: %s", doc_id, exc)
-        if self.pg:
-            try:
-                self.pg.merge_doc_sys_fields(
-                    doc_id=doc_id,
-                    sys_fields={
-                        "sys_status": "downloaded",
-                        "sys_parsed_folder": None,
-                        "sys_chunk_count": 0,
-                        "sys_error_message": None,
-                    },
-                )
-            except Exception as exc:
-                logger.error("Failed to reset status for %s: %s", doc_id, exc)
-
-    def _propagate_to_chunks(
-        self, doc_id: str, qdrant_metadata: Dict[str, Any]
-    ) -> None:
-        """Push changed document fields onto the document's chunk payloads.
-
-        The indexer denormalises ``src_*``, ``map_*``, ``tag_*`` and
-        ``sys_language`` onto every chunk so search can filter without a join.
-        A metadata-only change never reaches them otherwise, leaving search
-        filters matching the old values.
-        """
-        fields = {
-            key: value
-            for key, value in qdrant_metadata.items()
-            if key.startswith(("src_", "map_")) and value is not None
-        }
-        if not fields:
-            return
-        try:
-            self.db.client.set_payload(
-                collection_name=self.db.chunks_collection,
-                payload=fields,
-                points=models.Filter(
-                    must=[
-                        models.FieldCondition(
-                            key="doc_id", match=models.MatchValue(value=doc_id)
-                        )
-                    ]
-                ),
-                wait=False,
-            )
-        except Exception as exc:
-            logger.error("Failed to propagate fields to chunks of %s: %s", doc_id, exc)
 
     def _mark_duplicates(self) -> int:
         """

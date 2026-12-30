@@ -18,6 +18,12 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - On a phone, the model lists on Group Settings > **LLMs** fit inside their panel. They were at least 18rem wide and spilled past its right edge.
 - A translated search result shows its footnote markers as small raised numbers, as the original passage does. The translation showed them as raw text, such as `[^110]`.
 
+### Pipeline
+
+- A document whose metadata changes keeps its processed results when the pipeline scans it again. The scan used to replace the whole database row, so the document lost its tags, its record of the parse, summarize, tag and index stages, and the fields stored with them, such as the table of contents and page count. The scan now replaces only the fields it brings. This doesn't restore what an earlier scan already removed.
+- A field that a document's metadata no longer has is removed from the database, from the document's search entry and from each of its passages. The old value used to stay, so a country deleted from the source still matched the search filter.
+- A document whose file changes is parsed again. The scan deleted its passages and set it back to `downloaded`, then saved its old status (such as `indexed`) over that. The document was never parsed again and dropped out of search.
+
 ### Upgrade Notes
 
 - **Sites that set `TRANSLATION_LLM_MODEL`:** it is no longer read. Move the model to `config.json` as `"application": {"translation": {"model": "<supported_llms key>"}}` and remove the variable. While it is still set, translation requests answer 501 with a message saying so.
