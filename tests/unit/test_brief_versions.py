@@ -107,6 +107,18 @@ class TestDescribeChange:
         assert kind == "settings"
         assert summary == "Changed the brief prompt; Renamed the brief to “New name”"
 
+    def test_reference_excerpts_when_turned_on_then_named_and_off_is_no_change(self):
+        content = brief_with("A [1].")
+        sections = [{"id": "s0", "title": "T0"}]
+        untouched = bv.signature(bv.snapshot(content))
+        bc.apply_structure(content, {"sections": sections, "referenceExcerpts": False})
+        before = bv.snapshot(content)
+        assert bv.signature(before) == untouched
+        bc.apply_structure(content, {"sections": sections, "referenceExcerpts": True})
+        kind, _, summary = bv.describe_change(before, bv.snapshot(content))
+        assert kind == "settings"
+        assert summary == "Changed whether references show their excerpts"
+
     def test_summaries_for_runs_and_brief_events(self):
         assert bv.summarise("edit", "Findings") == "Edited “Findings” with AI"
         assert bv.summarise("brief-restore", detail="4") == (

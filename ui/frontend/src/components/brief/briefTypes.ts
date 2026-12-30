@@ -71,8 +71,16 @@ export interface RenumberedSection {
   strippedReferenceList?: boolean;
 }
 
+// A passage a reference's number covers, as the API lists them.
+export interface BriefPassage {
+  sourceId: string;
+  page?: number | null;
+}
+
 // One row of the compiled References list; `source` is the display record of
 // the cited passage (clicking the reference opens the document there).
+// `passages` are every passage cited under the number, in reading order: one,
+// or each cited passage of a document numbered once for the whole document.
 export interface BriefReference {
   n: number;
   sourceId: string;
@@ -80,6 +88,7 @@ export interface BriefReference {
   page?: number | null;
   docId: string;
   source?: SourceReference | null;
+  passages: BriefPassage[];
 }
 
 // The References list grouped by document, as "Group by document (multiple
@@ -230,6 +239,9 @@ export interface SavedBrief {
   outlineLog?: BriefActivityEvent[];
   // Whether heading numbers ("1.", "2.1") are shown (default off).
   numberHeadings?: boolean;
+  // Whether the References list and the Word export show each citation's
+  // excerpt (default off; the API stores it only when on).
+  referenceExcerpts?: boolean;
   // Stable UUID used as the Activity-log search_id, so each save updates the
   // same activity row instead of creating duplicates.
   activityId?: string;

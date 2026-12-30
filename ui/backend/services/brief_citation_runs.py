@@ -539,6 +539,17 @@ def _merge_section(stored: Dict[str, Any], client: Dict[str, Any]) -> Dict[str, 
     return stored
 
 
+def _keep_reference_excerpts_only_when_on(content: Dict[str, Any]) -> None:
+    """``referenceExcerpts`` is stored only when it is on, so a brief saved
+    before the setting existed and one saved with it off are the same brief,
+    and version history records no change between them."""
+    value = content.get("referenceExcerpts", False)
+    if not isinstance(value, bool):
+        raise BriefCitationError("referenceExcerpts must be true or false")
+    if not value:
+        content.pop("referenceExcerpts", None)
+
+
 def apply_structure(
     content: Dict[str, Any], client: Dict[str, Any], now_ms: Optional[int] = None
 ) -> Dict[str, Any]:
@@ -570,6 +581,7 @@ def apply_structure(
     for key in BRIEF_SETTING_FIELDS:
         if key in client:
             content[key] = client[key]
+    _keep_reference_excerpts_only_when_on(content)
     for section_id, text in texts:
         record_run(
             content,

@@ -56,6 +56,17 @@ import {
   parseCitationNumbers,
   type DocumentGroup,
 } from './citations';
+import { highlightSegments } from './textHighlighting';
+
+/** One passage's excerpt under a reference: its page, its heading path, its
+ *  text and the spans its citation hover card highlights. */
+export interface ReferenceExcerpt {
+  sourceId: string;
+  page?: number | null;
+  section?: string | null;
+  text: string;
+  matches: Array<{ start: number; end: number; matchedText?: string }>;
+}
 
 /** Where hyperlinks in the export point (see {@link ExportOptions.linkTarget}). */
 export type LinkTarget = 'source' | 'evidence_lab';
@@ -98,6 +109,11 @@ export interface ExportOptions {
   // the document's only References section: the grouped list the search
   // export embeds under its prose is not added.
   referenceList?: ReferenceListLayout;
+  /** With referenceList: each reference's excerpts, in the order of results
+   *  (`referenceExcerpts[i]` belongs to `results[i]`). Each is printed under
+   *  its reference, with the highlighted spans shaded. Left out, the list has
+   *  no excerpts. */
+  referenceExcerpts?: ReferenceExcerpt[][];
   /** A brief's filters: the search filters its research was limited to, as
    *  labels ("Country: Benin"). Printed on the cover when there are any. */
   briefFilters?: string[];
@@ -1164,6 +1180,7 @@ const buildGroupedReferenceRows = (
   results: SearchResult[],
   links: DocLinks,
   dataSource: string | undefined,
+  excerpts?: ReferenceExcerpt[][],
 ): Paragraph[] => {
   type Cite = { n: number; page: number; result: SearchResult };
   const byDoc = new Map<string, { result: SearchResult; cites: Cite[] }>();
@@ -1207,8 +1224,85 @@ const buildGroupedReferenceRows = (
       }
     });
     rows.push(new Paragraph({ spacing: { after: 60 }, children }));
+    if (excerpts) rows.push(...groupedCiteExcerpts(cites, excerpts));
   });
   return rows;
+};
+
+/** Under a document's row: each of its citations' excerpts, labelled with the
+ *  citation's number and page as the row lists them. */
+const groupedCiteExcerpts = (
+  cites: Array<{ n: number; page: number }>,
+  excerpts: ReferenceExcerpt[][],
+): Paragraph[] =>
+  cites
+    .filter((cite, i) => i === 0 || cites[i - 1].n !== cite.n)
+    .flatMap((cite) =>
+      buildReferenceExcerptParagraphs(excerpts[cite.n - 1] ?? [], (excerpt) =>
+        [`[${cite.n}]`, excerpt.page ? `p. ${excerpt.page}` : ''].filter(Boolean).join(' '),
+      ),
+    );
+
+/** The shade behind highlighted text: the page's highlight tint on white. */
+const EXCERPT_HIGHLIGHT_FILL = 'DBE6EC';
+
+/** One block of excerpt text as runs, its highlighted spans shaded. A line
+ *  break in the text starts a new line, as it does in the hover card. */
+const excerptBlockRuns = (block: string, excerpt: ReferenceExcerpt): TextRun[] =>
+  highlightSegments(block, excerpt.matches).flatMap((segment) =>
+    segment.text.split('\n').map(
+      (line, i) =>
+        new TextRun({
+          text: line,
+          size: 18,
+          color: '3A3A3A',
+          ...(i > 0 ? { break: 1 } : {}),
+          ...(segment.highlighted
+            ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: EXCERPT_HIGHLIGHT_FILL } }
+            : {}),
+        }),
+    ),
+  );
+
+/** A reference's excerpts, each under a small grey line with its label (page,
+ *  or number and page) and heading path, in a shaded box like the search
+ *  export's excerpts. */
+const buildReferenceExcerptParagraphs = (
+  excerpts: ReferenceExcerpt[],
+  labelOf: (excerpt: ReferenceExcerpt) => string,
+): Paragraph[] => {
+  const boxSide = { style: BorderStyle.SINGLE, size: 4, color: 'D7DCE1', space: 8 };
+  return excerpts.flatMap((excerpt) => {
+    const blocks = normaliseExcerpt(excerpt.text)
+      .split(/\n{2,}/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    if (!blocks.length) return [];
+    const meta = [labelOf(excerpt), excerpt.section || ''].filter(Boolean).join(' · ');
+    const runs: TextRun[] = [];
+    blocks.forEach((block, i) => {
+      if (i > 0) runs.push(new TextRun({ break: 2 }));
+      runs.push(...excerptBlockRuns(block, excerpt));
+    });
+    return [
+      ...(meta
+        ? [
+            new Paragraph({
+              indent: { left: 360 },
+              spacing: { before: 40, after: 40 },
+              children: [new TextRun({ text: meta, italics: true, size: 16, color: '6B7280' })],
+            }),
+          ]
+        : []),
+      new Paragraph({
+        indent: { left: 360 },
+        shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F6F8FA' },
+        border: { top: boxSide, bottom: boxSide, left: boxSide, right: boxSide },
+        spacing: { after: 160, line: 252 },
+        children: runs,
+      }),
+    ];
+  });
 };
 
 /** One row per citation — "1. Title, 2021, p.26" — or, for document-level
@@ -1218,11 +1312,12 @@ const buildNumberedReferenceRows = (
   links: DocLinks,
   dataSource: string | undefined,
   withPages: boolean,
+  excerpts?: ReferenceExcerpt[][],
 ): Paragraph[] =>
-  results.map((result, idx) => {
+  results.flatMap((result, idx) => {
     const page = withPages && result.page_num ? `, p.${result.page_num}` : '';
     const label = `${referenceTitleOf(result)}${referenceYearOf(result)}${page}`;
-    return new Paragraph({
+    const row = new Paragraph({
       spacing: { after: 60 },
       children: [
         new TextRun({ text: `${idx + 1}. `, bold: true }),
@@ -1232,15 +1327,22 @@ const buildNumberedReferenceRows = (
         }),
       ],
     });
+    // A row with its page already shows it; a document-level row labels each
+    // of its passages' excerpts with their page.
+    const excerptLabel = (excerpt: ReferenceExcerpt): string =>
+      !withPages && excerpt.page ? `p. ${excerpt.page}` : '';
+    return [row, ...buildReferenceExcerptParagraphs(excerpts?.[idx] ?? [], excerptLabel)];
   });
 
 /**
- * A compact references list, title hyperlinked to the source, no excerpt text:
- * one line per citation with its page ('flat'), one line per document listing
- * each of its citation numbers with their pages ('grouped'), or one line per
+ * A compact references list, title hyperlinked to the source: one line per
+ * citation with its page ('flat'), one line per document listing each of its
+ * citation numbers with their pages ('grouped'), or one line per
  * document-level citation with no page ('document'). Mirrors what the Brief
  * shows on screen so the export matches the reader's view, adding each
  * document's publication year after its title as the search export does.
+ * With `excerpts`, each citation's excerpt follows its line, as on screen
+ * when "Include excerpt with reference" is ticked.
  */
 const buildReferenceList = (
   results: SearchResult[],
@@ -1248,6 +1350,7 @@ const buildReferenceList = (
   dataSource: string | undefined,
   layout: ReferenceListLayout,
   sectionTitle = 'References',
+  excerpts?: ReferenceExcerpt[][],
 ): Paragraph[] => [
   new Paragraph({
     heading: HeadingLevel.HEADING_1,
@@ -1255,8 +1358,8 @@ const buildReferenceList = (
     spacing: { before: 360, after: 120 },
   }),
   ...(layout === 'grouped'
-    ? buildGroupedReferenceRows(results, links, dataSource)
-    : buildNumberedReferenceRows(results, links, dataSource, layout === 'flat')),
+    ? buildGroupedReferenceRows(results, links, dataSource, excerpts)
+    : buildNumberedReferenceRows(results, links, dataSource, layout === 'flat', excerpts)),
 ];
 
 const buildResultsSection = (
@@ -1334,6 +1437,7 @@ export const buildExportDocument = (
           opts.dataSource,
           opts.referenceList,
           opts.resultsSectionTitle,
+          opts.referenceExcerpts,
         )
       : buildResultsSection(
           opts.results,
