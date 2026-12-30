@@ -1,13 +1,12 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import API_BASE_URL from '../config';
 import { ChunkElement, SearchResult } from '../types/api';
 import {
   parseAndRenderSuperscripts,
   renderTextWithInlineReferences,
-  renderHighlightedText,
-  formatLinesWithIndentation,
-  parseSuperscripts
+  renderHighlightedTextWithSuperscripts,
+  formatLinesWithIndentation
 } from '../utils/textHighlighting';
 
 type FootnoteGroup = { items: ChunkElement[] };
@@ -87,23 +86,7 @@ const renderHighlightedTextBlock = (
   result: SearchResult,
   indentContext: any
 ) => {
-  const highlightedParts = renderHighlightedText(textContent, query, result);
-  const processedParts = highlightedParts
-    .map((part) => {
-      if (typeof part === 'string') {
-        return parseSuperscripts(part);
-      }
-      if (React.isValidElement(part) && part.type === 'mark') {
-        const partElement = part as React.ReactElement<{ children?: string }>;
-        return React.cloneElement(
-          partElement,
-          {},
-          parseSuperscripts((partElement.props.children || '') as string)
-        );
-      }
-      return part;
-    })
-    .flat();
+  const processedParts = renderHighlightedTextWithSuperscripts(textContent, query, result);
 
   return (
     <div className="result-snippet" style={{ marginBottom: '0.5em' }}>
