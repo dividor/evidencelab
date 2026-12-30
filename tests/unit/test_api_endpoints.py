@@ -50,7 +50,10 @@ def _make_search_result(chunk_id: str = "c1") -> main_module.SearchResult:
 @pytest.mark.asyncio
 async def test_translate_success(monkeypatch):
     async def fake_translate(
-        text: str, target_language: str, source_language: str | None = None
+        text: str,
+        target_language: str,
+        source_language: str | None = None,
+        **_kwargs,
     ) -> str:
         return f"{text}-{target_language}"
 
@@ -66,7 +69,10 @@ async def test_translate_success(monkeypatch):
 @pytest.mark.asyncio
 async def test_translate_error(monkeypatch):
     async def fake_translate(
-        text: str, target_language: str, source_language: str | None = None
+        text: str,
+        target_language: str,
+        source_language: str | None = None,
+        **_kwargs,
     ) -> str:
         raise RuntimeError("boom")
 
@@ -85,7 +91,10 @@ async def test_translate_disabled_returns_501(monkeypatch):
     """``TRANSLATION_PROVIDER=off`` is reported as Not Implemented, not 500."""
 
     async def fake_translate(
-        text: str, target_language: str, source_language: str | None = None
+        text: str,
+        target_language: str,
+        source_language: str | None = None,
+        **_kwargs,
     ) -> str:
         raise TranslationDisabledError("Translation is disabled on this deployment")
 
@@ -449,7 +458,10 @@ async def test_get_documents_translation(monkeypatch):
     monkeypatch.setattr(main_module, "get_pg_for_source", lambda _: PgMock())
 
     async def fake_translate(
-        text: str, target_language: str, source_language: str | None = None
+        text: str,
+        target_language: str,
+        source_language: str | None = None,
+        **_kwargs,
     ) -> str:
         return f"{text}-{target_language}"
 

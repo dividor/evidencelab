@@ -412,6 +412,7 @@ Choose the models used by members of the group. Each list offers the models in `
 | **Brief** | Writes a Brief's outline, its sections and edits. | The model combo's `assistant_model`, else its `summarization_model`. |
 | **Evaluation judge** | Scores the LLM-judge checks of [evaluation](evaluation.md) runs, and the Brief citation check. | The model combo's `judge_model`, else its `summarization_model`. |
 | **Automatic citation check** | Verifies cited passages while the Assistant or Brief writes. | Uses the run’s evaluation judge. Selecting a checker here overrides that choice. |
+| **Translation** | Translates search results, AI summaries and documents into the language a member picks. Used only when the site translates with an AI model (`TRANSLATION_PROVIDER=llm`, see [Optional Third-Party Services](third-party-services.md#translation)). | `application.translation.model`, else the default model combo's `summarization_model`. Translation doesn't follow the model combo a member picks. |
 
 - **A choice here overrides `config.json`**, including the model combo a member picks. Members can't change it.
 - **A member of several groups** gets the choice of the first of their groups, by name, that makes one. This is the same rule as every other group setting.

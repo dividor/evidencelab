@@ -139,7 +139,7 @@ browser tab. Tracked activity types:
 | `highlight` | Semantic highlighting LLM calls, added up into one total per person per day. A highlight call is not logged as activity of its own, and these totals are not shown in the Activity tab | The viewing user / session |
 | `evaluation` | One row per evaluation run (AI-summary + LLM-judge calls, also visible per run in the Evaluation tab) | The admin who clicked **Run** |
 | `a2a-assistant` | Research assistant calls made through the A2A protocol server (the MCP server directs research to A2A; `mcp-assistant` is reserved for a future MCP research tool) | Anonymous; the caller's API identity is kept in the row's filters |
-| `translation` | Translations made with the deployment's LLM (`TRANSLATION_PROVIDER=llm`) | Anonymous |
+| `translation` | Translations made with the deployment's LLM (`TRANSLATION_PROVIDER=llm`) | The signed-in reader who asked for the translation; anonymous when no one is signed in |
 | `pipeline` | Ingestion stages (summarization, TOC classification, taxonomy tagging) — one row per document per stage | Anonymous; stage, data source, and document id are kept in the row's filters |
 
 Cost (USD) is computed server-side per call from the pricing table in

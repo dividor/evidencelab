@@ -11,6 +11,17 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - transformers moves from 5.24.1 to 5.27.1, which fixes a high-severity advisory (GHSA-p9cj-vqc4-6qf6). Before 5.25.0, transformers' `serve` command let anyone who could reach it load any model. Evidence Lab never runs that command, but the security scan fails on the old version. transformers 5.25.0 and later need huggingface-hub 2.x, so fastembed moves from 0.9.1 to 0.10.0, its first release that allows it. Search is unchanged: BM25 and the dense models give exactly the same embeddings with fastembed 0.10.0, so documents don't need to be indexed again.
 - The Python dependency check (pip-audit) fails only on high and critical advisories, like npm audit, the image scans and CodeQL. It used to fail on every advisory. From 22 December 2026 a moderate one in Pillow, which has no fixed version yet, failed every pull request and every daily scan. Moderate and low advisories are still listed in the job's log and in GitHub's Dependabot alerts. An advisory whose rating can't be found still fails the check, because it could be critical. `scripts/ci/pip_audit_gate.py` runs pip-audit and looks up each advisory's rating in the OSV database.
 
+### Translation
+
+- Administrators can choose which AI model translates, when the site translates with an AI model (`TRANSLATION_PROVIDER=llm`). `config.json` names it as `application.translation.model`. Without it, the default model combo's summary model translates. A group can choose another model on Group Settings > **LLMs**, in the new **Translation** list. The model is chosen once per request, so translating a long document still reads the group's choice only once.
+- An AI translation is recorded in the usage log against the reader who asked for it. Before, it was recorded with no reader.
+- On a phone, the model lists on Group Settings > **LLMs** fit inside their panel. They were at least 18rem wide and spilled past its right edge.
+
+### Upgrade Notes
+
+- **Sites that set `TRANSLATION_LLM_MODEL`:** it is no longer read. Move the model to `config.json` as `"application": {"translation": {"model": "<supported_llms key>"}}` and remove the variable. While it is still set, translation requests answer 501 with a message saying so.
+- **Sites with `TRANSLATION_PROVIDER=llm` that named no model:** translation used the site's default model (`LLM_MODEL`, or the model in `config.json`'s `application` section). It now uses the default model combo's summary model, unless `application.translation.model` names another.
+
 ### Dependencies
 
 - The document parser, Docling, moves from 2.158.0 to 2.159.1, with its layout and table models (docling-ibm-models) from 4.0.5 to 4.0.6. Docling 2.159.1 needs the newer models, so Dependabot's update to Docling alone could not install. Docling's own fixes in these releases are for table cell positions, nested section headings and formats Evidence Lab doesn't ingest, such as LaTeX and MediaWiki.

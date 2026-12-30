@@ -32,7 +32,7 @@ const LLMS = [
   { name: 'nova-pro', model: 'eu.amazon.nova-pro-v1:0', provider: 'aws_bedrock', supports_temperature: true },
   { name: SONNET, model: 'eu.example.sonnet', provider: 'aws_bedrock', supports_temperature: false },
 ];
-const DEFAULTS = { summary: NOVA_LITE, brief: NOVA_LITE, judge: 'nova-pro', citation_check: NOVA_LITE };
+const DEFAULTS = { summary: NOVA_LITE, brief: NOVA_LITE, judge: 'nova-pro', citation_check: NOVA_LITE, translation: SONNET };
 
 const serve = (settings: Record<string, unknown> | null) => {
   mockedAxios.get.mockImplementation((url: string) => {
@@ -69,6 +69,8 @@ describe('Group Settings > LLMs', () => {
     ]);
     expect(screen.getByText('Default from config (nova-pro)')).toBeInTheDocument();
     expect(screen.getByLabelText('Automatic citation check')).toHaveDisplayValue('Use evaluation judge (selected model combo)');
+    expect(screen.getByLabelText('Translation')).toHaveDisplayValue('Default from config (sonnet-5.5)');
+    expect(screen.getByText(/Used only when the site translates with an AI model/)).toBeInTheDocument();
   });
 
   test('saves the chosen models with the group settings', async () => {
@@ -81,11 +83,19 @@ describe('Group Settings > LLMs', () => {
     fireEvent.change(screen.getByLabelText('Search AI summary'), { target: { value: 'nova-pro' } });
     fireEvent.change(screen.getByLabelText('Evaluation judge'), { target: { value: SONNET } });
     fireEvent.change(screen.getByLabelText('Automatic citation check'), { target: { value: 'nova-pro' } });
+    fireEvent.change(screen.getByLabelText('Translation'), { target: { value: NOVA_LITE } });
     fireEvent.click(screen.getByText('Save Settings'));
 
     await waitFor(() =>
       expect(mockedAxios.patch).toHaveBeenCalledWith('/api/groups/g1', {
-        search_settings: { rerank: false, embeddingModel: 'cohere1536', summaryModel: 'nova-pro', judgeModel: SONNET, citationCheckModel: 'nova-pro' },
+        search_settings: {
+          rerank: false,
+          embeddingModel: 'cohere1536',
+          summaryModel: 'nova-pro',
+          judgeModel: SONNET,
+          citationCheckModel: 'nova-pro',
+          translationModel: NOVA_LITE,
+        },
         summary_prompt: '',
       }),
     );
@@ -101,14 +111,16 @@ describe('Group Settings > LLMs', () => {
   });
 
   test('read and payload keep only the chosen jobs', () => {
-    expect(readLlmChoices({ summaryModel: 'nova-pro', briefModel: '' })).toEqual({
+    expect(readLlmChoices({ summaryModel: 'nova-pro', briefModel: '', translationModel: 'nova-pro' })).toEqual({
       summaryModel: 'nova-pro',
       briefModel: undefined,
       judgeModel: undefined,
       citationCheckModel: undefined,
+      translationModel: 'nova-pro',
     });
-    expect(llmChoicePayload({ summaryModel: 'nova-pro', judgeModel: undefined })).toEqual({
+    expect(llmChoicePayload({ summaryModel: 'nova-pro', judgeModel: undefined, translationModel: 'sonnet-5.5' })).toEqual({
       summaryModel: 'nova-pro',
+      translationModel: SONNET,
     });
   });
 });

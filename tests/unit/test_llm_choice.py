@@ -155,6 +155,84 @@ class TestGroupChoice:
         )
 
 
+class _FakeSession:
+    async def __aenter__(self):
+        return "session"
+
+    async def __aexit__(self, *_exc):
+        return False
+
+
+class TestTranslationModel:
+    def test_default_when_config_names_a_translation_model_then_used(self, monkeypatch):
+        monkeypatch.setattr(
+            db_config,
+            "get_application_config",
+            lambda: {"translation": {"model": "nova-pro"}},
+        )
+        assert llm_choice.translation_default() == "nova-pro"
+        assert llm_choice.config_defaults()["translation"] == "nova-pro"
+
+    def test_default_when_config_names_none_then_default_combo_summary_model(self):
+        assert llm_choice.translation_default() == "nova-2-lite"
+
+    @pytest.mark.asyncio
+    async def test_model_when_no_user_then_config_default_without_a_session(
+        self, monkeypatch
+    ):
+        import ui.backend.auth.db as auth_db
+
+        def no_session():
+            raise AssertionError("a session was opened for an anonymous reader")
+
+        monkeypatch.setattr(auth_db, "async_session_factory", no_session)
+        assert await llm_choice.translation_model(None) == "nova-2-lite"
+
+    @pytest.mark.asyncio
+    async def test_model_when_group_chooses_then_used_and_session_closed_first(
+        self, monkeypatch
+    ):
+        import ui.backend.auth.db as auth_db
+
+        events = []
+
+        class Session(_FakeSession):
+            async def __aexit__(self, *_exc):
+                events.append("closed")
+                return False
+
+        async def fake_groups(session, user_id):
+            events.append(("read", session, user_id))
+            return [_group("OEV", translationModel="sonnet")]
+
+        monkeypatch.setattr(auth_db, "async_session_factory", Session)
+        monkeypatch.setattr(group_settings_module, "user_groups", fake_groups)
+        chosen = await llm_choice.translation_model(SimpleNamespace(id="u1"))
+        assert chosen == "sonnet"
+        assert events == [("read", "session", "u1"), "closed"]
+
+    @pytest.mark.asyncio
+    async def test_model_when_groups_choose_nothing_then_config_default(
+        self, monkeypatch
+    ):
+        import ui.backend.auth.db as auth_db
+
+        async def fake_groups(_session, _user_id):
+            return [_group("Default", is_default=True, summaryModel="sonnet")]
+
+        monkeypatch.setattr(auth_db, "async_session_factory", _FakeSession)
+        monkeypatch.setattr(group_settings_module, "user_groups", fake_groups)
+        assert await llm_choice.translation_model(SimpleNamespace(id="u1")) == (
+            "nova-2-lite"
+        )
+
+    def test_validate_when_translation_model_not_listed_then_422_names_it(self):
+        with pytest.raises(HTTPException) as exc:
+            llm_choice.validate_group_model_choices({"translationModel": "gpt-9"})
+        assert exc.value.status_code == 422
+        assert "translationModel" in exc.value.detail
+
+
 class TestConfigDefaults:
     def test_defaults_when_combo_sets_each_stage_then_each_used(self):
         assert llm_choice.config_defaults() == {
@@ -162,6 +240,7 @@ class TestConfigDefaults:
             "brief": "nova-pro",
             "judge": "sonnet",
             "citation_check": "sonnet",
+            "translation": "nova-2-lite",
         }
 
     def test_defaults_when_no_assistant_or_judge_then_summary_model(self):
@@ -189,6 +268,7 @@ class TestConfigDefaults:
             "brief": "nova-pro",
             "judge": "sonnet",
             "citation_check": "sonnet",
+            "translation": "nova-2-lite",
         }
 
     def test_llms_route_when_model_refuses_temperature_then_flagged(self, monkeypatch):

@@ -127,8 +127,9 @@ def get_config_llms():
 
 @router.get("/config/llm-defaults", response_model=LLMDefaults)
 def get_config_llm_defaults():
-    """config.json's model for the search AI summary, Briefs and evaluation
-    judging, which a group uses unless Group Settings > LLMs chooses another."""
+    """config.json's model for the search AI summary, Briefs, evaluation
+    judging, citation checking and translation, which a group uses unless
+    Group Settings > LLMs chooses another."""
     return LLMDefaults(**config_defaults())
 
 

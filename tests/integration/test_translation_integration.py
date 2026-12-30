@@ -10,13 +10,14 @@ text that must be split into pieces, to whichever provider
 English text back as the translation.
 
 CI runs them with ``TRANSLATION_PROVIDER=llm`` on the project's Azure Foundry
-(see the integration job in ``.github/workflows/ci.yml``). Requires outbound
-network access and that provider's credentials.
+(see the integration job in ``.github/workflows/ci.yml``), with the model
+``model_for`` chooses for a reader who isn't signed in: config.json's. Requires
+outbound network access and that provider's credentials.
 """
 
 import pytest
 
-from ui.backend.services.translation_service import translate_text
+from ui.backend.services.translation_service import model_for, translate_text
 
 pytestmark = pytest.mark.integration
 
@@ -31,7 +32,9 @@ _PARAGRAPH = (
 @pytest.mark.asyncio
 async def test_search_chunk_sized_text_translates():
     """A typical search-result chunk translates to real French."""
-    out = await translate_text(_PARAGRAPH.strip(), "fr", "en")
+    out = await translate_text(
+        _PARAGRAPH.strip(), "fr", "en", model=await model_for(None)
+    )
 
     assert out != _PARAGRAPH.strip()
     assert "évaluation" in out.lower() or "programme" in out.lower()
@@ -50,7 +53,7 @@ async def test_ai_summary_sized_text_translates_beyond_5000_chars():
     long_text = "## Key findings\n\n" + _PARAGRAPH * 26
     assert len(long_text) > 5000  # sanity: must exercise the chunked path
 
-    out = await translate_text(long_text, "fr", "en")
+    out = await translate_text(long_text, "fr", "en", model=await model_for(None))
 
     # Actually translated, not the original English.
     assert out != long_text

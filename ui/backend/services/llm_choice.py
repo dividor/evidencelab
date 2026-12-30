@@ -1,7 +1,8 @@
 """Which model each AI job uses.
 
 An administrator can choose, per group, the model that writes the search AI
-summary, the model that writes Briefs, and the model that judges evaluations
+summary, the model that writes Briefs, the model that judges evaluations and
+the model that translates when the site translates with an AI model
 (Group Settings > LLMs). The choices are stored in the group's
 ``search_settings`` under :data:`JOB_SETTING`'s keys. A group's choice
 overrides config.json, including the model combo a user picked; without one, a
@@ -27,6 +28,7 @@ BRIEF = "brief"
 JUDGE = "judge"
 CITATION_CHECK = "citation_check"
 EMBEDDING = "embedding"
+TRANSLATION = "translation"
 
 # The search_settings key each job's group choice is stored under.
 JOB_SETTING: Dict[str, str] = {
@@ -35,6 +37,7 @@ JOB_SETTING: Dict[str, str] = {
     JUDGE: "judgeModel",
     CITATION_CHECK: "citationCheckModel",
     EMBEDDING: "embeddingModel",
+    TRANSLATION: "translationModel",
 }
 
 # What each job is called in messages.
@@ -44,6 +47,7 @@ JOB_LABEL: Dict[str, str] = {
     JUDGE: "evaluation judging",
     CITATION_CHECK: "automatic citation checking",
     EMBEDDING: "search embeddings",
+    TRANSLATION: "translation",
 }
 
 
@@ -157,7 +161,47 @@ def run_combo(name: Optional[str]) -> Dict[str, Any]:
     return db_config.UI_MODEL_COMBOS[name]
 
 
+def translation_default() -> Optional[str]:
+    """config.json's model for translation with an AI model.
+
+    ``application.translation.model``, else the default model combo's
+    ``summarization_model``. Translation has one model for the whole site, not
+    one per model combo: the translate requests don't say which combo the
+    reader picked.
+    """
+    configured = (db_config.get_application_config().get("translation") or {}).get(
+        "model"
+    )
+    if configured:
+        return str(configured)
+    return combo_default(SUMMARY, default_combo())
+
+
+async def translation_model(user: Any) -> Optional[str]:
+    """The model an AI translation for ``user`` uses: their groups' choice
+    (Group Settings > LLMs), else :func:`translation_default`.
+
+    Reads the groups in a short session of its own, so no database
+    connection is held while the model translates.
+    """
+    if user is not None and getattr(user, "id", None) is not None:
+        from ui.backend.auth.db import async_session_factory
+
+        async with async_session_factory() as session:
+            chosen = await user_group_choice(session, user, TRANSLATION)
+        if chosen:
+            return chosen
+    return translation_default()
+
+
 def config_defaults() -> Dict[str, Optional[str]]:
-    """config.json's model for each job, in the default model combo."""
+    """config.json's model for each job: the default model combo's, and the
+    site's translation model."""
     combo = default_combo()
-    return {job: combo_default(job, combo) for job in JOB_SETTING if job != EMBEDDING}
+    defaults: Dict[str, Optional[str]] = {
+        job: combo_default(job, combo)
+        for job in JOB_SETTING
+        if job not in (EMBEDDING, TRANSLATION)
+    }
+    defaults[TRANSLATION] = translation_default()
+    return defaults
