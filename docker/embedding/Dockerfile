@@ -12,7 +12,7 @@
 # Installs the Python packages into /app/.venv. pip is removed afterwards:
 # the server doesn't need it, and every pip release lists an old setuptools
 # in pip/_vendor/vendor.txt, which image scanners report.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY requirements.txt /tmp/requirements.txt
 RUN python -m venv /app/.venv \
@@ -22,7 +22,7 @@ RUN python -m venv /app/.venv \
     && /app/.venv/bin/python -c "import sys, torch; print('torch', torch.__version__); sys.exit(0 if torch.__version__.endswith('+cpu') and torch.version.cuda is None else 'torch is not the CPU-only build')" \
     && /app/.venv/bin/pip uninstall -y pip
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 # INFINITY_HOST: the server listens on every address inside its container;
 # the compose files publish its port on the host's own address only.
