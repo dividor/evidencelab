@@ -9,9 +9,15 @@ updates:
   # Version updates wait 7 days after a release (cooldown), so a hijacked
   # release is usually caught and pulled before it reaches a pull request here.
   # Security updates ignore the cooldown and still arrive at once.
-  # Python dependencies
+  # Python dependencies: requirements.txt and the API's own
+  # ui/backend/requirements.txt, both installed into the same image. A package
+  # pinned in both must move in both at once, or pip can't install the pair and
+  # CI fails (tests/unit/test_requirements_consistency.py). group-by puts each
+  # package's update in every folder that lists it into one pull request.
   - package-ecosystem: "pip"
-    directory: "/"
+    directories:
+      - "/"
+      - "/ui/backend"
     schedule:
       interval: "weekly"
     cooldown:
@@ -20,26 +26,20 @@ updates:
     labels:
       - "dependencies"
       - "python"
+    groups:
+      api-python:
+        group-by: dependency-name
     ignore:
       # Ignore major version updates (may have breaking changes)
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
       # Pin onnxruntime - v1.24+ has compatibility issues
       - dependency-name: "onnxruntime"
-
-  # The API's own requirements file, installed into the same image
-  - package-ecosystem: "pip"
-    directory: "/ui/backend"
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-    labels:
-      - "dependencies"
-      - "python"
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
+      # fastapi-users-db-sqlalchemy 7.0.0, which the sign-in code needs,
+      # requires sqlalchemy below 2.1, so 2.1 can't be installed (#847).
+      # Patch releases of 2.0 still come. Remove this when it allows 2.1.
+      - dependency-name: "sqlalchemy"
+        update-types: ["version-update:semver-minor"]
 
   # The analysis notebooks' requirements
   - package-ecosystem: "pip"
@@ -238,3 +238,9 @@ updates:
     labels:
       - "dependencies"
       - "github-actions"
+    groups:
+      # CodeQL's init and analyze steps must run the same release. Updated
+      # one at a time, each pull request fails CodeQL (#865, #867).
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"

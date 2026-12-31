@@ -11,6 +11,7 @@ from urllib.parse import urlparse, urlsplit, urlunsplit
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
+from fastapi_users.exceptions import UserAlreadyExists
 from fastapi_users.jwt import JWT_ALGORITHM, decode_jwt
 from fastapi_users.router.oauth import STATE_TOKEN_AUDIENCE, generate_state_token
 
@@ -135,6 +136,12 @@ _RETRY_CLAIM = "retry"
 _SIGN_IN_FAILED = "sign_in=failed"
 # The account's email domain isn't in AUTH_ALLOWED_EMAIL_DOMAINS.
 _SIGN_IN_NOT_ALLOWED = "sign_in=not_allowed"
+# The provider sends the browser straight to the callback, so the person reads
+# this text as it is.
+_SIGN_IN_SITE_FAILURE = (
+    "Sign-in failed because of a problem on this site, not with your account. "
+    "Please try again in a few minutes."
+)
 
 
 class _RefusedSignIn(Exception):
@@ -541,13 +548,20 @@ def _make_oauth_router(oauth_client, provider_name: str):
                 associate_by_email=True,
                 is_verified_by_default=True,
             )
+        except UserAlreadyExists:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="OAUTH_USER_ALREADY_EXISTS",
+            )
         except Exception:
+            # The site failed, not the person: for example, the database refused
+            # the connection. A 500 tells them so, and alerts count it.
             logger.exception(
                 "OAuth %s sign-in could not create or link the user", provider_name
             )
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="OAUTH_USER_ALREADY_EXISTS",
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=_SIGN_IN_SITE_FAILURE,
             )
 
         if not user.is_active:

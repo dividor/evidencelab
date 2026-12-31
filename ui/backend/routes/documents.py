@@ -227,9 +227,12 @@ def _build_document_filters(
 async def _translate_documents(
     documents: List[Dict[str, Any]],
     target_language: Optional[str],
+    user: Any,
 ) -> None:
     if not target_language or target_language.lower() == "en":
         return
+    model = await translation_service.model_for(user)
+    user_id = getattr(user, "id", None)
 
     async def translate_doc(doc):
         doc_lang = doc.get("language", "en") or "en"
@@ -243,7 +246,7 @@ async def _translate_documents(
 
         if doc.get("title"):
             doc["title"] = await translation_service.translate_text(
-                doc["title"], target_language
+                doc["title"], target_language, model=model, user_id=user_id
             )
 
         if doc.get("full_summary"):
@@ -252,11 +255,11 @@ async def _translate_documents(
                 parts = summary[:2000].rsplit(".", 1)
                 to_translate = parts[0] + "."
                 doc["full_summary"] = await translation_service.translate_text(
-                    to_translate, target_language
+                    to_translate, target_language, model=model, user_id=user_id
                 )
             else:
                 doc["full_summary"] = await translation_service.translate_text(
-                    summary, target_language
+                    summary, target_language, model=model, user_id=user_id
                 )
 
     tasks = [translate_doc(doc) for doc in documents]
@@ -364,7 +367,7 @@ async def get_documents(
         # The Postgres implementation returns a dict structure very similar to
         # what normalize expects.
 
-        await _translate_documents(result["documents"], target_language)
+        await _translate_documents(result["documents"], target_language, user)
         return result
 
     except (TranslationDisabledError, TranslationConfigError) as exc:
@@ -634,6 +637,7 @@ async def get_document_chunks(
     target_language: Optional[str] = Query(
         None, description="Target language for translation (e.g., 'fr', 'es')"
     ),
+    user: Any = Depends(resolve_optional_user),
 ):
     """Get all chunks for a specific document"""
     try:
@@ -646,6 +650,8 @@ async def get_document_chunks(
         )
 
         if needs_translation:
+            model = await translation_service.model_for(user)
+            user_id = getattr(user, "id", None)
 
             async def translate_chunk(chunk):
                 """Translate a chunk's text into the target language."""
@@ -653,7 +659,7 @@ async def get_document_chunks(
                     chunk["_original_text"] = chunk["text"]
                     chunk["_translated"] = True
                     chunk["text"] = await translation_service.translate_text(
-                        chunk["text"], target_language
+                        chunk["text"], target_language, model=model, user_id=user_id
                     )
 
             # Translate in parallel
@@ -965,6 +971,67 @@ def _pdf_path_sync(doc_id: str, data_source: Optional[str]) -> Path:
 ALLOWED_FILE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 
 
+def _for_log(value: object) -> str:
+    """``value`` as one line of log text, its line breaks written as ``\\r``
+    and ``\\n``, so a value from a request can't start a fake log entry."""
+    return str(value).replace("\r", "\\r").replace("\n", "\\n")
+
+
+def _path_under_data(file_path: str) -> tuple[Path, Path]:
+    """The real path of a requested file, and the same path from ``data/``.
+
+    ``file_path`` comes from the address, so it is untrusted. Every step that
+    reads it is here: it is decoded, put in its final form (``realpath``
+    follows symbolic links and removes ``.`` and ``..``) and then refused
+    unless that final path is inside the data folder. Nothing touches the file
+    before that check.
+    """
+    # Security: URL decode the path to catch encoded traversal attempts
+    # Double decode to catch double-encoding attacks (%252e%252e -> %2e%2e -> ..)
+    decoded_path = unquote(unquote(file_path))
+
+    # Reject null bytes which can be used for path truncation attacks
+    if "\x00" in decoded_path or "\x00" in file_path:
+        logger.warning("Null byte injection attempt blocked: %s", _for_log(file_path))
+        raise HTTPException(status_code=400, detail="Invalid file path")
+
+    # Check for path traversal sequences in decoded path
+    if ".." in decoded_path:
+        logger.warning("Path traversal attempt blocked: %s", _for_log(file_path))
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    # Convert absolute path to relative if needed
+    # Images may be stored with DATA_MOUNT_PATH prefix, need to convert to data/ prefix
+    data_mount_path = os.environ.get("DATA_MOUNT_PATH") or "/mnt/files/evaluation-db"
+    # Strip leading slash from both for comparison (since file_path comes from URL)
+    data_mount_normalized = data_mount_path.lstrip("/")
+    if data_mount_normalized and decoded_path.startswith(data_mount_normalized):
+        # Replace mount path with 'data'
+        decoded_path = "data" + decoded_path[len(data_mount_normalized) :]
+
+    # Files are relative to APP_ROOT (defaults to /app)
+    app_root = os.environ.get("APP_ROOT", "/app")
+    data_folder = os.path.realpath(os.path.join(app_root, "data"))
+    try:
+        full_path = os.path.realpath(os.path.join(app_root, decoded_path))
+    except (ValueError, OSError) as e:
+        logger.warning(
+            "Invalid path resolution: %s - %s", _for_log(file_path), _for_log(e)
+        )
+        raise HTTPException(status_code=400, detail="Invalid file path")
+
+    # The separator matters: without it, a sibling folder named data-old
+    # would count as inside data.
+    if not full_path.startswith(data_folder + os.sep):
+        logger.warning(
+            "Path traversal attempt blocked (outside data dir): %s",
+            _for_log(file_path),
+        )
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    return Path(full_path), Path(full_path).relative_to(data_folder)
+
+
 @router.get("/file/{file_path:path}")
 async def serve_file(file_path: str):
     """
@@ -972,59 +1039,15 @@ async def serve_file(file_path: str):
     Used for table images and other extracted content.
     """
     try:
-        # Security: URL decode the path to catch encoded traversal attempts
-        # Double decode to catch double-encoding attacks (%252e%252e -> %2e%2e -> ..)
-        decoded_path = unquote(unquote(file_path))
-
-        # Reject null bytes which can be used for path truncation attacks
-        if "\x00" in decoded_path or "\x00" in file_path:
-            logger.warning(f"Null byte injection attempt blocked: {file_path}")
-            raise HTTPException(status_code=400, detail="Invalid file path")
-
-        # Check for path traversal sequences in decoded path
-        if ".." in decoded_path:
-            logger.warning(f"Path traversal attempt blocked: {file_path}")
-            raise HTTPException(status_code=403, detail="Access denied")
-
-        # Convert absolute path to relative if needed
-        # Images may be stored with DATA_MOUNT_PATH prefix, need to convert to data/ prefix
-        data_mount_path = (
-            os.environ.get("DATA_MOUNT_PATH") or "/mnt/files/evaluation-db"
-        )
-        # Strip leading slash from both for comparison (since file_path comes from URL)
-        data_mount_normalized = data_mount_path.lstrip("/")
-        if data_mount_normalized and decoded_path.startswith(data_mount_normalized):
-            # Replace mount path with 'data'
-            decoded_path = "data" + decoded_path[len(data_mount_normalized) :]
-
-        # Construct full path - files are relative to APP_ROOT (defaults to /app)
-        app_root = Path(os.environ.get("APP_ROOT", "/app")).resolve()
-
-        # Resolve the path to get canonical form and prevent traversal
-        try:
-            full_path = (app_root / decoded_path).resolve()
-        except (ValueError, OSError) as e:
-            logger.warning(f"Invalid path resolution: {file_path} - {e}")
-            raise HTTPException(status_code=400, detail="Invalid file path")
-
-        # Verify the resolved path is under the allowed base directory
-        allowed_base = (app_root / "data").resolve()
-        try:
-            relative = full_path.relative_to(allowed_base)
-        except ValueError:
-            # Path is not under the allowed base directory
-            logger.warning(
-                f"Path traversal attempt blocked (outside data dir): {file_path}"
-            )
-            raise HTTPException(status_code=403, detail="Access denied")
+        full_path, relative = _path_under_data(file_path)
 
         # The first folder under data/ is the data source's storage name
         # (data_subdir): a signed-in user sees only their groups' images.
-        check_request_grant(relative.parts[0] if relative.parts else "")
+        check_request_grant(relative.parts[0])
 
         # Verify file extension is allowed
         if full_path.suffix.lower() not in ALLOWED_FILE_EXTENSIONS:
-            logger.warning(f"Disallowed file type requested: {file_path}")
+            logger.warning("Disallowed file type requested: %s", _for_log(file_path))
             raise HTTPException(status_code=403, detail="File type not allowed")
 
         if not full_path.exists():

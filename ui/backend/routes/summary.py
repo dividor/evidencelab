@@ -152,9 +152,14 @@ def _resolve_temperature(body: AISummaryRequest) -> Optional[float]:
 
 @router.post("/translate")
 @limiter.limit(RATE_LIMIT_TRANSLATE)
-async def translate(request: Request, body: TranslateRequest):
+async def translate(
+    request: Request,
+    body: TranslateRequest,
+    user=Depends(_resolve_user_dep),
+):
     """
-    Translate text to the target language using the LLM.
+    Translate text into the target language with the site's translation
+    provider (``TRANSLATION_PROVIDER``).
     """
     try:
         logging.info(
@@ -165,7 +170,12 @@ async def translate(request: Request, body: TranslateRequest):
             body.text[:100],
         )
         translated_text = await translation_service.translate_text(
-            body.text, body.target_language, body.source_language
+            body.text,
+            body.target_language,
+            body.source_language,
+            model=await translation_service.model_for(user),
+            # getattr: direct handler calls (tests) receive the Depends sentinel.
+            user_id=getattr(user, "id", None),
         )
         logging.info(
             "Translation Result: len=%s, text_preview='%s'",

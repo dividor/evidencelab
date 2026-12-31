@@ -178,13 +178,6 @@ def _ci_collect_keys(combo):
     return collected
 
 
-def _mask(value):
-    """Mask all but the last 4 characters of a secret."""
-    if len(value) <= 4:
-        return "****"
-    return "*" * (len(value) - 4) + value[-4:]
-
-
 def _env_file_value(key):
     """Return the last non-commented ``key=`` value in .env, unquoted, or ''."""
     if not ENV_PATH.exists():
@@ -244,8 +237,32 @@ def prompt_qdrant_key():
     value = input("\nQdrant API key (leave blank to auto-generate): ").strip()
     if not value:
         value = secrets.token_hex(32)
-        print(f"  Generated: {_mask(value)}")
+        print("  Generated a random key")
     return value
+
+
+# The settings the setup fills in itself, in the order the summary lists them.
+_AUTO_GENERATED = (
+    "API_SECRET_KEY",
+    "AUTH_SECRET_KEY",
+    "REACT_APP_API_KEY",
+    "KEY_ENCRYPTION_KEY",
+    "POSTGRES_PASSWORD",
+)
+
+
+def _summary_lines(combo, kept, qdrant_source):
+    """The configuration summary: each setting's name and where its value came
+    from. No part of a value is shown, because terminal output stays in the
+    scrollback and ends up in screen shares, recordings and logs."""
+    sources = [(name, "entered") for name in combo["env_prompts"]]
+    sources.append(("QDRANT_API_KEY", qdrant_source))
+    sources += [
+        (name, "kept from .env" if name in kept else "auto-generated")
+        for name in _AUTO_GENERATED
+    ]
+    lines = [f"  Provider:        {combo['name']}"]
+    return lines + [f"  {name + ':':23s} [{source}]" for name, source in sources]
 
 
 def interactive_setup(ci_mode=False, provider=None):
@@ -326,14 +343,6 @@ def interactive_setup(ci_mode=False, provider=None):
         "POSTGRES_PASSWORD", lambda: secrets.token_hex(16)
     )
 
-    _AUTO_GENERATED = {
-        "API_SECRET_KEY",
-        "AUTH_SECRET_KEY",
-        "REACT_APP_API_KEY",
-        "KEY_ENCRYPTION_KEY",
-        "POSTGRES_PASSWORD",
-    }
-
     if not ci_mode:
         # 5. Confirmation
         print(
@@ -343,16 +352,10 @@ def interactive_setup(ci_mode=False, provider=None):
         print()
         print("-" * 60)
         print("  Configuration summary:")
-        print(f"  Provider:        {combo['name']}")
-        for key, val in env_vars.items():
-            if key in kept:
-                print(f"  {key + ':':23s} [kept from .env]")
-            elif key in _AUTO_GENERATED:
-                print(f"  {key + ':':23s} [auto-generated]")
-            elif key == "QDRANT_API_KEY" and len(val) == 64:
-                print(f"  {key + ':':23s} [auto-generated]")
-            else:
-                print(f"  {key + ':':23s} {_mask(val)}")
+        generated_qdrant = len(env_vars["QDRANT_API_KEY"]) == 64
+        qdrant_source = "auto-generated" if generated_qdrant else "entered"
+        for line in _summary_lines(combo, kept, qdrant_source):
+            print(line)
         print("-" * 60)
 
         if ENV_PATH.exists():

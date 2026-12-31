@@ -7,7 +7,7 @@ import { SearchResultElements } from './SearchResultElements';
 import { buildOrderedElements, shouldShowSnippetText } from './searchResultCardUtils';
 import {
     highlightTextWithAPI,
-    renderHighlightedText,
+    renderHighlightedTextWithSuperscripts,
     renderMarkdownText,
     formatLinesWithIndentation
 } from '../utils/textHighlighting';
@@ -168,7 +168,7 @@ const TranslatedSnippet = ({
         ...result,
         semanticMatches: result.translatedSemanticMatches
     };
-    const highlightedParts = renderHighlightedText(
+    const highlightedParts = renderHighlightedTextWithSuperscripts(
         result.translated_snippet,
         query,
         translatedResult

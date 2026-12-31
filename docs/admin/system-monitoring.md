@@ -139,7 +139,7 @@ browser tab. Tracked activity types:
 | `highlight` | Semantic highlighting LLM calls, added up into one total per person per day. A highlight call is not logged as activity of its own, and these totals are not shown in the Activity tab | The viewing user / session |
 | `evaluation` | One row per evaluation run (AI-summary + LLM-judge calls, also visible per run in the Evaluation tab) | The admin who clicked **Run** |
 | `a2a-assistant` | Research assistant calls made through the A2A protocol server (the MCP server directs research to A2A; `mcp-assistant` is reserved for a future MCP research tool) | Anonymous; the caller's API identity is kept in the row's filters |
-| `translation` | Translations made with the deployment's LLM (`TRANSLATION_PROVIDER=llm`) | Anonymous |
+| `translation` | Translations made with the deployment's LLM (`TRANSLATION_PROVIDER=llm`) | The signed-in reader who asked for the translation; anonymous when no one is signed in |
 | `pipeline` | Ingestion stages (summarization, TOC classification, taxonomy tagging) — one row per document per stage | Anonymous; stage, data source, and document id are kept in the row's filters |
 
 Cost (USD) is computed server-side per call from the pricing table in
@@ -317,3 +317,30 @@ the api and the MCP server (they share the day's total). Unset means no limit;
 - **A call that still has no price is logged.** While the limit is set, any AI
   call the api or the MCP server can't price logs an error starting
   `AI call not counted towards the daily AI limit`, naming the model.
+
+---
+
+### Is the site working?
+
+Two addresses say whether a deployment can do its job. They need no sign-in, so an uptime monitor can ask them.
+
+| Address | What it checks |
+|---|---|
+| `/api/health/ready` | The API can open a new database connection, and Qdrant, the search database, answers it. |
+| `/mcp/health/ready` | The same, from the MCP and A2A server. |
+
+```bash
+curl -i https://your-instance.example.com/api/health/ready
+```
+
+When everything works, the answer is HTTP 200:
+
+```json
+{"status": "ready", "checks": {"database": "ok", "search": "ok"}}
+```
+
+When something fails, the answer is HTTP 503, and `checks` names the part that `failed`. The reason is in the log of the API or the MCP server, on the line that starts `Readiness check failed`. It is left out of the page because anyone can read the page.
+
+- **Use these addresses to watch a site**, not `/api/health` and `/mcp/health`. Those only say that the server is running, and they answer normally while the database refuses every new connection.
+- **An answer is reused for 10 seconds**, so asking often doesn't put load on the database.
+- **On AWS**, the template watches both addresses and emails when they fail: see [Alerts on AWS](cloud-deployment.md#alerts-on-aws).

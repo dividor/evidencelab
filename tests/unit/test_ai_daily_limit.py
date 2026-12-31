@@ -295,6 +295,20 @@ class TestUnpricedModels:
             ],
         }
 
+    def test_configured_llm_names_when_site_names_translation_model_then_listed(
+        self, monkeypatch
+    ):
+        _use_config(monkeypatch, {"nova-2-lite": {"model": _NOVA_ID}})
+        monkeypatch.setattr(
+            limit_mod.db_config,
+            "get_application_config",
+            lambda: {"translation": {"model": "nova-2-lite"}},
+        )
+        assert configured_llm_names()["nova-2-lite"] == [
+            "supported_llms",
+            "application.translation.model",
+        ]
+
 
 class TestSecondsUntilMidnight:
     def test_seconds_when_noon_then_twelve_hours(self):

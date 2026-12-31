@@ -178,6 +178,8 @@ Hover over a citation number to open its card: the document title, the page, the
 
 To read a card in another language, choose one from the language dropdown beside the page number. The title, section and passage are translated, by the same translation service as Search results. The dropdown starts on **English**, which stands for the original text whatever language the document is in; choose **English** again to return to it. A translated passage is shown without the highlighted words. The card stays open while you choose, and keeps its translation when you come back to it, until you reload the page. If a translation fails, the card says "Translation failed. Please try again." and keeps the original text.
 
+**Show the passages in the References list.** Tick **Include excerpt with reference** above the References list to show, under each reference, the passage it cites. It is the same text, with the same highlights, as the citation's hover card. A passage cited by several sentences shows the highlights for all of them. With **Group by document (single per document)**, one number stands for every passage cited from a document, so each of those passages is shown, labelled with its page. With **Group by document (multiple per document)**, each passage is labelled with its citation number and page. The setting is saved with the brief, and the Word export follows it.
+
 The numbering is computed and stored by the server when a section is researched, edited, moved or removed, so the saved brief, the Word export, the Activity log and the [citation check](../admin/evaluation.md#brief-citation-check) all carry exactly the numbers you see on screen. If a citation has no matching source, its original number appears in red in the text and in the section warning. Click either red number to see the claim and the original source results. Each result shows its original citation number and its final number in the brief, if assigned. Search by title, passage text or citation number. Matching results expand and highlight the search text. Clear the search to see the full list again.
 
 #### Section history
@@ -252,7 +254,8 @@ The exported `.docx` is a polished, branded document titled **AI-generated Resea
 - A clickable **table of contents** that jumps to each heading (no "update fields" prompt on open).
 - An information box noting the content is AI-generated and should be verified.
 - The brief topic as the heading, followed by each section's text.
-- Citations linked to the **actual source PDF at the cited page**, so a reader outside Evidence Lab can open the document in their browser. The **Reference Excerpts** section carries the supporting passages. Any tables or figures in those passages are embedded as the same images shown on screen, so they keep their original layout.
+- Citations linked to the **actual source PDF at the cited page**, so a reader outside Evidence Lab can open the document in their browser.
+- With **Include excerpt with reference** ticked, each reference in the References list is followed by the passage it cites, in a shaded box. The highlighted parts are shaded as they are on screen, and each passage is labelled the way the screen labels it.
 
 ![The exported Word document](../images/brief/brief-word-doc.png)
 

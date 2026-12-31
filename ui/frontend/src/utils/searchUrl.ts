@@ -144,26 +144,30 @@ const isDynamicFilterKey = (key: string): boolean =>
 const isRangeParam = (key: string): boolean =>
   isDynamicFilterKey(key) && (key.endsWith('_min') || key.endsWith('_max'));
 
+// Names in the page address are anyone's text, so they are collected in Maps
+// and become objects at the end with Object.fromEntries. Writing them with
+// `object[name] = value` would let a name such as `__proto__` reach the
+// object's prototype instead of becoming a property.
 const parseDynamicParams = (
   params: URLSearchParams,
-  filters: SearchFilters,
-  selectedFilters: Record<string, string[]>,
-  rangeFilters: Record<string, { min: string; max: string }>
+  filters: Map<string, string>,
+  selectedFilters: Map<string, string[]>,
+  rangeFilters: Map<string, { min: string; max: string }>
 ): void => {
   for (const [key, value] of params.entries()) {
     if (!value || !isDynamicFilterKey(key)) continue;
 
     if (isRangeParam(key)) {
       const base = key.slice(0, -4);
-      const bound = key.endsWith('_min') ? 'min' : 'max';
-      if (!rangeFilters[base]) {
-        rangeFilters[base] = { min: '', max: '' };
-      }
-      rangeFilters[base][bound] = value;
-      filters[key] = value;
-    } else if (!filters[key]) {
-      filters[key] = value;
-      selectedFilters[key] = parseFilterParam(params, key);
+      const range = rangeFilters.get(base) ?? { min: '', max: '' };
+      rangeFilters.set(
+        base,
+        key.endsWith('_min') ? { ...range, min: value } : { ...range, max: value }
+      );
+      filters.set(key, value);
+    } else if (!filters.has(key)) {
+      filters.set(key, value);
+      selectedFilters.set(key, parseFilterParam(params, key));
     }
   }
 };
@@ -176,29 +180,33 @@ const parseFilters = (
   selectedFilters: Record<string, string[]>;
   rangeFilters: Record<string, { min: string; max: string }>;
 } => {
-  const filters: SearchFilters = {};
-  const selectedFilters: Record<string, string[]> = {};
-  const rangeFilters: Record<string, { min: string; max: string }> = {};
+  const filters = new Map<string, string>();
+  const selectedFilters = new Map<string, string[]>();
+  const rangeFilters = new Map<string, { min: string; max: string }>();
 
   for (const field of coreFields) {
     const value = params.get(field);
     if (value) {
-      filters[field] = value;
-      selectedFilters[field] = parseFilterParam(params, field);
+      filters.set(field, value);
+      selectedFilters.set(field, parseFilterParam(params, field));
     } else {
-      selectedFilters[field] = [];
+      selectedFilters.set(field, []);
     }
   }
 
   parseDynamicParams(params, filters, selectedFilters, rangeFilters);
 
-  return { filters, selectedFilters, rangeFilters };
+  return {
+    filters: Object.fromEntries(filters),
+    selectedFilters: Object.fromEntries(selectedFilters),
+    rangeFilters: Object.fromEntries(rangeFilters),
+  };
 };
 
 const parseFieldBoostFields = (params: URLSearchParams): Record<string, number> => {
   const raw = params.get('field_boost_fields');
   if (!raw) return { ...DEFAULT_FIELD_BOOST_FIELDS };
-  const result: Record<string, number> = {};
+  const result = new Map<string, number>();
   for (const item of raw.split(',')) {
     const trimmed = item.trim();
     if (!trimmed) continue;
@@ -206,12 +214,12 @@ const parseFieldBoostFields = (params: URLSearchParams): Record<string, number> 
     if (colonIdx > 0) {
       const field = trimmed.slice(0, colonIdx);
       const weight = parseFloat(trimmed.slice(colonIdx + 1));
-      result[field] = isNaN(weight) ? 0.5 : weight;
+      result.set(field, isNaN(weight) ? 0.5 : weight);
     } else {
-      result[trimmed] = 0.5;
+      result.set(trimmed, 0.5);
     }
   }
-  return Object.keys(result).length > 0 ? result : { ...DEFAULT_FIELD_BOOST_FIELDS };
+  return result.size > 0 ? Object.fromEntries(result) : { ...DEFAULT_FIELD_BOOST_FIELDS };
 };
 
 /**

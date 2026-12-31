@@ -17,6 +17,7 @@ export interface LlmDefaults {
   brief: string | null;
   judge: string | null;
   citation_check: string | null;
+  translation: string | null;
 }
 
 type ChoiceKey = Exclude<keyof GroupLlmChoices, 'embeddingModel'>;
@@ -56,6 +57,14 @@ export const LLM_JOBS: {
     label: 'Automatic citation check',
     help: 'Checks cited passages in Assistant replies and Brief drafts when automatic checking is on.',
   },
+  {
+    key: 'translationModel',
+    defaultKey: 'translation',
+    label: 'Translation',
+    help:
+      'Translates search results, AI summaries and documents. Used only when the site translates '
+      + 'with an AI model (TRANSLATION_PROVIDER=llm).',
+  },
 ];
 
 /** The model choices stored in a group's search_settings. */
@@ -65,6 +74,7 @@ export const readLlmChoices = (settings: GroupLlmChoices | null | undefined): Gr
   briefModel: settings?.briefModel || undefined,
   judgeModel: settings?.judgeModel || undefined,
   citationCheckModel: settings?.citationCheckModel || undefined,
+  translationModel: settings?.translationModel || undefined,
 });
 
 /** What a group saves: only the jobs with a chosen model. */
@@ -82,7 +92,8 @@ const SELECT_STYLE: React.CSSProperties = {
   borderRadius: 4,
   border: '1px solid #d1d5db',
   fontSize: '0.9rem',
-  minWidth: '18rem',
+  // A phone's panel is narrower than 18rem: the list then fills the panel.
+  minWidth: 'min(18rem, 100%)',
   maxWidth: '100%',
 };
 

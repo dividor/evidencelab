@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 // html2canvas relies on browser APIs (canvas, document.fonts) that jsdom only
 // partially implements. Replace it with a deterministic stub.
@@ -91,7 +91,9 @@ describe('FeedbackButton', () => {
     const trigger = screen.getByRole('button', { name: 'Feedback' });
     fireEvent.click(trigger);
     const dialog = await screen.findByRole('dialog', { name: /send feedback/i });
-    expect(dialog).toHaveFocus();
+    // The dialog takes focus in an effect that can run just after it first
+    // appears, so wait for the focus rather than checking at once.
+    await waitFor(() => expect(dialog).toHaveFocus());
 
     fireEvent.keyDown(document, { key: 'Escape' });
 
@@ -109,7 +111,7 @@ describe('FeedbackButton', () => {
     const close = screen.getByRole('button', { name: 'Close' });
     const cancel = screen.getByRole('button', { name: /^cancel$/i });
 
-    expect(dialog).toHaveFocus();
+    await waitFor(() => expect(dialog).toHaveFocus());
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
     expect(cancel).toHaveFocus();
 

@@ -1,0 +1,111 @@
+# The door: a stock nginx in front of a site that sleeps when nobody uses it
+# (sleep.tf). It passes every request on to the web app. When the site is
+# asleep it calls the wake Logic App instead, and returns that Logic App's
+# answer: a page saying the site is starting, or that it is stopped.
+#
+# Terraform fills in this template. The container's entrypoint then fills in
+# the two DOOR_ settings from the container's secrets, so they never appear in
+# Terraform's plan or in the app's settings.
+
+# One cached answer: whether the api is up. Only "up" (200) is kept. While the
+# api is up, the door asks again in the background at most every 30 seconds,
+# so a slow api never holds up a page.
+proxy_cache_path /var/cache/nginx/door levels=1 keys_zone=door_awake:1m max_size=1m inactive=2m use_temp_path=off;
+
+server {
+    listen 80 default_server;
+    server_tokens off;
+    # @wake is reached through error_page and sets its own error pages.
+    recursive_error_pages on;
+    # As large as the web app accepts.
+    client_max_body_size 25m;
+
+    resolver ${resolver} valid=10s ipv6=off;
+    set $ui_upstream ${ui_upstream};
+    set $api_health ${api_health_url};
+    set $start_url "$${DOOR_START_URL}";
+
+%{ if require_origin_secret ~}
+    # Behind Front Door: only requests carrying its secret header get in, as
+    # at the web app, so nobody can reach or wake the site around the WAF.
+    if ($http_x_origin_secret != "$${DOOR_ORIGIN_SECRET}") {
+        return 403;
+    }
+
+%{ endif ~}
+    location / {
+        # Asleep, the api does not answer: the check fails and @wake answers.
+        auth_request /door-awake;
+        error_page 500 502 503 504 = @wake;
+
+        proxy_pass $ui_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+%{ if !require_origin_secret ~}
+        # The web app refuses requests without it, so only the door reaches it.
+        proxy_set_header X-Origin-Secret "$${DOOR_ORIGIN_SECRET}";
+%{ endif ~}
+        # Streams (MCP, the research assistant) pass straight through.
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    location = /door-awake {
+        internal;
+        proxy_pass $api_health;
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 30s;
+        proxy_cache door_awake;
+        proxy_cache_key api_up;
+        proxy_cache_valid 200 30s;
+        proxy_cache_lock on;
+        proxy_cache_background_update on;
+        proxy_cache_use_stale error timeout updating http_502 http_503 http_504;
+    }
+
+    # Calls the wake Logic App with none of the visitor's headers (no cookies
+    # or keys leave the deployment). Only its status code is used: 503 means
+    # the site is starting, anything else that it is not available. The door
+    # answers with its own page, so none of the Logic App's headers or text
+    # reach the visitor. A Logic App that can't be reached (502, 504) gets
+    # the "not available" page too.
+    location @wake {
+        proxy_pass $start_url;
+        proxy_method POST;
+        proxy_pass_request_headers off;
+        proxy_set_header Content-Type application/json;
+        proxy_set_body "{}";
+        proxy_ssl_server_name on;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 4;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 60s;
+        proxy_intercept_errors on;
+        error_page 503 /door-pages/starting.html;
+        error_page 400 401 403 404 405 408 409 429 500 501 502 504 =503 /door-pages/unavailable.html;
+    }
+
+    # The two pages, from the files the container writes at start. An error
+    # page reached by its address is always fetched with GET, so a visitor's
+    # POST gets the page too.
+    location /door-pages/ {
+        internal;
+        root /usr/share/nginx;
+        default_type text/html;
+        charset utf-8;
+        add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header X-Frame-Options DENY always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+        add_header Cache-Control no-store always;
+        add_header Retry-After 15 always;
+    }
+}

@@ -13,20 +13,46 @@ import scripts.demo.run_demo as demo
 
 
 # ---------------------------------------------------------------------------
-# _mask
+# The configuration summary
 # ---------------------------------------------------------------------------
-class TestMask:
-    def test_short_value(self):
-        assert demo._mask("abc") == "****"
+class TestSummary:
+    def test_summary_when_shown_then_says_where_each_setting_came_from(self):
+        combo = demo.PROVIDER_COMBOS[1]
+        lines = demo._summary_lines(combo, {"POSTGRES_PASSWORD"}, "auto-generated")
+        shown = [" ".join(line.split()) for line in lines]
+        assert shown == [
+            "Provider: Huggingface",
+            "HUGGINGFACE_API_KEY: [entered]",
+            "QDRANT_API_KEY: [auto-generated]",
+            "API_SECRET_KEY: [auto-generated]",
+            "AUTH_SECRET_KEY: [auto-generated]",
+            "REACT_APP_API_KEY: [auto-generated]",
+            "KEY_ENCRYPTION_KEY: [auto-generated]",
+            "POSTGRES_PASSWORD: [kept from .env]",
+        ]
 
-    def test_exact_four(self):
-        assert demo._mask("abcd") == "****"
-
-    def test_longer_value(self):
-        assert demo._mask("my-secret-key") == "*********-key"
-
-    def test_empty(self):
-        assert demo._mask("") == "****"
+    @pytest.mark.parametrize("typed_qdrant", ["", "typed-qdrant-value-wxyz"])
+    def test_setup_when_run_by_hand_then_no_part_of_a_value_is_printed(
+        self, tmp_path, capsys, typed_qdrant
+    ):
+        env_path = tmp_path / ".env"
+        example = tmp_path / ".env.example"
+        example.write_text("", encoding="utf-8")
+        provider_value = "typed-provider-value-abcd"
+        # The provider (2: Huggingface), its key, the Qdrant key, the go-ahead.
+        answers = iter(["2", provider_value, typed_qdrant, "y"])
+        with (
+            mock.patch.object(demo, "ENV_PATH", env_path),
+            mock.patch.object(demo, "ENV_EXAMPLE", example),
+            mock.patch("builtins.input", side_effect=lambda _prompt: next(answers)),
+        ):
+            _combo, env_vars = demo.interactive_setup()
+        printed = capsys.readouterr().out
+        for name, value in env_vars.items():
+            assert value[-4:] not in printed, name
+            assert f"{name}={value}" in env_path.read_text(encoding="utf-8")
+        source = "entered" if typed_qdrant else "auto-generated"
+        assert f"QDRANT_API_KEY:         [{source}]" in printed
 
 
 # ---------------------------------------------------------------------------

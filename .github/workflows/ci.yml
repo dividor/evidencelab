@@ -95,18 +95,26 @@ jobs:
       - name: Install scanners
         run: pip install -r security-requirements.txt
 
-      # Python dependency vulnerability scanning. Any known advisory against a
-      # package in any of the repository's requirements files fails the build.
-      # The notebooks are a separate environment with their own pins, so they
-      # are audited on their own. So is the embedding server image: its file
-      # lists every package at an exact version, so pip-audit checks the list
-      # as written without installing it, and --strict fails the step if any
-      # package could not be looked up.
-      - name: Run pip-audit
+      # Python dependency vulnerability scanning. A high or critical advisory
+      # against a package in any of the repository's requirements files fails
+      # the build, the same level as npm audit, Trivy and CodeQL. pip-audit
+      # itself fails on every advisory and can't filter by severity, so
+      # scripts/ci/pip_audit_gate.py runs it, looks up GitHub's rating of each
+      # advisory in OSV, lists them all, and fails on high, critical or an
+      # advisory it can't find a rating for. The notebooks are a separate
+      # environment with their own pins, so they are audited on their own. So
+      # is the embedding server image: its file lists every package at an
+      # exact version, so pip-audit checks the list as written without
+      # installing it, and --strict fails the step if any package could not
+      # be looked up. PyTorch's CPU-only build (torch==X+cpu) is only on
+      # PyTorch's index, so it is audited as the same release without +cpu
+      # (scripts/ci/embedding_audit_requirements.py).
+      - name: Run pip-audit (fails on high and critical)
         run: |
-          pip-audit -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt --desc on
-          pip-audit -r notebooks/requirements.txt --desc on
-          pip-audit -r docker/embedding/requirements.txt --no-deps --disable-pip --strict --desc on
+          python scripts/ci/pip_audit_gate.py -r requirements.txt -r ui/backend/requirements.txt -r requirements.metrics.txt -r security-requirements.txt
+          python scripts/ci/pip_audit_gate.py -r notebooks/requirements.txt
+          python scripts/ci/embedding_audit_requirements.py docker/embedding/requirements.txt "$RUNNER_TEMP/embedding-requirements.txt"
+          python scripts/ci/pip_audit_gate.py -r "$RUNNER_TEMP/embedding-requirements.txt" --no-deps --disable-pip --strict
 
       # Python code security scan with Bandit. Any medium or high severity
       # finding in these folders fails the build. Every check is on.
@@ -186,6 +194,12 @@ jobs:
       actions: read          # the analysis reads this run's workflow details
       contents: read         # check out the code
       security-events: write # upload the results to the Security tab
+    env:
+      # Report findings in all the code on a pull request too. By default
+      # CodeQL reports there only on the changed lines, so a finding elsewhere
+      # passed the pull request and failed CI after the merge: main stayed red
+      # from 6 to 16 December 2026.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
     strategy:
       fail-fast: false
       matrix:
@@ -196,7 +210,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: none
@@ -205,7 +219,7 @@ jobs:
       # Pull requests from forks get a read-only token, so their results are
       # kept in the run instead of uploaded; the gate below reads them either way.
       - name: Analyse with CodeQL
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
           output: codeql-results
@@ -576,10 +590,9 @@ jobs:
       DATA_MOUNT_PATH: ${{ vars.DATA_MOUNT_PATH }}
       SHORT_QUERY_DENSE_WEIGHT: ${{ vars.SHORT_QUERY_DENSE_WEIGHT }}
       HUGGINGFACE_API_KEY: ${{ secrets.HUGGINGFACE_API_KEY }}
-      # Translation in this stack uses the project's Azure Foundry model
-      # (gpt-4.1-mini), not Google. The translation step below says why.
+      # Translation in this stack uses an AI model on the project's Azure
+      # Foundry, not Google. The translation step below says why.
       TRANSLATION_PROVIDER: llm
-      TRANSLATION_LLM_MODEL: gpt-4.1-mini
     steps:
       - name: Check the model keys are set
         run: |
@@ -666,7 +679,6 @@ jobs:
           KEY_ENCRYPTION_KEY=${KEY_ENCRYPTION_KEY}
           POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
           TRANSLATION_PROVIDER=${TRANSLATION_PROVIDER}
-          TRANSLATION_LLM_MODEL=${TRANSLATION_LLM_MODEL}
           EOF
         working-directory: ${{ github.workspace }}
 
@@ -739,10 +751,11 @@ jobs:
       # service and check that French comes back with the citation numbers
       # intact. A failure here fails the job.
       #
-      # The stack uses the LLM translation provider with gpt-4.1-mini on the
-      # project's Azure Foundry (TRANSLATION_PROVIDER and
-      # TRANSLATION_LLM_MODEL in the job's env above), using the
-      # AZURE_FOUNDRY_KEY the job already has. It does not use the stock
+      # The stack uses the LLM translation provider (TRANSLATION_PROVIDER in
+      # the job's env above). config.json names no translation model, so the
+      # default model combo's summary model translates: gpt-4.1-mini on the
+      # project's Azure Foundry, with the AZURE_FOUNDRY_KEY the job already
+      # has. It does not use the stock
       # default, Google's free translate page: Google refuses requests from
       # GitHub's runners with "too many requests", so with Google these tests
       # failed on every run.
@@ -828,7 +841,7 @@ jobs:
         if: false
         continue-on-error: true
         timeout-minutes: 30
-        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           # Workload identity federation: the job's GitHub OIDC token is
           # exchanged for a short-lived token, so no API key is stored.
@@ -929,7 +942,7 @@ jobs:
           fetch-depth: 0
 
       - name: Fix the UX review's findings
-        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           anthropic_federation_rule_id: ${{ vars.AI_REVIEW_FEDERATION_RULE_ID }}
           anthropic_organization_id: ${{ vars.AI_REVIEW_ORGANIZATION_ID }}

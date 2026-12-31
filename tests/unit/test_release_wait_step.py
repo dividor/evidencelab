@@ -1,11 +1,13 @@
-"""Publish images' release step waits for the release tests, as GitHub runs it.
+"""Publish images waits for a commit's test runs, as GitHub runs its steps.
 
-The step loops while ``release_tags.py check-tested`` answers 3 ("still
-running"). GitHub runs a ``run:`` block with ``bash -e``, and on v1.7.0-rc.1
-(6 December 2026) that ended the step on the first answer of 3, so the
-candidate was refused while its tests were still running. These tests run the
-step's own script under ``bash -e`` with the real ``release_tags.py``; only
-``gh`` (GitHub's listing of the commit's runs) and ``sleep`` are stand-ins.
+Two steps wait: a merge's, for the commit's CI run, and a release tag's, for
+the release tests. Both call scripts/release/wait_for_runs.sh, which loops
+while ``release_tags.py`` answers 3 ("still running"). GitHub runs a ``run:``
+block with ``bash -e``, and on v1.7.0-rc.1 (6 December 2026) that ended the
+release step on the first answer of 3, so the candidate was refused while its
+tests were still running. These tests run each step's own script under
+``bash -e`` with the real ``release_tags.py``; only ``gh`` (GitHub's listing of
+the commit's runs) and ``sleep`` are stand-ins.
 """
 
 import json
@@ -20,21 +22,22 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "publish-images.yml"
-STEP_NAME = "Wait for the release tests and check they passed"
+RELEASE_STEP = "Wait for the release tests and check they passed"
+MERGE_STEP = "Wait for this commit's CI and check it passed"
 SHA = "7246000" + "f" * 33
 
 
-def _step_script() -> str:
+def _step_script(step_name: str) -> str:
     jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
     for job in jobs.values():
         for step in job.get("steps", []):
-            if step.get("name") == STEP_NAME:
+            if step.get("name") == step_name:
                 assert "shell" not in step, "the step must use GitHub's default bash -e"
                 return step["run"]
-    raise AssertionError(f"no step named {STEP_NAME!r} in {WORKFLOW.name}")
+    raise AssertionError(f"no step named {step_name!r} in {WORKFLOW.name}")
 
 
-def _run(name: str, status: str, conclusion=None) -> dict:
+def _run(name: str, status: str, conclusion=None, branch="v1.7.0-rc.1") -> dict:
     return {
         "name": name,
         "event": "push",
@@ -42,7 +45,7 @@ def _run(name: str, status: str, conclusion=None) -> dict:
         "conclusion": conclusion,
         "run_number": 1,
         "head_sha": SHA,
-        "head_branch": "v1.7.0-rc.1",
+        "head_branch": branch,
         "html_url": "https://github.com/dividor/evidencelab/actions/runs/1",
     }
 
@@ -58,9 +61,19 @@ PASSED = _listing(
 FAILED = _listing(
     _run("CI", "completed", "failure"), _run("Demo E2E", "completed", "success")
 )
+NOTHING_YET = _listing()
+MAIN_RUNNING = _listing(_run("CI", "in_progress", branch="main"))
+MAIN_PASSED = _listing(_run("CI", "completed", "success", branch="main"))
+MAIN_FAILED = _listing(_run("CI", "completed", "failure", branch="main"))
 
 
-def _run_step(tmp_path: Path, listings: list) -> subprocess.CompletedProcess:
+def _run_step(
+    tmp_path: Path,
+    listings: list,
+    step_name: str = RELEASE_STEP,
+    is_release: str = "false",
+    extra_tool: Path | None = None,
+) -> subprocess.CompletedProcess:
     """Run the step with a ``gh`` that returns ``listings`` one call at a time."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -79,18 +92,22 @@ def _run_step(tmp_path: Path, listings: list) -> subprocess.CompletedProcess:
     sleep.write_text("#!/usr/bin/env bash\nexit 0\n")
     for tool in (gh, sleep):
         tool.chmod(0o755)
+    if extra_tool:
+        extra_tool.rename(bin_dir / extra_tool.name)
     runner_temp = tmp_path / "runner"
     runner_temp.mkdir()
     env = {
         **os.environ,
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "COMMIT": SHA,
-        "IS_RELEASE": "false",
+        "IS_RELEASE": is_release,
+        "GITHUB_SHA": SHA,
+        "BRANCH": "main",
         "GITHUB_REPOSITORY": "dividor/evidencelab",
         "RUNNER_TEMP": str(runner_temp),
     }
     result = subprocess.run(
-        ["bash", "-e", "-c", _step_script()],
+        ["bash", "-e", "-c", _step_script(step_name)],
         cwd=ROOT,
         env=env,
         capture_output=True,
@@ -113,3 +130,47 @@ def test_release_wait_when_a_test_run_fails_then_the_step_fails(tmp_path):
     assert result.returncode == 1
     assert result.gh_calls == 2
     assert "CI for 7246000 ended 'failure'" in result.stderr
+
+
+def test_release_wait_when_final_release_has_no_runs_then_refused_at_once(tmp_path):
+    result = _run_step(tmp_path, [NOTHING_YET], is_release="true")
+    assert result.returncode == 1
+    assert "CI has no release run for 7246000" in result.stderr
+
+
+def test_merge_wait_when_ci_starts_later_and_passes_then_it_publishes(tmp_path):
+    listings = [NOTHING_YET, MAIN_RUNNING, MAIN_PASSED]
+    result = _run_step(tmp_path, listings, MERGE_STEP)
+    assert result.returncode == 0, result.stderr
+    assert result.gh_calls == 3
+    assert "CI passed for 7246000 on main" in result.stdout
+
+
+def test_merge_wait_when_ci_fails_then_nothing_is_published(tmp_path):
+    result = _run_step(tmp_path, [MAIN_RUNNING, MAIN_FAILED], MERGE_STEP)
+    assert result.returncode == 1
+    assert result.gh_calls == 2
+    assert "CI for 7246000 ended 'failure'" in result.stderr
+
+
+def test_merge_wait_when_github_cannot_be_asked_then_nothing_is_published(tmp_path):
+    result = _run_step(tmp_path, [], MERGE_STEP)
+    assert result.returncode != 0
+    assert "CI passed" not in result.stdout
+
+
+def test_merge_wait_when_ci_never_finishes_then_it_gives_up(tmp_path):
+    # `date` is a stand-in that moves 100 minutes on at each call.
+    clock = tmp_path / "clock"
+    clock.write_text("0")
+    date = tmp_path / "date"
+    date.write_text(
+        "#!/usr/bin/env bash\n"
+        f'n=$(cat "{clock}")\n'
+        f'echo $((n + 6000)) > "{clock}"\n'
+        "echo $n\n"
+    )
+    date.chmod(0o755)
+    result = _run_step(tmp_path, [MAIN_RUNNING] * 4, MERGE_STEP, extra_tool=date)
+    assert result.returncode == 1
+    assert "had not finished after 150 minutes" in result.stdout

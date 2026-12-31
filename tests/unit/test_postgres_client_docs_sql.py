@@ -19,6 +19,22 @@ def _run(pg_render_conn, call):
     return executed(cursor, pg_render_conn)
 
 
+# On an existing row the upsert merges sys_data key by key and the stage
+# records stage by stage, so it keeps the stages it doesn't bring.
+MERGES_SYS_DATA = (
+    '"sys_data" = COALESCE(t."sys_data", \'{}\'::jsonb) || '
+    "COALESCE(EXCLUDED.\"sys_data\", '{}'::jsonb) || CASE WHEN "
+    "EXCLUDED.\"sys_data\" ? 'sys_stages' THEN jsonb_build_object('sys_stages', "
+    "COALESCE(t.\"sys_data\" -> 'sys_stages', '{}'::jsonb) || "
+    "(EXCLUDED.\"sys_data\" -> 'sys_stages')) ELSE '{}'::jsonb END"
+)
+MERGES_SYS_STAGES = (
+    '"sys_stages" = CASE WHEN EXCLUDED."sys_stages" IS NULL THEN '
+    't."sys_stages" ELSE COALESCE(t."sys_stages", \'{}\'::jsonb) || '
+    'EXCLUDED."sys_stages" END'
+)
+
+
 class TestDocWrites:
     def test_upsert_doc_when_map_and_sys_fields_then_insert_with_upsert(
         self, pg_render_conn
@@ -36,16 +52,23 @@ class TestDocWrites:
 
         [(text, values)] = executed(cursor, pg_render_conn)
         assert text == (
-            'INSERT INTO "docs_uneg" ("doc_id", "src_doc_raw_metadata", '
+            'INSERT INTO "docs_uneg" AS t ("doc_id", "src_doc_raw_metadata", '
             '"sys_summary", "sys_taxonomies", "sys_status", '
             '"sys_status_timestamp", "sys_data", "map_country", "map_title", '
             '"sys_page_count") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) '
             'ON CONFLICT (doc_id) DO UPDATE SET "src_doc_raw_metadata" = '
-            'EXCLUDED."src_doc_raw_metadata", "sys_summary" = '
-            'EXCLUDED."sys_summary", "sys_taxonomies" = '
-            'EXCLUDED."sys_taxonomies", "sys_status" = EXCLUDED."sys_status", '
+            'EXCLUDED."src_doc_raw_metadata", '
+            '"sys_summary" = COALESCE(EXCLUDED."sys_summary", t."sys_summary"), '
+            '"sys_taxonomies" = COALESCE(EXCLUDED."sys_taxonomies", '
+            't."sys_taxonomies"), '
+            '"sys_status" = EXCLUDED."sys_status", '
             '"sys_status_timestamp" = EXCLUDED."sys_status_timestamp", '
-            '"sys_data" = EXCLUDED."sys_data", "map_country" = '
+            '"sys_data" = COALESCE(t."sys_data", \'{}\'::jsonb) || '
+            "COALESCE(EXCLUDED.\"sys_data\", '{}'::jsonb) || CASE WHEN "
+            "EXCLUDED.\"sys_data\" ? 'sys_stages' THEN jsonb_build_object("
+            "'sys_stages', COALESCE(t.\"sys_data\" -> 'sys_stages', '{}'::jsonb) "
+            "|| (EXCLUDED.\"sys_data\" -> 'sys_stages')) ELSE '{}'::jsonb END"
+            ', "map_country" = '
             'EXCLUDED."map_country", "map_title" = EXCLUDED."map_title", '
             '"sys_page_count" = EXCLUDED."sys_page_count"'
         )
@@ -70,18 +93,78 @@ class TestDocWrites:
         assert len(statements) == 3
         text, values = statements[-1]
         assert text == (
-            'INSERT INTO "docs_uneg" ("doc_id", "src_doc_raw_metadata", '
+            'INSERT INTO "docs_uneg" AS t ("doc_id", "src_doc_raw_metadata", '
             '"sys_summary", "sys_taxonomies", "sys_status", '
             '"sys_status_timestamp", "sys_data", "sys_qdrant_legacy") VALUES '
             "(%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (doc_id) DO UPDATE "
             'SET "src_doc_raw_metadata" = EXCLUDED."src_doc_raw_metadata", '
-            '"sys_summary" = EXCLUDED."sys_summary", "sys_taxonomies" = '
-            'EXCLUDED."sys_taxonomies", "sys_status" = EXCLUDED."sys_status", '
+            '"sys_summary" = COALESCE(EXCLUDED."sys_summary", t."sys_summary"), '
+            '"sys_taxonomies" = COALESCE(EXCLUDED."sys_taxonomies", '
+            't."sys_taxonomies"), '
+            '"sys_status" = EXCLUDED."sys_status", '
             '"sys_status_timestamp" = EXCLUDED."sys_status_timestamp", '
-            '"sys_data" = EXCLUDED."sys_data", "sys_qdrant_legacy" = '
-            'EXCLUDED."sys_qdrant_legacy"'
+            '"sys_data" = COALESCE(t."sys_data", \'{}\'::jsonb) || '
+            "COALESCE(EXCLUDED.\"sys_data\", '{}'::jsonb) || CASE WHEN "
+            "EXCLUDED.\"sys_data\" ? 'sys_stages' THEN jsonb_build_object("
+            "'sys_stages', COALESCE(t.\"sys_data\" -> 'sys_stages', '{}'::jsonb) "
+            "|| (EXCLUDED.\"sys_data\" -> 'sys_stages')) ELSE '{}'::jsonb END"
+            ', "sys_qdrant_legacy" = EXCLUDED."sys_qdrant_legacy"'
         )
         assert values[-1].adapted == {"old": True}
+
+    def test_upsert_doc_when_stages_given_then_other_stages_kept(self, pg_render_conn):
+        client, cursor = make_pg_client()
+        client._ensured_doc_sys_columns = {"sys_status", "sys_stages"}
+        client.upsert_doc(
+            doc_id="d1",
+            src_doc_raw_metadata=None,
+            map_fields={},
+            sys_summary=None,
+            sys_fields={"sys_status": "indexed", "sys_stages": {"download": {}}},
+        )
+
+        [(text, values)] = executed(cursor, pg_render_conn)
+        assert text.endswith(MERGES_SYS_DATA + ", " + MERGES_SYS_STAGES)
+        assert values[-1].adapted == {"download": {}}
+
+    def test_upsert_doc_when_map_field_is_none_then_column_cleared(
+        self, pg_render_conn
+    ):
+        client, cursor = make_pg_client()
+        client._ensured_doc_map_columns = {"map_country"}
+        client.upsert_doc(
+            doc_id="d1",
+            src_doc_raw_metadata=None,
+            map_fields={"map_country": None},
+            sys_summary=None,
+            sys_fields={},
+        )
+
+        [(text, values)] = executed(cursor, pg_render_conn)
+        assert text.endswith('"map_country" = EXCLUDED."map_country"')
+        assert values[-1] is None
+
+    def test_fetch_doc_raw_metadata_when_row_exists_then_returns_it(
+        self, pg_render_conn
+    ):
+        client, cursor = make_pg_client()
+        cursor.fetchone.return_value = ({"country": "Kenya"},)
+
+        assert client.fetch_doc_raw_metadata("d1") == {"country": "Kenya"}
+        [(text, values)] = executed(cursor, pg_render_conn)
+        assert text == (
+            'SELECT src_doc_raw_metadata FROM "docs_uneg" WHERE doc_id = %s'
+        )
+        assert values == ["d1"]
+
+    @pytest.mark.parametrize("row", [None, (None,)])
+    def test_fetch_doc_raw_metadata_when_none_stored_then_empty(
+        self, pg_render_conn, row
+    ):
+        client, cursor = make_pg_client()
+        cursor.fetchone.return_value = row
+
+        assert client.fetch_doc_raw_metadata("d1") == {}
 
     def test_merge_doc_sys_fields_when_status_and_extras_then_each_set(
         self, pg_render_conn

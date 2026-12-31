@@ -56,6 +56,7 @@ The `application` section controls global behavior:
 | `search.page_size` | int | Default number of results per page |
 | `search.heatmap_cell_limit` | int | Results one Heatmap cell asks for, at most the API's `SEARCH_MAX_LIMIT`. Baked into the web app at build time, so rebuild the ui after changing it. See [Search response size](performance-and-scaling.md#search-response-size) |
 | `search.default_dense_model` | string | Fallback embedding model name if no datasource specifies one |
+| `translation.model` | string | The `supported_llms` key of the model that translates search results, AI summaries and documents, when `TRANSLATION_PROVIDER=llm` (see [Optional Third-Party Services](third-party-services.md#translation)). Without it, the default model combo's `summarization_model` translates. A group can choose another model on Group Settings > **LLMs** ([User Administration](user-administration.md#llms)) |
 | `judge.max_tokens` | int | The most output tokens one judge answer may use, in experiments and Brief checks (see [Evaluation](evaluation.md)). An answer stops when it is complete, so this only limits a judge that writes at length; one cut off by the limit is recorded as an error. Default: 4000. Any value other than a positive whole number stops the check with an error |
 
 ---
@@ -364,7 +365,34 @@ Each datasource is a named entry under `datasources`. The key is a human-readabl
 | `example_queries` | string[] | Suggested queries shown on the homepage |
 | `default_filter_fields` | object | Filters shown in the search sidebar (field name → display label). A brief's filters use the same fields, plus the taxonomy filters (see [Filters and settings](../using-evidence-lab/brief.md#filters-and-settings) in the Brief guide). If you remove a field that saved briefs use, those briefs show it as no longer available, and they can't be researched until it is removed from them. |
 | `metadata_panel_fields` | object | Fields shown in the document metadata panel |
+| `heatmap` | object | Optional. The Heatmapper's menus and the view it opens on (see [Heatmapper menus and opening view](#heatmapper-menus-and-opening-view)) |
 | `pipeline` | object | Processing pipeline configuration (see below) |
+
+#### Heatmapper menus and opening view
+
+By default, the [Heatmapper](../using-evidence-lab/heatmapper.md) lists its fields in the order of `default_filter_fields`, then the AI-generated tags, and opens on Document Type by Year Published. Add a `heatmap` block to a data source to change this for the Heatmapper only. The filters on the Search page and beside the Heatmapper keep their own order.
+
+```json
+"heatmap": {
+  "rows": ["queries", "region", "country", "published_year", "document_type"],
+  "columns": ["region", "country", "published_year", "document_type"],
+  "default_row": "region",
+  "default_column": "published_year",
+  "default_latest_years": 5
+}
+```
+
+Every key is optional.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `rows` | string[] | The fields in the Rows menu, in order. Use the field names from `default_filter_fields`, `tag_<taxonomy>` for an AI-generated tag, `queries` for Search query and `title` for Report Title. A field you leave out is not in the menu. AI-generated tags always come last, under their own heading. |
+| `columns` | string[] | The fields in the Columns menu, in order. `queries` and `title` can only be rows. Without this list, a field with more than 20 values is left out of the Columns menu. A field you list here always appears, however many values it has. Each value is one column, and each cell is one search, so a field with many values makes a wide grid that takes longer to fill. |
+| `default_row` | string | The field the rows open on. It must be in the Rows menu. Default: `document_type`. |
+| `default_column` | string | The field the columns open on. It must be in the Columns menu. Default: `published_year`. |
+| `default_latest_years` | int | Opens the Heatmapper filtered to this many of the most recent years that have documents. Readers can pick other years, or choose **Clear filters** to see them all. Without it, every year is shown. |
+
+A shared Heatmapper link opens exactly as it was shared, even on a field the menus leave out. If the block names a field the data source doesn't have, the Heatmapper shows a message that names it. The web app reads the block from the API when the page loads, so changing it needs no rebuild of the web app. It doesn't change the Heatmapper inside Claude, where people name the rows and columns themselves.
 
 #### Which data source a request uses when it names none
 
@@ -583,12 +611,20 @@ docker compose exec pipeline \
 |------|-------------|
 | `--data-source` | Datasource `data_subdir` to process |
 | `--skip-download` | Skip the download stage (process existing files only) |
+| `--skip-scan` | Skip the scan that compares the metadata and document files with what is stored (see below) |
 | `--num-records` | Limit number of documents to process |
 | `--year` | Process documents from a specific year |
 | `--from-year` / `--to-year` | Process a year range |
 | `--agency` | Filter by organization |
 | `--file` | Process a specific file path |
 | `--file-id` | Process a specific document by ID |
+
+#### When a document's metadata or file changes
+
+Every run without `--skip-scan` compares each document's metadata file and document file with what it stored last time. Editing the source metadata and running the pipeline again updates the documents already in the library.
+
+- **Only the metadata changed.** The new values replace the old ones in the database, in the document's search entry and in every passage of the document. A field that had a value and is now empty in the metadata is removed, so search filters stop matching the old value. Fixed values from `field_mapping` (`fixed_value:...`) stay. The document keeps its summary, tags, table of contents, page count and its record of each stage, and it isn't processed again.
+- **The file changed.** The document's passages are deleted and its status goes back to `downloaded`, so the pipeline parses, summarizes, tags and indexes it again, as it does a new document. Until then, it doesn't appear in search results. Its old summary and tags stay until the new ones replace them.
 
 ---
 

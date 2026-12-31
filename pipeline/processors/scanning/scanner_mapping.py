@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from pipeline.db import get_field_mapping
 from pipeline.processors.scanning.mapping_utils import sanitize_source_key
@@ -137,6 +137,26 @@ class ScannerMappingMixin:
     @staticmethod
     def _build_map_fields(mapped_core: Dict[str, Any]) -> Dict[str, Any]:
         return {f"map_{key}": value for key, value in mapped_core.items()}
+
+    def _fields_no_longer_set(
+        self, payload: Dict[str, Any], previous_metadata: Dict[str, Any]
+    ) -> List[str]:
+        """The ``map_*`` and ``src_*`` fields an existing document must lose.
+
+        These are the fields its previous source metadata gave a value that
+        its new metadata does not. ``payload`` holds the fields built from the
+        new metadata. A field the previous metadata never supplied is left
+        alone, since something other than the source set it.
+        """
+        if not previous_metadata:
+            return []
+        src_fields, map_fields = self._apply_field_mapping(previous_metadata)
+        supplied = {
+            key
+            for key, value in {**src_fields, **map_fields}.items()
+            if value is not None
+        }
+        return sorted(key for key in supplied if payload.get(key) is None)
 
     def _apply_fixed_values(
         self, field_mapping: Dict[str, Any]

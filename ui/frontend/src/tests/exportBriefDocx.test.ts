@@ -10,6 +10,7 @@ const REF_EXCERPTS = 'Reference Excerpts';
 const REFERENCES = 'References';
 const DOC_TITLE = 'Breaking Barriers for Girls Education in Niger';
 const DOC_XML = 'word/document.xml';
+const TWO_CITATIONS = '# Access\n\nEnrolment has risen [1] and stayed up [2].\n';
 
 const result = (over: Partial<SearchResult>): SearchResult =>
   ({
@@ -219,7 +220,7 @@ describe('brief Word export — references list layouts', () => {
   ];
   const withList = (referenceList: 'flat' | 'grouped' | 'document') => ({
     ...BRIEF_OPTS,
-    aiSummary: '# Access\n\nEnrolment has risen [1] and stayed up [2].\n',
+    aiSummary: TWO_CITATIONS,
     results: two,
     resultsSectionTitle: REFERENCES,
     referenceList,
@@ -266,6 +267,82 @@ describe('brief Word export — references list layouts', () => {
   });
 });
 
+describe('brief Word export — excerpts under references', () => {
+  const two = [
+    result({ chunk_id: 'c1', doc_id: 'd1', page_num: 26 }),
+    result({ chunk_id: 'c2', doc_id: 'd1', page_num: 40 }),
+  ];
+  const excerpt = (sourceId: string, page: number, text: string, highlighted: string, section?: string) => ({
+    sourceId,
+    page,
+    section: section ?? null,
+    text,
+    matches: [{ start: 0, end: highlighted.length, matchedText: highlighted }],
+  });
+  const EXCERPTS = [
+    [excerpt('s1', 26, 'Girls enrolment rose by a third.', 'enrolment rose', 'Findings > Access')],
+    [excerpt('s2', 40, 'Attendance stayed high after the meals began.', 'Attendance stayed high')],
+  ];
+  const withExcerpts = (
+    referenceList: 'flat' | 'grouped' | 'document',
+    results: SearchResult[] = two,
+    referenceExcerpts: ReturnType<typeof excerpt>[][] | undefined = EXCERPTS,
+  ) => ({
+    ...BRIEF_OPTS,
+    aiSummary: TWO_CITATIONS,
+    results,
+    resultsSectionTitle: REFERENCES,
+    referenceList,
+    referenceExcerpts,
+  });
+  const referencesXml = async (opts: ReturnType<typeof withExcerpts>): Promise<string> => {
+    const xml = await documentXml(opts);
+    return xml.slice(xml.lastIndexOf(REFERENCES));
+  };
+  // The document's text with Word's escaping undone ("&gt;" back to ">").
+  const shownText = (xml: string): string =>
+    wordText(xml).replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
+  // The text of the runs shaded with the highlight tint.
+  const shaded = (xml: string): string[] =>
+    Array.from(
+      xml.matchAll(/<w:r>(?:(?!<\/w:r>)[^])*?w:fill="DBE6EC"(?:(?!<\/w:r>)[^])*?<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g),
+      (m) => m[1],
+    );
+
+  test('flat: each excerpt follows its reference, its highlights shaded', async () => {
+    const refs = await referencesXml(withExcerpts('flat'));
+    const text = shownText(refs);
+    expect(text).toContain(`1. ${DOC_TITLE}, p.26Findings > AccessGirls enrolment rose by a third.2. `);
+    expect(text).toContain(`2. ${DOC_TITLE}, p.40Attendance stayed high after the meals began.`);
+    expect(shaded(refs)).toEqual(['enrolment rose', 'Attendance stayed high']);
+  });
+
+  test('document: a document-level reference labels each passage with its page', async () => {
+    const both = [[EXCERPTS[0][0], EXCERPTS[1][0]]];
+    const text = shownText(await referencesXml(withExcerpts('document', [two[0]], both)));
+    expect(text).toContain('p. 26 · Findings > Access');
+    expect(text).toContain('p. 40Attendance stayed high');
+  });
+
+  test('grouped: excerpts follow the document row, labelled with number and page', async () => {
+    const text = shownText(await referencesXml(withExcerpts('grouped')));
+    expect(text).toContain(`${DOC_TITLE}, [1] p. 26, [2] p. 40[1] p. 26 · Findings > AccessGirls enrolment`);
+    expect(text).toContain('[2] p. 40Attendance stayed high');
+  });
+
+  test('a line break in a passage starts a new line, as in the hover card', async () => {
+    const lines = [[excerpt('s1', 26, 'Benin focused on local economies.\nGhana focused on partnerships.', 'local economies')]];
+    const refs = await referencesXml(withExcerpts('flat', [two[0]], lines));
+    expect(refs).toMatch(/local economies<\/w:t>(?:(?!<w:t)[^])*?<w:t[^>]*>\.<\/w:t>(?:(?!<w:t)[^])*?<w:br\/>(?:(?!<w:t)[^])*?<w:t[^>]*>Ghana focused/);
+    expect(shownText(refs)).not.toContain('economies. Ghana');
+  });
+
+  test('without excerpts, the list has none', async () => {
+    const text = shownText(await referencesXml({ ...withExcerpts('flat'), referenceExcerpts: undefined }));
+    expect(text).not.toContain('Girls enrolment rose');
+  });
+});
+
 describe('brief Word export — document year in the references list', () => {
   const YEAR = '2021';
   const dated = [
@@ -277,7 +354,7 @@ describe('brief Word export — document year in the references list', () => {
     results: SearchResult[],
   ) => ({
     ...BRIEF_OPTS,
-    aiSummary: '# Access\n\nEnrolment has risen [1] and stayed up [2].\n',
+    aiSummary: TWO_CITATIONS,
     results,
     resultsSectionTitle: REFERENCES,
     referenceList,

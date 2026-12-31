@@ -83,7 +83,10 @@ async def _check_api_key(key: str) -> dict | None:
         return {
             "type": "api_key",
             "user_id": "env_key",
-            "key_hash": hashlib.sha256(key.encode()).hexdigest()[:16],
+            # There is one global key, so "env_key" already says which it was.
+            # Its value is chosen by whoever sets up the site, so no hash of it
+            # is kept: a weak key could be guessed from one.
+            "key_hash": None,
         }
 
     # Check admin-managed keys (lazy import to avoid circular deps)

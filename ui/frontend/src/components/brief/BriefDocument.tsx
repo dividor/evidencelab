@@ -1367,6 +1367,9 @@ export const BriefDocument: React.FC<BriefDocumentProps> = ({
         onSourceClick={handleSourceClick}
         wordLinkTarget={brief.wordLinkTarget}
         onWordLinkTargetChange={brief.setWordLinkTarget}
+        excerpts={brief.referenceExcerpts}
+        onExcerptsChange={brief.setReferenceExcerpts}
+        sections={brief.sections}
       />
 
       <div className="brief-progress-stack">

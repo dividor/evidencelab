@@ -16,9 +16,12 @@
 # it locally instead (about 3 minutes).
 #
 # The image is built once per commit and never rebuilt for a release:
-#   merge to main          -> builds it: sha-<7 characters of the commit>, and
-#                             main (moves to the newest commit on main)
+#   merge to main          -> builds it and, once the commit's own CI run has
+#                             passed, names it sha-<7 characters of the commit>
+#                             and main (moves to the newest commit on main)
 #   push to release-X.Y    -> the same for a patch branch: sha-<...>, release-X.Y
+# A commit whose CI failed, a security scan included, gets no name, so nothing
+# that follows main can deploy it.
 #   tag vX.Y.Z-rc.N        -> starts the release tests (CI's release jobs and
 #                             Demo E2E) and, once they pass, adds X.Y.Z-rc.N
 #                             to that commit's image
@@ -326,14 +329,30 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref_type != 'tag'
     needs: [build, service-build]
     runs-on: ubuntu-24.04
+    # Waits for the commit's CI run: about 15 minutes on main, about an hour on
+    # a release-X.Y branch, whose run includes the release tests.
+    timeout-minutes: 180
     environment: dockerhub
     permissions:
       contents: read  # checking out the code
       packages: write  # pushing the image to GHCR
+      actions: read  # reading the commit's CI run
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Deployments follow main, so this is what stops a failed test or
+      # security scan from being deployed. Until December 2026 the two
+      # workflows ran side by side, and seven merges whose CI failed were
+      # published. If CI failed because of something outside the code, re-run
+      # its failed jobs (Actions), then re-run all of this workflow's jobs.
+      - name: Wait for this commit's CI and check it passed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          scripts/release/wait_for_runs.sh "$GITHUB_SHA" check-branch-ci --branch "$BRANCH"
 
       # One folder per artifact: digests-<image>-<platform>.
       - name: Download digests
@@ -502,26 +521,13 @@ jobs:
           COMMIT: ${{ steps.tag.outputs.commit }}
           IS_RELEASE: ${{ steps.tag.outputs.is_release }}
         run: |
-          set -uo pipefail
-          pending_flag=""
-          if [ "$IS_RELEASE" != "true" ]; then pending_flag="--missing-is-pending"; fi
-          deadline=$(( $(date +%s) + 150 * 60 ))
-          while true; do
-            gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${COMMIT}&per_page=100" \
-              > "${RUNNER_TEMP}/commit-runs.json" || exit 1
-            # GitHub runs this step with `bash -e`, which would end it on the
-            # first "still running" answer (exit 3); `|| code=$?` keeps it going.
-            code=0
-            python3 scripts/release/release_tags.py check-tested \
-              --sha "$COMMIT" --runs "${RUNNER_TEMP}/commit-runs.json" $pending_flag \
-              || code=$?
-            if [ "$code" -ne 3 ]; then exit "$code"; fi
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::error::The release tests had not finished after 150 minutes"
-              exit 1
-            fi
-            sleep 60
-          done
+          # A candidate's runs start together with this one, so a run that has
+          # not appeared yet is still to come. A release starts none.
+          if [ "$IS_RELEASE" = "true" ]; then
+            scripts/release/wait_for_runs.sh "$COMMIT" check-tested
+          else
+            scripts/release/wait_for_runs.sh "$COMMIT" check-tested --missing-is-pending
+          fi
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

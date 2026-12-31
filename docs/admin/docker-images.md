@@ -20,8 +20,8 @@ Two of them are also published with the same tags as `evidencelab`, for the clou
 | `X.Y` | The newest patch of a minor release. |
 | `latest` | The newest release. |
 | `X.Y.Z-rc.N` | A release candidate, for testing before release. It appears once the release's tests have passed. The release is the same image. |
-| `main` | The newest development version. It changes with every change merged and is for testing only. |
-| `sha-<commit>` | The image of one commit of the source code (the first 7 characters of its git commit). It never changes. |
+| `main` | The newest development version, for testing only. It moves to each merged change once that change has passed its tests and security scans, so a change that failed them is never in it. |
+| `sha-<commit>` | The image of one commit of the source code (the first 7 characters of its git commit), published once the commit has passed the same checks. It never changes. |
 
 Images are published from v1.6.5 onward. Earlier releases have no published image; build them from source with `docker-compose.prod.yml`.
 

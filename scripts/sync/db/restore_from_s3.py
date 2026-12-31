@@ -19,8 +19,10 @@ Two commands:
          transaction that stops at the first error. The running database is
          untouched until this has succeeded.
       3. Closes the running database to new connections, ends its open ones,
-         then in one transaction renames it <database>_before_<UTC time> (kept)
-         and gives the new one its name.
+         then in one transaction renames it <database>_before_<UTC time> and
+         gives the new one its name.
+      4. Drops the database it replaced. No copy of it is kept: back the
+         deployment up first if its data may be needed again.
 
 The export's ownership and privilege statements (ALTER ... OWNER TO, GRANT,
 REVOKE, ALTER DEFAULT PRIVILEGES) are left out: they name the source server's
@@ -69,6 +71,7 @@ _SWAP = (
     'ALTER DATABASE :"database" RENAME TO :"previous";\n'
     'ALTER DATABASE :"restore" RENAME TO :"database";\n'
 )
+_DROP_PREVIOUS = 'DROP DATABASE :"previous";\n'
 
 
 @dataclass
@@ -336,10 +339,14 @@ def restore(args: argparse.Namespace, environ: Dict[str, str]) -> None:
 
     run_psql([_CLOSE_RUNNING_DB], environ, "postgres", names)
     run_psql([_SWAP], environ, "postgres", names, one_transaction=True)
-    print(
-        f"{database} now holds the export; the previous one is kept as "
-        f"{names['previous']}, closed to connections"
-    )
+    try:
+        run_psql([_DROP_PREVIOUS], environ, "postgres", names)
+    except RuntimeError as exc:
+        raise RuntimeError(
+            f"{database} now holds the export, but dropping the database it "
+            f"replaced, {names['previous']}, failed ({exc}): drop it by hand"
+        ) from exc
+    print(f"{database} now holds the export; the database it replaced was dropped")
 
 
 def build_parser() -> argparse.ArgumentParser:

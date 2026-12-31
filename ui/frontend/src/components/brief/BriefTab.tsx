@@ -9,9 +9,11 @@ import {
   buildExportFilename,
   exportResultsToDocxBlob,
   ExportOptions,
+  ReferenceExcerpt,
   ReferenceListLayout,
 } from '../../utils/exportResultsToDocx';
 import { withDocumentYears } from '../../utils/briefExportYears';
+import { referenceExcerptsOf } from './referenceExcerpts';
 import { BriefReference, ReferenceGrouping } from './briefTypes';
 import { WanderingSpinner } from '../WanderingSpinner';
 import { BriefCentral } from './BriefCentral';
@@ -97,9 +99,12 @@ const referenceSource = (r: BriefReference): SourceReference =>
   r.source ?? { chunkId: '', docId: r.docId, title: r.title, text: '', score: 0, page: r.page ?? undefined };
 
 export const assembleBriefForExport = (
-  brief: Pick<ReturnType<typeof useBrief>, 'sections' | 'numbers' | 'numberHeadings' | 'references'>,
+  brief: Pick<
+    ReturnType<typeof useBrief>,
+    'sections' | 'numbers' | 'numberHeadings' | 'references' | 'referenceExcerpts'
+  >,
   dataSource: string,
-): { summary: string; results: SearchResult[] } => {
+): { summary: string; results: SearchResult[]; excerpts?: ReferenceExcerpt[][] } => {
   const lines: string[] = [];
   brief.sections.forEach((s, i) => {
     // The summary section's own H1 is the brief topic; sections sit one level
@@ -113,7 +118,12 @@ export const assembleBriefForExport = (
   });
   // References are ordered by number, so results[n-1] is the source for `[n]`.
   const results = brief.references.map((r) => sourceToResult(referenceSource(r), dataSource));
-  return { summary: lines.join('\n'), results };
+  // With "Include excerpt with reference" ticked, excerpts[n-1] are the
+  // excerpts printed under `[n]`, as the References list shows them.
+  const excerpts = brief.referenceExcerpts
+    ? referenceExcerptsOf(brief.references, brief.sections)
+    : undefined;
+  return { summary: lines.join('\n'), results, excerpts };
 };
 
 // The open-brief view: back button (logged in), history rail (owners) and the
@@ -303,6 +313,7 @@ export const briefWordExportOptions = (
   summary: string,
   results: SearchResult[],
   dataSource: string,
+  excerpts?: ReferenceExcerpt[][],
 ): ExportOptions => ({
   query: brief.briefTitle || DEFAULT_BRIEF_TITLE,
   aiSummary: summary,
@@ -318,6 +329,7 @@ export const briefWordExportOptions = (
   // citations and a compact list laid out per the reader's grouping.
   citationStyle: 'links',
   referenceList: REFERENCE_LIST_LAYOUT[brief.referenceGrouping],
+  referenceExcerpts: excerpts,
   linkTarget: brief.wordLinkTarget,
   apiBaseUrl: API_BASE_URL,
   siteOrigin: typeof window !== 'undefined' && window.location ? window.location.origin : undefined,
@@ -510,13 +522,19 @@ export const BriefTab: React.FC<BriefTabProps> = ({
       if (exportBusy) return;
       setExportBusy(true);
       try {
-        const { summary, results } = assembleBriefForExport(brief, dataSource);
+        const { summary, results, excerpts } = assembleBriefForExport(brief, dataSource);
         // The exported References list shows each document's year after its
         // title. Brief sources don't carry it, so look it up per cited document
         // in the data source the brief was researched in (a saved brief records
         // it; a new brief's sources are in the app's selected data source).
         const blob = await exportResultsToDocxBlob(
-          briefWordExportOptions(brief, summary, await withDocumentYears(results, brief.briefDataSource ?? dataSource), dataSource),
+          briefWordExportOptions(
+            brief,
+            summary,
+            await withDocumentYears(results, brief.briefDataSource ?? dataSource),
+            dataSource,
+            excerpts,
+          ),
         );
         saveAs(blob, buildExportFilename(brief.briefTitle || 'evidence-brief', new Date()));
       } catch (err) {

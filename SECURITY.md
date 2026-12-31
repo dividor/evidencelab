@@ -64,7 +64,7 @@ The GitHub Actions workflow includes dedicated security jobs:
 
 | Check | Tool | Description |
 |-------|------|-------------|
-| Python Dependencies | pip-audit | Scans `requirements.txt`, `ui/backend/requirements.txt`, `requirements.metrics.txt` and `security-requirements.txt` for known vulnerabilities |
+| Python Dependencies | pip-audit | Scans every requirements file in the repository for known advisories, through `scripts/ci/pip_audit_gate.py`. A high or critical advisory fails the build |
 | JavaScript Dependencies | npm audit | Checks the installed packages in `package-lock.json`, dev dependencies included, for known advisories |
 | Python SAST | Bandit | Static analysis for security issues (JSON report artifact) |
 | Dockerfile Linting | Hadolint | Checks the three application Dockerfiles (`Dockerfile`, `ui/frontend/Dockerfile.prod`, `ui/frontend/Dockerfile`) for security best practices. The `service-images` job checks the six in `docker/` |
@@ -79,7 +79,7 @@ The GitHub Actions workflow includes dedicated security jobs:
 | Gitleaks in `security-scan` | Yes |
 | Bandit in `security-scan`, medium and high severity, every check on, in `pipeline/`, `ui/backend/`, `mcp_server/`, `a2a_server/` and `scripts/` | Yes |
 | Trivy on the UI image in `container-scan`, high and critical | Yes |
-| pip-audit in `security-scan`, any known advisory, in every requirements file (the embedding server's with `--strict`, so a package it can't look up fails too) | Yes |
+| pip-audit in `security-scan`, high and critical, plus any advisory whose rating can't be found, in every requirements file (the embedding server's with `--strict`, so a package it can't look up fails too) | Yes |
 | Hadolint in `security-scan`, every Dockerfile, every level down to info | Yes |
 | npm audit of the web app in `security-scan`, high and critical, dev dependencies included | Yes |
 | npm audit of the Heatmapper app in `security-scan`, high and critical | Yes |
@@ -89,6 +89,8 @@ The GitHub Actions workflow includes dedicated security jobs:
 | CodeQL in `codeql`, high and critical (a security-severity score of 7.0 or more), for the Python code, the JavaScript and TypeScript code and the workflows | Yes |
 
 The web app's npm audit fails on a high or critical advisory, dev dependencies included, the same level as the other scanners. It finds nothing at any severity today. It only reported until December 2026: Create React App (`react-scripts`), the build tool then, is no longer maintained and had advisories with no fixed version. The web app now builds with Vite and tests with Vitest.
+
+The Python check runs pip-audit through `scripts/ci/pip_audit_gate.py`, because pip-audit fails on every advisory and can't filter by severity. The gate looks up GitHub's rating of each advisory in the OSV database (osv.dev) and lists every advisory in the log. It fails on high and critical ones. It also fails when it can't find an advisory's rating, because an unrated advisory could be critical, and when pip-audit fails for any other reason. Until December 2026 CI failed on every advisory. From 22 December 2026 a moderate one in Pillow, which had no fixed version yet, failed every pull request and every daily scan.
 
 The API image scan skips findings that Debian has not fixed yet, because nothing in this repository can clear them. The service image scans skip the findings their upstream images have no fix for, for the same reason. The log still lists them, and the daily run fails as soon as a fix is published.
 
@@ -100,7 +102,23 @@ Bandit skips no check and no file. The pre-commit hook also ignores `# nosec` co
 
 CodeQL is GitHub's code analysis. Bandit and ESLint check one line at a time for known dangerous patterns. CodeQL follows data from where it enters (a request, a file, an environment variable) to where it is used (a database query, a file path, a command, a web page), across functions and files. It runs three times, once for each language: `python`, `javascript-typescript` and `actions` (the workflows themselves). It uses the `security-extended` queries, which find more than the default set.
 
+A pull request is checked in full, not only on its changed lines. CodeQL's default on a pull request is to report only on the changed lines, so from 6 to 16 December 2026 pull requests passed while the same check failed on `main`. The job turns that default off (`CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"`), and `tests/unit/test_ci_scanners_block.py` fails if it comes back.
+
 CodeQL's own step passes whatever it finds. `scripts/ci/codeql_gate.py` then reads its results, lists every finding in the log with its score, file and line, and fails the job on any finding scored 7.0 or more, which GitHub calls high or critical. The results also go to the repository's Security tab, except on a pull request from a fork, whose token can't write there.
+
+Three findings don't fail the job, and the repository's owner accepted them on 17 December 2026. They are the lines that check a key made in **Admin > API Keys** against the SHA-256 fingerprints the database holds, in `ui/backend/auth/api_key_verify.py`, `ui/backend/auth/active_auth.py` and `mcp_server/auth.py`. CodeQL treats every API key like a password, which should be stored with a slow hash. These keys are 256 random bits that Evidence Lab makes itself, so a fast hash is safe for them. A slow hash would also stop every key already issued from working, because the database holds only the fingerprints. The gate lists each accepted finding with its reason. It still fails on any other finding, on the same rule in any other line, and when an accepted line no longer matches a finding, so an exception can't outlive its code. `ACCEPTED` in `scripts/ci/codeql_gate.py` holds the list, and `tests/unit/test_ci_scanners_block.py` fails if it changes, so a new exception needs the owner's decision.
+
+#### What a failed check stops
+
+A failed check stops three things:
+
+1. **The merge.** Every check marked Yes in the table above is a required check on `main`, and nobody can bypass them.
+2. **The `main` image.** After a merge, CI runs again on the merged commit. The Publish images workflow waits for that run and publishes the commit's image, as `main` and `sha-<commit>`, only if it passed. Deployments that follow `main` therefore never receive a commit whose CI failed. Until December 2026 the two workflows ran side by side, and seven merges whose CI failed were published.
+3. **A release.** A version tag is published only for a commit whose release CI and Demo E2E runs passed.
+
+`tests/unit/test_ci_scanners_block.py` fails if Publish images could name an image before it has checked CI.
+
+Two things are not stopped. A server that is updated by hand from a checkout of the code runs whatever was checked out, so check that CI passed on that commit first. An image that is already running keeps running when a later scan fails (see [When a new advisory is published](#when-a-new-advisory-is-published)).
 
 #### Daily scan of `main`
 
@@ -210,11 +228,10 @@ The scans block only what can be fixed. Measured on 6 December 2026, these remai
 
 - **Advisories with no fixed version yet.** The API and service images carry high and critical advisories in their Debian packages that Debian hasn't fixed. The scans skip them, because no build can clear them, and the CI log lists them. When Debian publishes a fix, the next daily scan fails and the fix is a rebuild. Most are in packages the services don't call (terminal, login and printing tools that come with the base system), but nobody has checked each one.
 - **The Postgres image stays on Debian 12 (bookworm)**, which has more of these than Debian 13. Moving it changes the C library's text sorting, which needs every index on text rebuilt, so it is a planned upgrade of its own.
-- **Medium and low advisories** don't fail anything. Their fixes arrive with Dependabot's updates and the next rebuild. CodeQL's medium and low findings are listed in the job's log and the Security tab but don't fail it either.
+- **Medium and low advisories** don't fail anything. Their fixes arrive with Dependabot's updates and the next rebuild. The Python check lists them in the job's log, and GitHub's Dependabot alerts show them too. CodeQL's medium and low findings are listed in the job's log and the Security tab but don't fail it either.
 - **No configuration scan of the Terraform files** in `deploy/` yet. Their tests check particular settings, not security settings in general. Trivy's configuration scan finds high and critical settings in the AWS template (the load balancer, outbound network rules and storage encryption), and some of them are choices about how a deployment works. It will block once those are fixed.
 - **Nothing tests the running site from outside** (no dynamic scan or penetration test).
 - **The server under a single-server deployment** (its operating system and Docker) is the operator's to patch. Turn on the operating system's automatic security updates, and check now and then that they are still running: an Ubuntu server's updates can stop silently.
-- **`notebooks/requirements.txt`** isn't audited. The notebooks are for analysis on a developer's machine and are not in any image.
 
 ## Dependency Management
 
@@ -224,7 +241,7 @@ Dependabot's version updates (`.github/dependabot.yml`) open PRs for newer versi
 
 - **Python (pip)**: `requirements.txt`, `ui/backend/requirements.txt` and `notebooks/requirements.txt`
 - **JavaScript (npm)**: `ui/frontend/package.json`, `mcp_server/resources/heatmap/package.json` and `.github/review/ux/package.json`
-- **Python (pip)**, the embedding server: `docker/embedding/requirements.txt`
+- **Python (pip)**, the embedding server: `docker/embedding/requirements.txt`, which Dependabot regenerates from `requirements.in` with pip-compile
 - **Docker**: the base images in `Dockerfile`, `ui/frontend/Dockerfile*` and each service image in `docker/<name>/`. Major versions are left out. Qdrant moves only between patch releases, because it can't skip a minor version when it opens its data, and the embedding server's Python stays on 3.12
 - **GitHub Actions**: the pinned actions
 
@@ -580,6 +597,11 @@ MD4, MD5 (for security purposes), RC4, single DES, 3DES, SHA-1 (for security pur
 | eslint-plugin-security | JS security linting | https://github.com/eslint-community/eslint-plugin-security |
 
 ## Changelog
+
+- **2026-12-16**: A failed check on `main` stops its image from being published
+  - New section: [What a failed check stops](#what-a-failed-check-stops)
+  - CodeQL checks all the code on a pull request, not only the changed lines
+  - The high CodeQL findings are fixed in the code, except three lines the owner accepted (see the `codeql` job). No query was switched off and no finding was dismissed in GitHub
 
 - **2026-12-06**: This document says what happens when an advisory is published and what the scans don't cover
   - New sections: [When a new advisory is published](#when-a-new-advisory-is-published) and [What the scans don't cover](#what-the-scans-dont-cover)

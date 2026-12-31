@@ -55,3 +55,15 @@ docker run -d --name qdrant --restart always -p 6333:6333 \
     -v /var/lib/qdrant/storage:/qdrant/storage \
     --env-file /var/lib/qdrant/env \
     '${image}'
+%{ if agent_config != "" ~}
+
+# Amazon's CloudWatch agent sends this server's memory and disk use once a
+# minute, for the alarms in health_alerts.tf. It comes last, so a failure here
+# can't keep Qdrant from starting.
+dnf install -y amazon-cloudwatch-agent
+cat > /opt/aws/amazon-cloudwatch-agent/etc/evidencelab.json <<'AGENT'
+${agent_config}
+AGENT
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+    -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/evidencelab.json
+%{ endif ~}

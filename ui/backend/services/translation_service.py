@@ -17,15 +17,17 @@ place of a translation.
 from __future__ import annotations
 
 import re
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 from starlette.concurrency import run_in_threadpool
 
 from ui.backend.services.ai_daily_limit import check_ai_allowance
+from ui.backend.services.llm_choice import translation_model
 from ui.backend.services.llm_service import summarize_usage_metadata
 from ui.backend.services.translation_providers import (
     LlmTranslationProvider,
+    TranslationConfigError,
     TranslationFailedError,
     TranslationProvider,
     get_translation_provider,
@@ -153,10 +155,38 @@ def _restore(translated: str) -> str:
     return restored.strip()
 
 
+async def model_for(user: Any) -> Optional[str]:
+    """The model this site's translations for ``user`` use; None unless the
+    site translates with an AI model (``TRANSLATION_PROVIDER=llm``).
+
+    Call it once per request and pass the result to every
+    :func:`translate_text` call: with the LLM provider it reads the user's
+    groups (Group Settings > LLMs).
+
+    Raises:
+        TranslationDisabledError: when ``TRANSLATION_PROVIDER=off``.
+        TranslationConfigError: when the configured provider is unusable, or
+            translation uses an AI model and config.json names none.
+    """
+    if not isinstance(get_translation_provider(), LlmTranslationProvider):
+        return None
+    model = await translation_model(user)
+    if not model:
+        raise TranslationConfigError(
+            "Translation uses an AI model, but config.json names none: set "
+            '"application": {"translation": {"model": "<supported_llms key>"}} '
+            "or give the default model combo a summarization_model"
+        )
+    return model
+
+
 async def translate_text(
     text: str,
     target_language: str,
     source_language: Optional[str] = None,
+    *,
+    model: Optional[str],
+    user_id: Any = None,
     provider: Optional[TranslationProvider] = None,
 ) -> str:
     """Translate ``text`` into ``target_language`` with the configured provider.
@@ -167,11 +197,16 @@ async def translate_text(
         target_language: Language name or ISO code; unknown values mean English.
         source_language: ISO code of the original text; ``None`` lets the
             provider detect it.
+        model: The model the LLM provider translates with, from
+            :func:`model_for` (once per request); ignored by other providers.
+        user_id: The signed-in reader's id, or None. An LLM translation's
+            usage is recorded against them.
         provider: Override the configured provider (tests).
 
     Raises:
         TranslationDisabledError: when ``TRANSLATION_PROVIDER=off``.
-        TranslationConfigError: when the configured provider is unusable.
+        TranslationConfigError: when the configured provider is unusable,
+            or the LLM provider was given no model.
         TranslationFailedError: when the provider fails or returns empty
             text for any piece. The provider's own error is chained as the
             cause, for the server log.
@@ -186,9 +221,13 @@ async def translate_text(
     if isinstance(active, LlmTranslationProvider):
         # An LLM translation is an AI call: refused once the day's AI limit is
         # reached, and its usage is recorded like every other AI call's.
+        if not model:
+            raise TranslationConfigError(
+                "Translation uses an AI model, but none was chosen for this request"
+            )
         await check_ai_allowance()
         usage = UsageMetadataCallbackHandler()
-        llm_call = active.counting_usage(usage)
+        llm_call = active.for_call(model, usage)
         active = llm_call
     try:
         protected = _protect(text)
@@ -210,4 +249,5 @@ async def translate_text(
                 usage=summarize_usage_metadata(usage, llm_call.model_key),
                 activity_type="translation",
                 query=f"Translation into {target}",
+                user_id=user_id,
             )

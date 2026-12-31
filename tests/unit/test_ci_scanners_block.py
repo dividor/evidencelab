@@ -20,6 +20,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.ci.embedding_audit_requirements import without_local_versions
+
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,7 +35,8 @@ STEPS = {
     if "name" in step
 }
 
-PIP_AUDIT = "Run pip-audit"
+PIP_AUDIT = "Run pip-audit (fails on high and critical)"
+PIP_AUDIT_GATE = "python scripts/ci/pip_audit_gate.py"
 WEB_APP_AUDIT = "Audit the web app dependencies"
 HEATMAPPER_AUDIT = "Audit the Heatmapper app dependencies"
 UX_TOOL_AUDIT = "Audit the UX review tool's dependencies"
@@ -87,10 +90,33 @@ def _tracked(pattern: str) -> list[str]:
     return found
 
 
-def test_pip_audit_when_read_then_fails_the_build_on_an_advisory():
+def test_pip_audit_when_read_then_fails_the_build_on_a_high_or_critical_advisory():
+    from scripts.ci.pip_audit_gate import BLOCKING
+
     step = STEPS[PIP_AUDIT]
     _assert_step_can_fail(step)
+    # Every audit runs through the gate, which fails on high and critical
+    # advisories and on any it can't find a rating for. pip-audit on its own
+    # fails on every advisory, so a moderate one with no fix blocked every
+    # pull request for days in December 2026.
+    audits = [line for line in step["run"].splitlines() if " -r " in line]
+    assert len(audits) == 3
+    assert all(line.startswith(PIP_AUDIT_GATE + " ") for line in audits)
+    assert BLOCKING == ("HIGH", "CRITICAL")
+    assert not any(
+        "pip-audit" in s.get("run", "")
+        for name, s in STEPS.items()
+        if name != PIP_AUDIT
+    )
     audited = set(re.findall(r"-r (\S+)", step["run"]))
+    # The embedding server's list is audited through a copy without +cpu,
+    # written by embedding_audit_requirements.py from the list itself.
+    (convert,) = re.findall(
+        r"embedding_audit_requirements\.py (\S+) (\S+)", step["run"]
+    )
+    source, copy = convert
+    audited.remove(copy)
+    audited.add(source)
     # Every requirements file in the repository, not a chosen few.
     assert audited == set(_tracked("*requirements*.txt"))
 
@@ -98,16 +124,23 @@ def test_pip_audit_when_read_then_fails_the_build_on_an_advisory():
 def test_pip_audit_when_read_then_embedding_server_audit_skips_no_package():
     # The embedding server's file is a complete list of exact versions, checked
     # as written. --strict fails the step when a package can't be looked up:
-    # torch pinned as 2.15.0+cpu was skipped as "not found on PyPI".
-    lines = [
-        line
-        for line in STEPS[PIP_AUDIT]["run"].splitlines()
-        if "docker/embedding/requirements.txt" in line
+    # torch pinned as 2.15.0+cpu was skipped as "not found on PyPI", so CI
+    # audits a copy with the +cpu label removed.
+    lines = STEPS[PIP_AUDIT]["run"].splitlines()
+    (convert,) = [line for line in lines if "embedding_audit_requirements.py" in line]
+    assert convert.split()[2:] == [
+        "docker/embedding/requirements.txt",
+        '"$RUNNER_TEMP/embedding-requirements.txt"',
     ]
-    assert len(lines) == 1
-    assert {"--no-deps", "--disable-pip", "--strict"} <= set(lines[0].split())
+    (audit,) = [
+        line
+        for line in lines
+        if line.startswith(PIP_AUDIT_GATE) and "embedding-requirements.txt" in line
+    ]
+    assert {"--no-deps", "--disable-pip", "--strict"} <= set(audit.split())
     pins = (ROOT / "docker" / "embedding" / "requirements.txt").read_text()
-    assert re.search(r"^torch==[\d.]+$", pins, re.MULTILINE)
+    assert re.search(r"^torch==[\d.]+\+cpu$", pins, re.MULTILINE)
+    assert re.search(r"^torch==[\d.]+$", without_local_versions(pins), re.MULTILINE)
 
 
 def test_npm_audit_when_read_then_web_app_audit_fails_on_high_or_critical():
@@ -153,9 +186,10 @@ def test_npm_audit_when_read_then_every_npm_app_is_audited():
 def _dependabot_dirs(ecosystem: str) -> set[str]:
     config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())
     return {
-        update["directory"].strip("/") or "."
+        directory.strip("/") or "."
         for update in config["updates"]
         if update["package-ecosystem"] == ecosystem
+        for directory in update.get("directories", [update.get("directory")])
     }
 
 
@@ -409,3 +443,52 @@ def test_codeql_when_read_then_every_language_is_analysed_and_findings_fail():
     gate = steps["Fail on high and critical CodeQL findings"]
     _assert_step_can_fail(gate)
     assert gate["run"] == "python3 scripts/ci/codeql_gate.py codeql-results"
+
+
+def test_codeql_when_read_then_only_the_owners_three_exceptions_are_accepted():
+    # The repository's owner accepted these on 17 December 2026: each checks a
+    # random key made in Admin > API Keys against its SHA-256 fingerprint, and
+    # a slow hash would stop every existing key from working. Changing this
+    # list needs the owner's decision, so this test names it in full.
+    from scripts.ci.codeql_gate import ACCEPTED
+
+    assert [(entry.rule, entry.path) for entry in ACCEPTED] == [
+        ("py/weak-sensitive-data-hashing", "ui/backend/auth/api_key_verify.py"),
+        ("py/weak-sensitive-data-hashing", "ui/backend/auth/active_auth.py"),
+        ("py/weak-sensitive-data-hashing", "mcp_server/auth.py"),
+    ]
+    assert all(entry.reason for entry in ACCEPTED)
+
+
+def test_codeql_when_read_then_pull_requests_are_checked_in_full():
+    # By default CodeQL reports only on a pull request's changed lines, so its
+    # check passed while main failed on the same code (6-16 December 2026).
+    assert JOBS["codeql"]["env"]["CODEQL_ACTION_DIFF_INFORMED_QUERIES"] == "false"
+
+
+def test_publishing_when_read_then_no_image_is_named_before_ci_passed():
+    """Deployments follow the image named ``main``. Until December 2026 it was
+    published whether or not the commit's CI passed."""
+    jobs = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "publish-images.yml").read_text()
+    )["jobs"]
+    waits = {
+        "merge": "Wait for this commit's CI and check it passed",
+        "release": "Wait for the release tests and check they passed",
+    }
+    naming = [
+        (job_name, index)
+        for job_name, job in jobs.items()
+        for index, step in enumerate(job["steps"])
+        if "imagetools create" in step.get("run", "")
+    ]
+    assert {job_name for job_name, _ in naming} == set(waits)
+    for job_name, index in naming:
+        steps = jobs[job_name]["steps"]
+        wait = next(i for i, s in enumerate(steps) if s.get("name") == waits[job_name])
+        assert wait < index
+        _assert_step_can_fail(steps[wait])
+        assert "if" not in steps[wait]
+        assert "scripts/release/wait_for_runs.sh" in steps[wait]["run"]
+        for step in steps[wait + 1 : index + 1]:
+            assert "always()" not in step.get("if", ""), step["name"]

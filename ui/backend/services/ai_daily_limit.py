@@ -127,6 +127,9 @@ def _named_models() -> List[tuple[str, str]]:
             model = _stage_model(combo.get(stage))
             if model:
                 named.append((model, f"ui_model_combos.{combo_name}.{stage}"))
+    translation = _stage_model(db_config.get_application_config().get("translation"))
+    if translation:
+        named.append((translation, "application.translation.model"))
     default = default_model_name()
     if default:
         place = "LLM_MODEL" if os.environ.get("LLM_MODEL") else _DEFAULT_MODEL_PLACE

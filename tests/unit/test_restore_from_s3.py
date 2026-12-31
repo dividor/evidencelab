@@ -256,10 +256,16 @@ class TestNamesAndCommands:
         assert env["PGSSLMODE"] == "verify-full"
 
     def test_admin_scripts_when_read_then_names_only_as_psql_variables(self):
-        for script in (rs._RECREATE_RESTORE_DB, rs._CLOSE_RUNNING_DB, rs._SWAP):
+        for script in (
+            rs._RECREATE_RESTORE_DB,
+            rs._CLOSE_RUNNING_DB,
+            rs._SWAP,
+            rs._DROP_PREVIOUS,
+        ):
             assert "evidencelab" not in script
         assert ':"database" RENAME TO :"previous"' in rs._SWAP
         assert ':"restore" RENAME TO :"database"' in rs._SWAP
+        assert rs._DROP_PREVIOUS == 'DROP DATABASE :"previous";\n'
 
 
 class _FakePsql:
@@ -337,7 +343,9 @@ class TestRestore:
             rs.restore(args, ENV)
         return calls, s3
 
-    def test_restore_when_args_right_then_files_load_close_and_swap_in_order(self):
+    def test_restore_when_args_right_then_files_load_close_swap_and_drop_in_order(
+        self, capsys
+    ):
         calls, s3 = self._run(_args())
         names = calls.psql.call_args_list[0].args[2]
         assert (
@@ -350,6 +358,7 @@ class TestRestore:
             "evidencelab_restore",
             "postgres",
             "postgres",
+            "postgres",
         ]
         assert calls.psql.call_args_list[0].args[0] == [rs._RECREATE_RESTORE_DB]
         assert calls.psql.call_args_list[1].args[0] == ["SELECT 1;\n"]
@@ -357,6 +366,9 @@ class TestRestore:
         assert calls.psql.call_args_list[2].args[0] == [rs._CLOSE_RUNNING_DB]
         assert calls.psql.call_args_list[3].args[0] == [rs._SWAP]
         assert calls.psql.call_args_list[3].kwargs == {"one_transaction": True}
+        assert calls.psql.call_args_list[4].args[0] == [rs._DROP_PREVIOUS]
+        assert calls.psql.call_args_list[4].args[2] is names
+        assert "the database it replaced was dropped" in capsys.readouterr().out
         assert s3.call_args_list == [
             call("evidencelab-transfer-1", "wfp.tar.gz"),
             call("evidencelab-transfer-1", "pg.sql.gz"),
@@ -403,6 +415,33 @@ class TestRestore:
         assert [c.args[2] for c in run.call_args_list] == [
             "postgres",
             "evidencelab_restore",
+        ]
+
+    def test_restore_when_drop_fails_then_raises_naming_the_database_left(self):
+        def psql(lines, env, db, *a, **k):
+            if lines == [rs._DROP_PREVIOUS]:
+                raise RuntimeError("psql stopped with exit code 1")
+            list(lines)
+
+        with patch.object(rs, "configured_folders", return_value=["wfp"]), patch.object(
+            rs, "s3_stream", side_effect=lambda b, k: io.BytesIO(b"SELECT 1;\n")
+        ), patch.object(
+            rs, "extract_archive", return_value=rs.ArchiveCounts(files=1)
+        ), patch.object(
+            rs, "run_psql", side_effect=psql
+        ) as run:
+            with pytest.raises(
+                RuntimeError,
+                match=(
+                    r"evidencelab now holds the export, but dropping the database "
+                    r"it replaced, evidencelab_before_\d{14}, failed "
+                    r"\(psql stopped with exit code 1\): drop it by hand"
+                ),
+            ):
+                rs.restore(_args(postgres_key="pg.sql"), ENV)
+        assert [c.args[0] for c in run.call_args_list][-2:] == [
+            [rs._SWAP],
+            [rs._DROP_PREVIOUS],
         ]
 
 

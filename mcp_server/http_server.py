@@ -38,6 +38,7 @@ from mcp_server.oauth import (
     register_client,
 )
 from ui.backend.services.ai_daily_limit import validate_ai_daily_limit_setting
+from ui.backend.services.readiness import readiness_response
 from ui.backend.utils.llm_footprint import validate_footprint_settings
 
 logger = logging.getLogger(__name__)
@@ -127,6 +128,15 @@ def _get_client_ip(scope: dict) -> str:
     return client[0] if client else "unknown"
 
 
+def _sign_in_kind(principal: dict) -> str:
+    """How a caller proved who they are, for the server log.
+
+    The log gets the kind only. Who called is in the audit log, with the call
+    itself (``mcp_server.audit.log_mcp_call``).
+    """
+    return "API key" if principal.get("type") == "api_key" else "signed-in user"
+
+
 async def _read_body_up_to(request: Request, limit: int) -> bytes | None:
     """The request's body, or None as soon as it is known to exceed *limit* bytes."""
     declared = request.headers.get("content-length", "")
@@ -164,6 +174,22 @@ async def _handle_register(scope, receive, send) -> None:
         status_code, result = register_client(
             _parse_registration(raw), _get_client_ip(scope)
         )
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status_code,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"cache-control", b"no-store"),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": json.dumps(result).encode()})
+
+
+async def _handle_ready(send) -> None:
+    """200 when this server can reach the database and search, otherwise 503."""
+    status_code, result = await readiness_response()
     await send(
         {
             "type": "http.response.start",
@@ -228,6 +254,11 @@ class MCPApp:
                 }
             )
             await send({"type": "http.response.body", "body": body})
+            return
+
+        # Can this server do its job: reach the database and search?
+        if path == "/health/ready":
+            await _handle_ready(send)
             return
 
         # OAuth 2.0 Protected Resource Metadata (RFC 9728)
@@ -445,7 +476,7 @@ class MCPApp:
                     )
                     request_client_ip.set(_get_client_ip(scope))
                     await limit_to_principal(principal or {})
-                    logger.info("MCP auth OK: %s", principal)
+                    logger.info("MCP auth OK (%s)", _sign_in_kind(principal))
                 except PermissionError as exc:
                     logger.warning("MCP auth DENIED: %s", exc)
                     body = json.dumps({"detail": str(exc)}).encode()

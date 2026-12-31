@@ -360,6 +360,35 @@ describe('Heatmap cell request failures', () => {
     }
   });
 
+  test('the console message keeps a percent sign in a row value as it is', async () => {
+    const facets = buildFacets();
+    facets.facets.document_type = [{ value: '100%s funded', count: 2 }];
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) =>
+      /\/(doc)?search\?/.test(String(url))
+        ? Promise.reject(axiosFailure(500))
+        : Promise.resolve({ data: [] })
+    );
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      render(<HeatmapTabContent {...baseProps} facets={facets} />);
+      await waitFor(() => expect(screen.getByText('2024')).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: GENERATE_HEATMAP }));
+      await screen.findByText(/1 of 1 grid cells? failed to load/);
+
+      const cellMessages = errorSpy.mock.calls.filter(([message]) =>
+        String(message).startsWith('Heatmap cell')
+      );
+      expect(cellMessages).toEqual([
+        ['Heatmap cell %s failed (HTTP %s):', '100%s funded::2024', 500, expect.any(Error)],
+      ]);
+    } finally {
+      getSpy.mockRestore();
+      postSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
   test('cells that stay rate limited report the rate limit', async () => {
     const getSpy = vi.spyOn(axios, 'get').mockImplementation((url) =>
       /\/(doc)?search\?/.test(String(url))
