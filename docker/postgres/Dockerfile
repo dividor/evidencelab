@@ -20,7 +20,7 @@
 
 # gosu, the tool the image's start script uses to drop from root to the
 # postgres user, rebuilt from its source with a current Go.
-FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gosu
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS gosu
 ARG GOSU_VERSION=1.20
 RUN git clone --depth 1 --branch "${GOSU_VERSION}" https://github.com/tianon/gosu.git /src/gosu
 WORKDIR /src/gosu
