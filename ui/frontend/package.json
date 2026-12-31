@@ -14,7 +14,7 @@
     "file-saver": "^2.0.5",
     "html2canvas": "^1.4.1",
     "pdfjs-dist": "6.5.438",
-    "plotly.js": "^4.3.1",
+    "plotly.js": "^4.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
