@@ -728,17 +728,19 @@ export const parseAndRenderSuperscripts = (text: string, context?: { lastType: '
 
 type InlineReferencePattern = 'geometric_caret' | 'bracket_caret' | 'square_bracket';
 
-const buildSuperscriptedHighlightNodes = (
-  chunk: string,
-  query: string | undefined,
-  semanticMatches: Array<{ start: number; end: number; similarity?: number }> | undefined,
-  chunkCounterRef: { value: number }
-): React.ReactNode[] => {
-  const mockResult = semanticMatches ? { semanticMatches } as SearchResult : undefined;
-  const uniquePrefix = `highlight-${chunkCounterRef.value++}`;
-  const highlightedNodes = renderHighlightedText(chunk, query || '', mockResult, uniquePrefix);
-
-  return highlightedNodes.map((node) => {
+/**
+ * Highlight ``text`` for ``query`` and turn its footnote markers ("[^12]",
+ * "[12]", "^12") into raised numbers, inside highlights too. Original and
+ * translated passages both render through this, so a translation shows its
+ * footnotes the same way as the original.
+ */
+export const renderHighlightedTextWithSuperscripts = (
+  text: string,
+  query: string,
+  result?: SearchResult,
+  keyPrefix: string = 'highlight'
+): React.ReactNode[] =>
+  renderHighlightedText(text, query, result, keyPrefix).map((node) => {
     if (typeof node === 'string') {
       return parseSuperscripts(node);
     }
@@ -751,6 +753,16 @@ const buildSuperscriptedHighlightNodes = (
     }
     return node;
   }).flat();
+
+const buildSuperscriptedHighlightNodes = (
+  chunk: string,
+  query: string | undefined,
+  semanticMatches: Array<{ start: number; end: number; similarity?: number }> | undefined,
+  chunkCounterRef: { value: number }
+): React.ReactNode[] => {
+  const mockResult = semanticMatches ? { semanticMatches } as SearchResult : undefined;
+  const uniquePrefix = `highlight-${chunkCounterRef.value++}`;
+  return renderHighlightedTextWithSuperscripts(chunk, query || '', mockResult, uniquePrefix);
 };
 
 const detectInlineReferencePattern = (

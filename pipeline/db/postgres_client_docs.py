@@ -106,10 +106,36 @@ def _param_assignments(names: List[str]) -> sql.Composed:
     )
 
 
-def _excluded_assignments(names: List[str]) -> sql.Composed:
-    """``a = EXCLUDED.a, ...``: each column takes the row an upsert tried to insert."""
+# What a document upsert does to a row that already exists, for the columns that
+# later pipeline stages and editors write. Every other column takes the new value.
+# The row is ``t``. Replacing these would throw away a processed document's
+# tags, its record of the parse, summarize, tag and index stages, and the stored
+# fields in sys_data (summary, table of contents, page count and the rest).
+_UPSERT_KEEPS = {
+    # Kept unless the upsert brings a value of its own.
+    "sys_summary": "{col} = COALESCE(EXCLUDED.{col}, t.{col})",
+    "sys_taxonomies": "{col} = COALESCE(EXCLUDED.{col}, t.{col})",
+    # One stage replaced at a time; the other stages are kept.
+    "sys_stages": (
+        "{col} = CASE WHEN EXCLUDED.{col} IS NULL THEN t.{col} "
+        "ELSE COALESCE(t.{col}, '{{}}'::jsonb) || EXCLUDED.{col} END"
+    ),
+    # Merged key by key, and its sys_stages entry stage by stage.
+    "sys_data": (
+        "{col} = COALESCE(t.{col}, '{{}}'::jsonb) || COALESCE(EXCLUDED.{col}, '{{}}'::jsonb)"
+        " || CASE WHEN EXCLUDED.{col} ? 'sys_stages' THEN jsonb_build_object("
+        "'sys_stages', COALESCE(t.{col} -> 'sys_stages', '{{}}'::jsonb)"
+        " || (EXCLUDED.{col} -> 'sys_stages')) ELSE '{{}}'::jsonb END"
+    ),
+}
+
+
+def _upsert_assignments(names: List[str]) -> sql.Composed:
+    """The SET list of a document upsert: ``a = EXCLUDED.a``, except ``_UPSERT_KEEPS``."""
     return sql.SQL(", ").join(
-        sql.SQL("{col} = EXCLUDED.{col}").format(col=sql.Identifier(name))
+        sql.SQL(_UPSERT_KEEPS.get(name, "{col} = EXCLUDED.{col}")).format(
+            col=sql.Identifier(name)
+        )
         for name in names
     )
 
@@ -211,9 +237,11 @@ class PostgresDocMixin:
         if sys_qdrant_legacy is not None:
             values.append(Json(sys_qdrant_legacy))
 
-        # Every column but the conflict key (doc_id) takes the new value.
+        # An existing row takes the new values, but keeps what later stages
+        # wrote unless it is given again (_UPSERT_KEEPS). A map_* column given
+        # as None is cleared: the source no longer has that value.
         query = sql.SQL("""
-            INSERT INTO {table} ({columns})
+            INSERT INTO {table} AS t ({columns})
             VALUES ({values})
             ON CONFLICT (doc_id) DO UPDATE
             SET {assignments}
@@ -221,7 +249,7 @@ class PostgresDocMixin:
             table=sql.Identifier(self.docs_table),
             columns=_column_list(columns),
             values=_placeholders(len(columns)),
-            assignments=_excluded_assignments(columns[1:]),
+            assignments=_upsert_assignments(columns[1:]),
         )
 
         with self._get_conn() as conn:
@@ -420,6 +448,17 @@ class PostgresDocMixin:
                 for doc_id, sys_data in cur.fetchall():
                     results[str(doc_id)] = sys_data or {}
         return results
+
+    def fetch_doc_raw_metadata(self, doc_id: str) -> Dict[str, Any]:
+        """The source metadata stored for one document, or ``{}`` if it has none."""
+        query = sql.SQL(
+            "SELECT src_doc_raw_metadata FROM {table} WHERE doc_id = %s"
+        ).format(table=sql.Identifier(self.docs_table))
+        with self._get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query, [str(doc_id)])
+                row = cur.fetchone()
+        return (row[0] if row else None) or {}
 
     def fetch_doc_ids_indexed_without_chunks(self) -> List[str]:
         """Return ids of documents marked indexed that have no chunk rows.

@@ -611,12 +611,20 @@ docker compose exec pipeline \
 |------|-------------|
 | `--data-source` | Datasource `data_subdir` to process |
 | `--skip-download` | Skip the download stage (process existing files only) |
+| `--skip-scan` | Skip the scan that compares the metadata and document files with what is stored (see below) |
 | `--num-records` | Limit number of documents to process |
 | `--year` | Process documents from a specific year |
 | `--from-year` / `--to-year` | Process a year range |
 | `--agency` | Filter by organization |
 | `--file` | Process a specific file path |
 | `--file-id` | Process a specific document by ID |
+
+#### When a document's metadata or file changes
+
+Every run without `--skip-scan` compares each document's metadata file and document file with what it stored last time. Editing the source metadata and running the pipeline again updates the documents already in the library.
+
+- **Only the metadata changed.** The new values replace the old ones in the database, in the document's search entry and in every passage of the document. A field that had a value and is now empty in the metadata is removed, so search filters stop matching the old value. Fixed values from `field_mapping` (`fixed_value:...`) stay. The document keeps its summary, tags, table of contents, page count and its record of each stage, and it isn't processed again.
+- **The file changed.** The document's passages are deleted and its status goes back to `downloaded`, so the pipeline parses, summarizes, tags and indexes it again, as it does a new document. Until then, it doesn't appear in search results. Its old summary and tags stay until the new ones replace them.
 
 ---
 
