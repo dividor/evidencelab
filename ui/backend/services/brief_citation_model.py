@@ -140,6 +140,9 @@ BRIEF_SETTING_FIELDS = (
     "sectionCount",
     "outlineLog",
     "numberHeadings",
+    # Whether the References list shows each citation's excerpt. Stored only
+    # when on; see brief_citation_runs.apply_structure.
+    "referenceExcerpts",
     "activityId",
     "voiceId",
     "targetWords",

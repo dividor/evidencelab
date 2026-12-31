@@ -215,6 +215,7 @@ export interface BriefSnapshot {
   sections: BriefSection[];
   outlineLog: BriefActivityEvent[];
   numberHeadings: boolean;
+  referenceExcerpts: boolean;
   activityId: string | null;
   voiceId: string | null;
   targetWords: number | null;
@@ -261,6 +262,7 @@ export const toSavedBrief = (b: BriefSnapshot): SavedBrief => ({
   }),
   outlineLog: b.outlineLog,
   numberHeadings: b.numberHeadings,
+  referenceExcerpts: b.referenceExcerpts,
   activityId: b.activityId ?? undefined,
   voiceId: b.voiceId,
   targetWords: b.targetWords ?? undefined,
@@ -276,6 +278,29 @@ export const toSavedBrief = (b: BriefSnapshot): SavedBrief => ({
 /** Everything a save would write except its timestamp, to tell whether a
  *  save would change anything. */
 export const savedSignature = (entry: SavedBrief): string => JSON.stringify({ ...entry, date: 0 });
+
+/** A brief as the API returned it, with its sections as loaded. Settings
+ *  the brief doesn't have yet (saved before they existed) take their
+ *  defaults. */
+const openedSnapshot = (
+  entry: BriefContentRead,
+  sections: BriefSection[],
+  activityId: string | null,
+): BriefSnapshot => ({
+  id: entry.id,
+  title: entry.title,
+  query: entry.query,
+  sections,
+  outlineLog: entry.outlineLog || [],
+  numberHeadings: entry.numberHeadings ?? false,
+  referenceExcerpts: entry.referenceExcerpts ?? false,
+  activityId,
+  voiceId: entry.voiceId ?? null,
+  targetWords: entry.targetWords ?? null,
+  instructions: entry.instructions ?? '',
+  sourceFilters: sourceFiltersOf(entry),
+  searchSettings: searchSettingsOf(entry),
+});
 
 export interface UseBriefOptions {
   apiBaseUrl: string;
@@ -434,6 +459,9 @@ export const useBrief = ({
   // Show "1.", "2.1" numbering before heading titles. Off by default; the user
   // toggles it from the outline rail. Persisted with the brief.
   const [numberHeadings, setNumberHeadings] = useState(false);
+  // Show each citation's excerpt in the References list and the Word export.
+  // Off by default; toggled above the References list. Persisted with the brief.
+  const [referenceExcerpts, setReferenceExcerpts] = useState(false);
   // Live activity for the outline-generation deep-research survey.
   const [generatingActivity, setGeneratingActivity] = useState<BriefActivityEvent[]>([]);
   // Brief-level voice & tone profile (sections may override individually).
@@ -475,6 +503,8 @@ export const useBrief = ({
   instructionsRef.current = instructions;
   const numberHeadingsRef = useRef(numberHeadings);
   numberHeadingsRef.current = numberHeadings;
+  const referenceExcerptsRef = useRef(referenceExcerpts);
+  referenceExcerptsRef.current = referenceExcerpts;
   // Read by the research loop, so it is written together with the state.
   const targetWordsRef = useRef<number | null>(targetWords);
   const setTargetWords = useCallback((target: number | null) => {
@@ -862,6 +892,7 @@ export const useBrief = ({
         sections: sectionsRef.current,
         outlineLog: outlineLogRef.current,
         numberHeadings: numberHeadingsRef.current,
+        referenceExcerpts: referenceExcerptsRef.current,
         activityId: briefActivityIdRef.current,
         voiceId: briefVoiceIdRef.current,
         targetWords: targetWordsRef.current,
@@ -1048,7 +1079,17 @@ export const useBrief = ({
     if (stage === 'seed' || !briefIdRef.current) return;
     const t = setTimeout(() => saveCurrent(), 500);
     return () => clearTimeout(t);
-  }, [stage, briefTitle, sections, numberHeadings, instructions, sourceFilters, briefSettings, saveCurrent]);
+  }, [
+    stage,
+    briefTitle,
+    sections,
+    numberHeadings,
+    referenceExcerpts,
+    instructions,
+    sourceFilters,
+    briefSettings,
+    saveCurrent,
+  ]);
 
   // ---- outline ----
   // Generate headings by first running a deep-research survey of the document
@@ -1915,27 +1956,11 @@ export const useBrief = ({
       setVersionCount(entry.versionCount ?? 0);
       // Record the brief as opened, so the autosave sends nothing until
       // something actually changes (opening never writes a brief back).
-      lastSavedSigRef.current.set(
-        entry.id,
-        savedSignature(
-          toSavedBrief({
-            id: entry.id,
-            title: entry.title,
-            query: entry.query,
-            sections,
-            outlineLog: entry.outlineLog || [],
-            numberHeadings: entry.numberHeadings ?? false,
-            activityId: briefActivityIdRef.current,
-            voiceId: entry.voiceId ?? null,
-            targetWords: entry.targetWords ?? null,
-            instructions: entry.instructions ?? '',
-            sourceFilters: sourceFiltersOf(entry),
-            searchSettings: searchSettingsOf(entry),
-          }),
-        ),
-      );
-      setGeneratingActivity(entry.outlineLog || []);
-      setNumberHeadings(entry.numberHeadings ?? false);
+      const opened = openedSnapshot(entry, sections, briefActivityIdRef.current);
+      lastSavedSigRef.current.set(entry.id, savedSignature(toSavedBrief(opened)));
+      setGeneratingActivity(opened.outlineLog);
+      setNumberHeadings(opened.numberHeadings);
+      setReferenceExcerpts(opened.referenceExcerpts);
       setStage('done');
       setHistoryOpen(false);
       resumeRef.current = entry.id;
@@ -2146,6 +2171,7 @@ export const useBrief = ({
     setBriefSettings(null);
     setSourceFilterInfo(NO_SOURCE_INFO);
     setNumberHeadings(false);
+    setReferenceExcerpts(false);
     setBriefVoiceId(null);
     setCanEdit(true);
     setOwnerName(null);
@@ -2217,6 +2243,7 @@ export const useBrief = ({
     sourcesDataSource: briefDataSource ?? dataSource,
     numHeadings,
     numberHeadings,
+    referenceExcerpts,
     generatingActivity,
     newHeading,
     regenFor,
@@ -2249,6 +2276,7 @@ export const useBrief = ({
     setInstructions,
     setNumHeadings,
     setNumberHeadings,
+    setReferenceExcerpts,
     setNewHeading,
     setBriefTitle,
     setRegenText,

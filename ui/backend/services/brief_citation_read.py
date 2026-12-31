@@ -70,6 +70,29 @@ def _expand_section_sources(
     return out
 
 
+def _reference_passages(
+    content: Dict[str, Any], sources_by_id: Dict[str, Dict[str, Any]]
+) -> Dict[int, List[Dict[str, Any]]]:
+    """Every passage cited under each display number, in reading order: the
+    one passage of a per-passage number, or each cited passage of a document
+    that has one number for the whole document. The References list shows
+    their excerpts when the brief's "Include excerpt with reference" is on."""
+    out: Dict[int, List[Dict[str, Any]]] = {}
+    for section in content.get("sections") or []:
+        if not is_visible(section):
+            continue
+        for row in (section.get("renumbered") or {}).get("sources") or []:
+            passages = out.setdefault(row["index"], [])
+            seen = {p["sourceId"] for p in passages}
+            for source_id in [row["sourceId"], *(row.get("variantIds") or [])]:
+                source = sources_by_id.get(source_id)
+                if source is None or source_id in seen:
+                    continue
+                seen.add(source_id)
+                passages.append({"sourceId": source_id, "page": source.get("page")})
+    return out
+
+
 def _run_summary(run: Dict[str, Any]) -> Dict[str, Any]:
     summary = {key: run.get(key) for key in RUN_SUMMARY_FIELDS if key in run}
     summary["sourceCount"] = len(run.get("sources") or [])
@@ -121,9 +144,11 @@ def expand_for_read(content: Dict[str, Any]) -> Dict[str, Any]:
             "sources": _expand_section_sources(section, sources_by_id),
         }
         out["sections"].append(read)
+    passages = _reference_passages(content, sources_by_id)
     for ref in out.get("references") or []:
         source = sources_by_id.get(ref["sourceId"])
         ref["source"] = _display_source(source, ref["n"]) if source else None
+        ref["passages"] = passages.get(ref["n"], [])
     return out
 
 

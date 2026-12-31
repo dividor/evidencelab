@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { SourceReference } from '../../types/api';
 import { BriefReference, BriefReferenceGroup, ReferenceGrouping } from './briefTypes';
-import type { LinkTarget } from '../../utils/exportResultsToDocx';
+import type { LinkTarget, ReferenceExcerpt } from '../../utils/exportResultsToDocx';
+import { CitationExcerpt } from '../citations/CitationExcerpt';
+import { passageExcerpts, sourceCopiesById } from './referenceExcerpts';
 
 /** Where the Word export's links point. */
 export const WORD_LINK_OPTIONS: Array<{ value: LinkTarget; label: string; title: string }> = [
@@ -53,7 +55,29 @@ const GROUPING_OPTIONS = Object.keys(REFERENCE_GROUPING_LABELS) as Array<
   keyof typeof REFERENCE_GROUPING_LABELS
 >;
 
+/** The label of the checkbox that shows each citation's excerpt. */
+export const REFERENCE_EXCERPTS_LABEL = 'Include excerpt with reference';
+
 type SourceClick = (source: SourceReference) => void;
+type ExcerptsOf = (reference: BriefReference) => ReferenceExcerpt[];
+
+/** One passage's excerpt under its reference: a grey line with its label and
+ *  heading path, then the text with the spans its hover card highlights. */
+const ExcerptBlock: React.FC<{ excerpt: ReferenceExcerpt; label?: React.ReactNode }> = ({
+  excerpt,
+  label,
+}) => (
+  <div className="brief-footnote-excerpt">
+    {(label || excerpt.section) && (
+      <div className="brief-footnote-excerpt-meta">
+        {label}
+        {label && excerpt.section ? ' · ' : ''}
+        {excerpt.section}
+      </div>
+    )}
+    <CitationExcerpt text={excerpt.text} matches={excerpt.matches} />
+  </div>
+);
 
 const clickSource = (onSourceClick: SourceClick, source?: SourceReference | null) =>
   (e: React.MouseEvent) => {
@@ -61,11 +85,14 @@ const clickSource = (onSourceClick: SourceClick, source?: SourceReference | null
     if (source) onSourceClick(source);
   };
 
-// "[1] Title, p.32" — or just "[1] Title" for a document-level reference.
-const FlatRow: React.FC<{ reference: BriefReference; onSourceClick: SourceClick }> = ({
-  reference: r,
-  onSourceClick,
-}) => (
+// "[1] Title, p.32" — or just "[1] Title" for a document-level reference —
+// with its excerpts under it when they are shown. A document-level reference
+// labels each of its passages' excerpts with their page.
+const FlatRow: React.FC<{
+  reference: BriefReference;
+  onSourceClick: SourceClick;
+  excerptsOf?: ExcerptsOf;
+}> = ({ reference: r, onSourceClick, excerptsOf }) => (
   <div className="brief-footnote-row">
     <a href="#" className="brief-footnote-link" onClick={clickSource(onSourceClick, r.source)}>
       <span className="citation-doc-group">
@@ -76,6 +103,13 @@ const FlatRow: React.FC<{ reference: BriefReference; onSourceClick: SourceClick 
         {r.page ? `, p.${r.page}` : ''}
       </span>
     </a>
+    {excerptsOf?.(r).map((excerpt) => (
+      <ExcerptBlock
+        key={excerpt.sourceId}
+        excerpt={excerpt}
+        label={!r.page && excerpt.page ? `p. ${excerpt.page}` : undefined}
+      />
+    ))}
   </div>
 );
 
@@ -85,7 +119,8 @@ const GroupedRow: React.FC<{
   group: BriefReferenceGroup;
   sourceOf: (sourceId: string) => SourceReference | null | undefined;
   onSourceClick: SourceClick;
-}> = ({ group: g, sourceOf, onSourceClick }) => (
+  excerptsOfNumber?: (n: number) => ReferenceExcerpt[];
+}> = ({ group: g, sourceOf, onSourceClick, excerptsOfNumber }) => (
   <div className="brief-footnote-group">
     <span className="brief-footnote-text">{g.title}</span>
     {g.cites.map((c, i) => (
@@ -115,6 +150,35 @@ const GroupedRow: React.FC<{
         ) : null}
       </span>
     ))}
+    {excerptsOfNumber && <GroupedExcerpts group={g} excerptsOfNumber={excerptsOfNumber} />}
+  </div>
+);
+
+// Under a document's row: each of its citations' excerpts, labelled with the
+// citation's number and page as the row lists them.
+const GroupedExcerpts: React.FC<{
+  group: BriefReferenceGroup;
+  excerptsOfNumber: (n: number) => ReferenceExcerpt[];
+}> = ({ group: g, excerptsOfNumber }) => (
+  <div className="brief-footnote-group-excerpts">
+    {g.cites
+      .filter((c, i) => i === 0 || g.cites[i - 1].n !== c.n)
+      .flatMap((c) =>
+        excerptsOfNumber(c.n).map((excerpt) => (
+          <ExcerptBlock
+            key={`${c.n}-${excerpt.sourceId}`}
+            excerpt={excerpt}
+            label={
+              <>
+                <span className="citation-doc-group">
+                  <span className="ai-summary-citation">{c.n}</span>
+                </span>
+                {excerpt.page ? ` p. ${excerpt.page}` : ''}
+              </>
+            }
+          />
+        )),
+      )}
   </div>
 );
 
@@ -134,6 +198,12 @@ export const BriefReferences: React.FC<{
   /** Where the Word export's links point; the choice is shown when set. */
   wordLinkTarget?: LinkTarget;
   onWordLinkTargetChange?: (value: LinkTarget) => void;
+  /** Whether each citation's excerpt is shown under it. */
+  excerpts: boolean;
+  onExcerptsChange: (on: boolean) => void;
+  /** The brief's sections: their sources hold each passage's text and the
+   *  highlights its hover card shows. */
+  sections: Array<{ sources?: SourceReference[] }>;
 }> = ({
   references,
   groups,
@@ -143,9 +213,18 @@ export const BriefReferences: React.FC<{
   onSourceClick,
   wordLinkTarget,
   onWordLinkTargetChange,
+  excerpts,
+  onExcerptsChange,
+  sections,
 }) => {
+  const copiesById = useMemo(() => sourceCopiesById(sections), [sections]);
   if (references.length === 0) return null;
   const sourceOf = (sourceId: string) => references.find((r) => r.sourceId === sourceId)?.source;
+  const excerptsOf: ExcerptsOf = (reference) => passageExcerpts(reference.passages, copiesById);
+  const excerptsOfNumber = (n: number): ReferenceExcerpt[] => {
+    const reference = references.find((r) => r.n === n);
+    return reference ? excerptsOf(reference) : [];
+  };
   return (
     <section className="brief-footnotes">
       <div className="brief-footnotes-head">
@@ -162,6 +241,14 @@ export const BriefReferences: React.FC<{
               {REFERENCE_GROUPING_LABELS[option]}
             </label>
           ))}
+          <label className="brief-footnotes-group-toggle">
+            <input
+              type="checkbox"
+              checked={excerpts}
+              onChange={(e) => onExcerptsChange(e.target.checked)}
+            />
+            {REFERENCE_EXCERPTS_LABEL}
+          </label>
         </div>
         {wordLinkTarget && onWordLinkTargetChange && (
           <WordLinkChoice value={wordLinkTarget} onChange={onWordLinkTargetChange} />
@@ -175,10 +262,16 @@ export const BriefReferences: React.FC<{
                 group={g}
                 sourceOf={sourceOf}
                 onSourceClick={onSourceClick}
+                excerptsOfNumber={excerpts ? excerptsOfNumber : undefined}
               />
             ))
           : references.map((r) => (
-              <FlatRow key={r.n} reference={r} onSourceClick={onSourceClick} />
+              <FlatRow
+                key={r.n}
+                reference={r}
+                onSourceClick={onSourceClick}
+                excerptsOf={excerpts ? excerptsOf : undefined}
+              />
             ))}
       </div>
     </section>

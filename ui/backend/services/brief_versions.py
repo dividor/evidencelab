@@ -107,6 +107,7 @@ _SETTING_PHRASES = {
     "voiceId": "Changed the voice & tone",
     "targetWords": "Changed the length target",
     "numberHeadings": "Changed heading numbering",
+    "referenceExcerpts": "Changed whether references show their excerpts",
     "referenceGrouping": "Changed how citations are numbered",
     "outlineLog": "Drafted the outline",
 }

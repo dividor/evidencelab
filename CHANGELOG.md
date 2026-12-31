@@ -24,6 +24,11 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - A field that a document's metadata no longer has is removed from the database, from the document's search entry and from each of its passages. The old value used to stay, so a country deleted from the source still matched the search filter.
 - A document whose file changes is parsed again. The scan deleted its passages and set it back to `downloaded`, then saved its old status (such as `indexed`) over that. The document was never parsed again and dropped out of search.
 
+### Brief
+
+- A new checkbox above a brief's References list, **Include excerpt with reference**, shows under each reference the passage it cites, with the same highlights as the citation's hover card. When one number stands for a whole document, each passage cited from that document is shown with its page. The setting is saved with the brief, and the Word export follows it: each reference is followed by its passage in a shaded box, with the highlighted parts shaded. The API now lists, for each reference, every passage its number covers (`references[].passages`).
+- The Brief guide no longer says the Word export has a **Reference Excerpts** section with embedded tables and figures. The Brief's export has had a compact References list instead for some time.
+
 ### Upgrade Notes
 
 - **Sites that set `TRANSLATION_LLM_MODEL`:** it is no longer read. Move the model to `config.json` as `"application": {"translation": {"model": "<supported_llms key>"}}` and remove the variable. While it is still set, translation requests answer 501 with a message saying so.

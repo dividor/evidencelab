@@ -1089,6 +1089,7 @@
 }
 .brief-footnote-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   font-size: 13.5px;
   line-height: 1.5;
@@ -1116,6 +1117,49 @@
 .brief-footnote-section {
   color: var(--brand-text-tertiary);
   font-style: italic;
+}
+
+/* "Include excerpt with reference": each citation's excerpt on its own line
+   under the reference, indented to the title, tinted where its hover card
+   highlights. */
+.brief-footnote-excerpt {
+  flex-basis: 100%;
+  margin: 0 0 4px 28px;
+  padding: 8px 12px;
+  background: var(--gray-50);
+  border: 1px solid var(--gray-100);
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--gray-700);
+  overflow-wrap: anywhere;
+}
+.brief-footnote-excerpt-meta {
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--brand-text-secondary);
+}
+.brief-footnote-excerpt .formatted-text-block {
+  white-space: pre-wrap;
+}
+.brief-footnote-excerpt mark,
+.brief-footnote-excerpt .search-highlight {
+  background: rgba(91, 143, 168, 0.22);
+  color: inherit;
+  font-weight: inherit;
+  padding: 0 1px;
+}
+/* Grouped view: the document's excerpts under its row, each labelled with its
+   number and page. */
+.brief-footnote-group-excerpts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.brief-footnote-group-excerpts .brief-footnote-excerpt {
+  margin: 0;
 }
 
 /* ---------- history modal ---------- */

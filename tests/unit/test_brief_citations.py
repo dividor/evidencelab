@@ -51,6 +51,32 @@ def references(brief):
 
 
 # ---------------------------------------------------------------------------
+# The "Include excerpt with reference" setting
+# ---------------------------------------------------------------------------
+
+
+class TestReferenceExcerptsSetting:
+    def test_save_when_on_then_stored(self):
+        brief = bc.apply_structure(empty_brief("a"), {"referenceExcerpts": True})
+        assert brief["referenceExcerpts"] is True
+        assert bc.expand_for_read(brief)["referenceExcerpts"] is True
+
+    def test_save_when_turned_off_then_removed(self):
+        brief = bc.apply_structure(empty_brief("a"), {"referenceExcerpts": True})
+        bc.apply_structure(brief, {"referenceExcerpts": False})
+        assert "referenceExcerpts" not in brief
+
+    def test_save_when_left_out_then_kept(self):
+        brief = bc.apply_structure(empty_brief("a"), {"referenceExcerpts": True})
+        bc.apply_structure(brief, {"title": "Renamed"})
+        assert brief["referenceExcerpts"] is True
+
+    def test_save_when_not_true_or_false_then_refused(self):
+        with pytest.raises(bc.BriefCitationError):
+            bc.apply_structure(empty_brief("a"), {"referenceExcerpts": "yes"})
+
+
+# ---------------------------------------------------------------------------
 # Originals
 # ---------------------------------------------------------------------------
 
@@ -284,6 +310,32 @@ class TestGrouping:
         assert row == {"index": 1, "sourceId": "s1", "variantIds": ["s2"]}
         expanded = bc.expand_for_read(brief)["sections"][0]["renumbered"]["sources"][0]
         assert [v["chunkId"] for v in expanded["variants"]] == ["c2"]
+
+    def test_read_when_per_passage_then_each_reference_has_its_one_passage(self):
+        read = bc.expand_for_read(self._two_pages())
+        assert [(r["n"], r["passages"]) for r in read["references"]] == [
+            (1, [{"sourceId": "s1", "page": 32}]),
+            (2, [{"sourceId": "s2", "page": 56}]),
+            (3, [{"sourceId": "s3", "page": 4}]),
+        ]
+
+    def test_read_when_per_document_single_then_reference_lists_every_passage(self):
+        brief = self._two_pages()
+        bc.set_grouping(brief, "document-single")
+        read = bc.expand_for_read(brief)
+        assert [(r["n"], r["passages"]) for r in read["references"]] == [
+            (1, [{"sourceId": "s1", "page": 32}, {"sourceId": "s2", "page": 56}]),
+            (2, [{"sourceId": "s3", "page": 4}]),
+        ]
+
+    def test_read_when_section_removed_then_its_passages_are_left_out(self):
+        brief = self._two_pages()
+        bc.set_grouping(brief, "document-single")
+        bc.apply_structure(brief, {"sections": [{"id": "b", "title": "B"}]})
+        read = bc.expand_for_read(brief)
+        assert [(r["n"], r["passages"]) for r in read["references"]] == [
+            (1, [{"sourceId": "s2", "page": 56}]),
+        ]
 
     def test_grouping_change_rewrites_stored_renumbered_version(self):
         brief = self._two_pages()
