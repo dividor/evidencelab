@@ -30,7 +30,7 @@ docling-core==2.109.0
 # newer version still does.
 docling-hierarchical-pdf==0.1.2
 docling-ibm-models==4.0.6
-docling-parse==7.28.0
+docling-parse==7.29.1
 # Reads Word files for Docling, and pipeline/processors/parsing/word_footnotes.py
 # reads their footnotes with it. Nothing else declares it.
 python-docx==1.2.0
