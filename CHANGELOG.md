@@ -6,42 +6,55 @@ All notable changes to Evidence Lab will be documented in this file.
 
 Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
 
-### Security
+## [1.7.2] - 2026-12-30
 
-- transformers moves from 5.24.1 to 5.27.1, which fixes a high-severity advisory (GHSA-p9cj-vqc4-6qf6). Before 5.25.0, transformers' `serve` command let anyone who could reach it load any model. Evidence Lab never runs that command, but the security scan fails on the old version. transformers 5.25.0 and later need huggingface-hub 2.x, so fastembed moves from 0.9.1 to 0.10.0, its first release that allows it. Search is unchanged: BM25 and the dense models give exactly the same embeddings with fastembed 0.10.0, so documents don't need to be indexed again.
-- The Python dependency check (pip-audit) fails only on high and critical advisories, like npm audit, the image scans and CodeQL. It used to fail on every advisory. From 22 December 2026 a moderate one in Pillow, which has no fixed version yet, failed every pull request and every daily scan. Moderate and low advisories are still listed in the job's log and in GitHub's Dependabot alerts. An advisory whose rating can't be found still fails the check, because it could be critical. `scripts/ci/pip_audit_gate.py` runs pip-audit and looks up each advisory's rating in the OSV database.
-
-### Translation
-
-- Administrators can choose which AI model translates, when the site translates with an AI model (`TRANSLATION_PROVIDER=llm`). `config.json` names it as `application.translation.model`. Without it, the default model combo's summary model translates. A group can choose another model on Group Settings > **LLMs**, in the new **Translation** list. The model is chosen once per request, so translating a long document still reads the group's choice only once.
-- An AI translation is recorded in the usage log against the reader who asked for it. Before, it was recorded with no reader.
-- On a phone, the model lists on Group Settings > **LLMs** fit inside their panel. They were at least 18rem wide and spilled past its right edge.
-- A translated search result shows its footnote markers as small raised numbers, as the original passage does. The translation showed them as raw text, such as `[^110]`.
-
-### Pipeline
-
-- A document whose metadata changes keeps its processed results when the pipeline scans it again. The scan used to replace the whole database row, so the document lost its tags, its record of the parse, summarize, tag and index stages, and the fields stored with them, such as the table of contents and page count. The scan now replaces only the fields it brings. This doesn't restore what an earlier scan already removed.
-- A field that a document's metadata no longer has is removed from the database, from the document's search entry and from each of its passages. The old value used to stay, so a country deleted from the source still matched the search filter.
-- A document whose file changes is parsed again. The scan deleted its passages and set it back to `downloaded`, then saved its old status (such as `indexed`) over that. The document was never parsed again and dropped out of search.
+Evidence Lab 1.7.2 lets administrators choose which AI model translates, for the whole site in `config.json` and for each group in Group Settings. A brief can now show, under each reference, the passage it cites, with the same highlights as the citation's hover card, on screen and in the Word export. When the pipeline scans a document again, the document keeps its tags and other processed results, and a document whose file changed is parsed again instead of dropping out of search. The release also fixes a high-severity advisory in transformers. Read the Upgrade Notes before upgrading a site that translates with an AI model.
 
 ### Brief
 
-- A new checkbox above a brief's References list, **Include excerpt with reference**, shows under each reference the passage it cites, with the same highlights as the citation's hover card. When one number stands for a whole document, each passage cited from that document is shown with its page. The setting is saved with the brief, and the Word export follows it: each reference is followed by its passage in a shaded box, with the highlighted parts shaded. The API now lists, for each reference, every passage its number covers (`references[].passages`).
-- The Brief guide no longer says the Word export has a **Reference Excerpts** section with embedded tables and figures. The Brief's export has had a compact References list instead for some time.
+- A new checkbox above a brief's References list, **Include excerpt with reference**, shows under each reference the passage it cites, with the same highlights as the citation's hover card. When one number stands for a whole document, each passage cited from that document is shown with its page. The setting is saved with the brief, and the Word export follows it: each reference is followed by its passage in a shaded box, with the highlighted parts shaded. The API now lists, for each reference, every passage its number covers (`references[].passages`) (#922).
+- The Brief guide no longer says the Word export has a **Reference Excerpts** section with embedded tables and figures. The Brief's export has had a compact References list instead for some time (#922).
 
-### Upgrade Notes
+### Translation
 
-- **Sites that set `TRANSLATION_LLM_MODEL`:** it is no longer read. Move the model to `config.json` as `"application": {"translation": {"model": "<supported_llms key>"}}` and remove the variable. While it is still set, translation requests answer 501 with a message saying so.
-- **Sites with `TRANSLATION_PROVIDER=llm` that named no model:** translation used the site's default model (`LLM_MODEL`, or the model in `config.json`'s `application` section). It now uses the default model combo's summary model, unless `application.translation.model` names another.
+- Administrators can choose which AI model translates, when the site translates with an AI model (`TRANSLATION_PROVIDER=llm`). `config.json` names it as `application.translation.model`. Without it, the default model combo's summary model translates. A group can choose another model on Group Settings > **LLMs**, in the new **Translation** list. The model is chosen once per request, so translating a long document still reads the group's choice only once (#919).
+- An AI translation is recorded in the usage log against the reader who asked for it. Before, it was recorded with no reader (#919).
+- On a phone, the model lists on Group Settings > **LLMs** fit inside their panel. They were at least 18rem wide and spilled past its right edge (#919).
+- A translated search result shows its footnote markers as small raised numbers, as the original passage does. The translation showed them as raw text, such as `[^110]` (#921).
 
-### Dependencies
+### Pipeline
 
-- The document parser, Docling, moves from 2.158.0 to 2.159.1, with its layout and table models (docling-ibm-models) from 4.0.5 to 4.0.6. Docling 2.159.1 needs the newer models, so Dependabot's update to Docling alone could not install. Docling's own fixes in these releases are for table cell positions, nested section headings and formats Evidence Lab doesn't ingest, such as LaTeX and MediaWiki.
+- A document whose metadata changes keeps its processed results when the pipeline scans it again. The scan used to replace the whole database row, so the document lost its tags, its record of the parse, summarize, tag and index stages, and the fields stored with them, such as the table of contents and page count. The scan now replaces only the fields it brings. This doesn't restore what an earlier scan already removed (#923).
+- A field that a document's metadata no longer has is removed from the database, from the document's search entry and from each of its passages. The old value used to stay, so a country deleted from the source still matched the search filter (#923).
+- A document whose file changes is parsed again. The scan deleted its passages and set it back to `downloaded`, then saved its old status (such as `indexed`) over that. The document was never parsed again and dropped out of search (#923).
+
+### Security
+
+- transformers moves from 5.24.1 to 5.27.1, which fixes a high-severity advisory (GHSA-p9cj-vqc4-6qf6). Before 5.25.0, transformers' `serve` command let anyone who could reach it load any model. Evidence Lab never runs that command, but the security scan fails on the old version. transformers 5.25.0 and later need huggingface-hub 2.x, so fastembed moves from 0.9.1 to 0.10.0, its first release that allows it. Search is unchanged: BM25 and the dense models give exactly the same embeddings with fastembed 0.10.0, so documents don't need to be indexed again (#917).
+- The Python dependency check (pip-audit) fails only on high and critical advisories, like npm audit, the image scans and CodeQL. It used to fail on every advisory. From 22 December 2026 a moderate one in Pillow, which has no fixed version yet, failed every pull request and every daily scan. Moderate and low advisories are still listed in the job's log and in GitHub's Dependabot alerts. An advisory whose rating can't be found still fails the check, because it could be critical. `scripts/ci/pip_audit_gate.py` runs pip-audit and looks up each advisory's rating in the OSV database (#917).
+- Dependabot updates a package pinned in both `requirements.txt` and `ui/backend/requirements.txt` in one pull request that changes both files, and moves CodeQL's init and analyze actions together. Its pull requests for these used to fail CI every time and were never merged. uvicorn moves to 0.56.0, slowapi to 0.1.10 and CodeQL to 4.39.6. SQLAlchemy stays on 2.0, because fastapi-users-db-sqlalchemy 7.0.0 requires a version below 2.1 (#882).
+- Dependabot's updates to the embedding server's packages can pass CI. Dependabot regenerates `docker/embedding/requirements.txt` with pip-compile, which pins PyTorch as `torch==X+cpu`; pip-audit can't look that version up on PyPI, so every such pull request failed. The list now keeps the `+cpu` version, and CI audits it as the same release without `+cpu`. torch moves to 2.16.0, transformers to 5.27.0, FastAPI to 0.166.0 and uvicorn to 0.56.0 in the embedding server (#883).
 
 ### Tests
 
-- Two Feedback dialog tests no longer fail now and then in CI. They checked that the dialog had focus as soon as it appeared. The dialog takes focus a moment later, so the tests now wait for it.
-- A Fact Checker test no longer fails now and then in CI. It answered the page's first request for the check's progress before the page had sent it. The test now waits for that request.
+- Two Feedback dialog tests no longer fail now and then in CI. They checked that the dialog had focus as soon as it appeared. The dialog takes focus a moment later, so the tests now wait for it (#916).
+- A Fact Checker test no longer fails now and then in CI. It answered the page's first request for the check's progress before the page had sent it. The test now waits for that request (#918).
+
+### Dependencies
+
+- The document parser, Docling, moves from 2.158.0 to 2.159.1, with its layout and table models (docling-ibm-models) from 4.0.5 to 4.0.6. Docling 2.159.1 needs the newer models, so Dependabot's update to Docling alone could not install. Docling's own fixes in these releases are for table cell positions, nested section headings and formats Evidence Lab doesn't ingest, such as LaTeX and MediaWiki (#917).
+- Dependabot updates. Embedding server: FastAPI 0.168.4, uvicorn 0.58.0, transformers 5.27.1 and huggingface-hub 2.8.0 (#909, #913, #912, #890). Web app: the Node and nginx base images, @types/node 26.6.12, @types/react 19.3.4, typescript-eslint 8.77.0, ESLint 10.17.0, jsdom 31.3.0 and Vite 8.4.5 (#897, #898, #888, #903, #901, #905, #904, #906). Python packages: qdrant-client 1.20.0 or later, boto3 1.44.23, langchain-huggingface 1.3.0, types-requests, openpyxl, selenium, webdriver-manager, soupsieve and docling (#845, #851, #849, #846, #886, #887, #889, #908, #894). MCP server's heatmap app: @modelcontextprotocol/ext-apps 2.2.0 and @fontsource/poppins 5.3.1 (#907, #877). Notebooks: openai 3.74.1 (#911). Workflows: the CodeQL actions and claude-code-action 1.0.298 (#900, #868, #902). The Node image that builds the heatmap app inside the API image (#899).
+
+### Upgrade Notes
+
+**Breaking changes: check these before you upgrade.**
+
+- **Sites that set `TRANSLATION_LLM_MODEL`:** it is no longer read. Move the model to `config.json` as `"application": {"translation": {"model": "<supported_llms key>"}}` and remove the variable. While it is still set, translation requests answer 501 with a message saying so (#919).
+- **Sites with `TRANSLATION_PROVIDER=llm` that named no model:** translation used the site's default model (`LLM_MODEL`, or the model in `config.json`'s `application` section). It now uses the default model combo's summary model, unless `application.translation.model` names another (#919).
+
+**Migrations, settings and dependencies**
+
+- New optional `config.json` key `application.translation.model`, and a **Translation** model per group in Group Settings > LLMs (#919). A brief's **Include excerpt with reference** setting is saved with the brief (#922). There are no new database migrations.
 
 ## [1.7.1] - 2026-12-17
 
@@ -52,8 +65,6 @@ Evidence Lab 1.7.1 makes AWS deployments tell their administrators when somethin
 - CodeQL, GitHub's code analysis, checks the Python code, the JavaScript and TypeScript code and the GitHub workflows on every pull request, every release and every day. A high or critical finding fails the build (#842).
 - Reading footnote numbers during document processing no longer slows down sharply on text that starts with many `[^`. A crafted document could stall a pipeline worker for minutes (#842).
 - zizmor checks the GitHub workflows on every pull request, release and daily scan, and any finding fails the build. To pass it, no checkout keeps the GitHub token, nothing is cached between runs, every permission is documented, and only jobs in the `ENV1` environment read secrets. Dependabot waits 7 days after a release before it proposes a version update; security updates are not delayed (#842).
-- Dependabot updates a package pinned in both `requirements.txt` and `ui/backend/requirements.txt` in one pull request that changes both files, and moves CodeQL's init and analyze actions together. Its pull requests for these used to fail CI every time and were never merged. uvicorn moves to 0.56.0, slowapi to 0.1.10 and CodeQL to 4.39.6. SQLAlchemy stays on 2.0, because fastapi-users-db-sqlalchemy 7.0.0 requires a version below 2.1.
-- Dependabot's updates to the embedding server's packages can pass CI. Dependabot regenerates `docker/embedding/requirements.txt` with pip-compile, which pins PyTorch as `torch==X+cpu`; pip-audit can't look that version up on PyPI, so every such pull request failed. The list now keeps the `+cpu` version, and CI audits it as the same release without `+cpu`. torch moves to 2.16.0, transformers to 5.27.0, FastAPI to 0.166.0 and uvicorn to 0.56.0 in the embedding server.
 - The Caddy and Mailpit images no longer carry the high advisories published on 17 December 2026 in Go 1.27.4, golang.org/x/net v0.63.0 and klauspost/compress v1.20.1. Caddy is rebuilt with Go 1.27.5, x/net v0.64.0 and compress v1.20.2, and Mailpit moves to v1.35.1, which is built with the fixed versions.
 - The high and critical CodeQL findings in the code are fixed, and no query was switched off. Three findings are accepted instead, each with its reason: the lines that check a key made in Admin > API Keys against its SHA-256 fingerprint. A slow hash would stop every key already issued from working, and these keys are random enough for a fast one. Any other high finding still fails the build, and so does an accepted one whose line changes. Checking a brief's reference lines no longer slows down sharply on unusually long lines. Files are served from the data folder by a check that CodeQL can follow (#884).
 - The logs keep less about the people who use Evidence Lab. With no mail server set, the API no longer writes the content of sign-up and password-reset emails to its log, because the link in them gives access to the account: it names only the address and subject. The MCP server logs whether a caller used an API key or a sign-in, not their details. An A2A request for another caller's task is written to the audit log instead of the server log. The global key (`API_SECRET_KEY`) is recorded in the audit log by name only, with no fingerprint of its value. `run_demo.py` no longer prints the last characters of a key you type. When the API refuses a file request, it logs the requested path with its line breaks escaped, so the path can't add a fake entry to the log (#884).
