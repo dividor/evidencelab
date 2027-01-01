@@ -108,16 +108,17 @@ locals {
   # The secret settings, by setting name. Each becomes a Container Apps
   # secret named after its setting in lower case with hyphens (Container
   # Apps does not allow capitals or underscores), which fills the setting.
+  #
+  # These values come from you or from Azure, so they are also in Terraform's
+  # state. The generated passwords are not: see generated_secrets in
+  # security.tf.
   secret_settings = merge(var.provider_secrets, local.microsoft_sign_in_secret, {
-    API_SECRET_KEY        = random_password.api_secret_key.result
-    AUTH_SECRET_KEY       = random_password.auth_secret_key.result
-    KEY_ENCRYPTION_KEY    = replace(replace(random_bytes.key_encryption_key.base64, "+", "-"), "/", "_")
-    QDRANT_API_KEY        = local.qdrant_key
-    POSTGRES_PASSWORD     = random_password.postgres.result
     RATELIMIT_STORAGE_URL = "rediss://:${azurerm_managed_redis.main.default_database[0].primary_access_key}@${azurerm_managed_redis.main.hostname}:${azurerm_managed_redis.main.default_database[0].port}/0"
     AZURE_FOUNDRY_KEY     = azurerm_cognitive_account.models.primary_access_key
-  })
-  app_secret_settings = { for k in nonsensitive(keys(local.secret_settings)) : k => lower(replace(k, "_", "-")) }
+  }, local.qdrant_on_vm ? {} : { QDRANT_API_KEY = var.qdrant_api_key })
+  app_secret_settings = {
+    for k in setunion(nonsensitive(keys(local.secret_settings)), local.generated_secret_names) : k => lower(replace(k, "_", "-"))
+  }
 
   # The api and mcp apps differ only in command, port, size and settings.
   backend_apps = {

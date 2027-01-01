@@ -6,6 +6,14 @@ All notable changes to Evidence Lab will be documented in this file.
 
 Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
 
+### Upgrade Notes
+
+- **Azure deployments:** use Terraform 1.11 or later. Before the next deploy, move Terraform's state into private storage: run `deploy/azure/scripts/create-state-storage.sh` and follow what it prints. Then run `deploy/azure/scripts/deploy.sh`, not `terraform apply`, so that the existing passwords are kept. If `terraform.tfvars` sets `provider_secrets` or `qdrant_api_key`, take them out and set `TF_VAR_provider_secrets` or `TF_VAR_qdrant_api_key` instead. The `api_secret_key` Terraform output is gone: read `api-secret-key` from Key Vault.
+
+### Security
+
+- The Azure template no longer leaves passwords in plain files. The passwords Terraform generates are only in Key Vault, and no longer in Terraform's state. The state still holds keys that Azure makes, so `deploy.sh` now refuses to keep it on your computer, and a new script, `create-state-storage.sh`, makes private Azure storage for it. `deploy.sh` also refuses keys written in `terraform.tfvars`. `generated_secrets_version` replaces every generated password, and restarts Qdrant so that it uses its new one.
+
 ### Dependencies
 
 - Removed pdfplumber, and pdfminer.six with it. Nothing in Evidence Lab used it: Docling reads the PDFs. Its newer releases need pypdfium2 5 and Evidence Lab keeps pypdfium2 4.30.0, so every Dependabot update to it failed to install (#893). No other package version changed (#938).

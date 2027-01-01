@@ -7,7 +7,8 @@
 # Run after the first `terraform apply` in deploy/azure. The build fixes the
 # sign-in mode and the data sources from config.json into the page, so it
 # uses the same config.json and sign-in mode as the deployment, read from the
-# Terraform outputs. With anonymous_access, the page also carries the API key,
+# Terraform outputs. With anonymous_access, the page also carries the API key
+# (read from Key Vault),
 # so visitors can use the site without signing in, and anyone can read that
 # key from the page.
 #
@@ -47,7 +48,8 @@ fi
 
 api_key=""
 if [ "$anonymous_access" = true ]; then
-    api_key="$(output api_secret_key)"
+    api_key="$(az keyvault secret show --subscription "$subscription" --vault-name "$(output key_vault)" \
+        --name api-secret-key --query value --output tsv)"
 fi
 
 # The key goes to the build as a secret, not a build argument, and the page is

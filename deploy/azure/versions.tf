@@ -1,5 +1,7 @@
 terraform {
-  required_version = ">= 1.9"
+  # 1.11 added write-only arguments, which keep the generated passwords out of
+  # the state (security.tf).
+  required_version = ">= 1.11"
 
   required_providers {
     azuread = {

@@ -1,10 +1,5 @@
-# Postgres, Redis, the file share, Qdrant, the generated keys, the web app
-# image registry and the Azure AI Foundry models.
-
-resource "random_password" "postgres" {
-  length  = 40
-  special = false
-}
+# Postgres, Redis, the file share, Qdrant, the web app image registry and the
+# Azure AI Foundry models.
 
 resource "azurerm_postgresql_flexible_server" "main" {
   name                          = local.unique_name
@@ -18,8 +13,13 @@ resource "azurerm_postgresql_flexible_server" "main" {
   private_dns_zone_id           = azurerm_private_dns_zone.this["postgres"].id
   public_network_access_enabled = false
   administrator_login           = "evidencelab"
-  administrator_password        = random_password.postgres.result
   tags                          = local.tags
+
+  # Sent to Azure and never written to the state. Read back from Key Vault, so
+  # the server always gets the password the apps read, even when an earlier
+  # apply stopped between the two.
+  administrator_password_wo         = ephemeral.azurerm_key_vault_secret.postgres_password.value
+  administrator_password_wo_version = var.generated_secrets_version
 
   # Azure chooses the zones, from those with capacity for the size.
   dynamic "high_availability" {
@@ -151,13 +151,7 @@ resource "azurerm_storage_share" "data" {
 locals {
   qdrant_on_vm = var.qdrant_url == ""
   qdrant_url   = local.qdrant_on_vm ? "http://${azurerm_network_interface.qdrant[0].private_ip_address}:6333" : var.qdrant_url
-  qdrant_key   = local.qdrant_on_vm ? random_password.qdrant_api_key.result : var.qdrant_api_key
   qdrant_image = coalesce(var.qdrant_image, "${var.evidencelab_image}-qdrant:${local.images_tag}")
-}
-
-resource "random_password" "qdrant_api_key" {
-  length  = 40
-  special = false
 }
 
 # Azure requires a sign-in key for a Linux virtual machine. Nothing uses it:
@@ -234,8 +228,10 @@ resource "azurerm_linux_virtual_machine" "qdrant" {
 }
 
 # Installs Docker and a service that starts Qdrant at every boot, reading its
-# key from Key Vault (qdrant-start.sh.tftpl). Runs again when the script or
-# qdrant_image changes, restarting Qdrant with its index kept on the disk.
+# key from Key Vault (qdrant-start.sh.tftpl). Runs again when the script,
+# qdrant_image or generated_secrets_version changes, restarting Qdrant with its
+# index kept on the disk. Without the version, a new key would reach Key Vault
+# and the apps while Qdrant still asked for the old one.
 resource "azurerm_virtual_machine_run_command" "qdrant" {
   count              = local.qdrant_on_vm ? 1 : 0
   name               = "start-qdrant"
@@ -245,29 +241,13 @@ resource "azurerm_virtual_machine_run_command" "qdrant" {
 
   source {
     script = templatefile("${path.module}/qdrant-start.sh.tftpl", {
-      image      = local.qdrant_image
-      secret_url = "${azurerm_key_vault.main.vault_uri}secrets/${azurerm_key_vault_secret.this["QDRANT_API_KEY"].name}"
+      image       = local.qdrant_image
+      key_version = var.generated_secrets_version
+      secret_url  = "${azurerm_key_vault.main.vault_uri}secrets/${azurerm_key_vault_secret.this["QDRANT_API_KEY"].name}"
     })
   }
 
   depends_on = [azurerm_role_assignment.qdrant_key_reader, time_sleep.key_vault_roles]
-}
-
-# The keys the api signs and encrypts with. They live in Terraform's state
-# and in the apps' secrets.
-resource "random_password" "api_secret_key" {
-  length  = 48
-  special = false
-}
-
-resource "random_password" "auth_secret_key" {
-  length  = 64
-  special = false
-}
-
-# A Fernet key: 32 random bytes in URL-safe base64.
-resource "random_bytes" "key_encryption_key" {
-  length = 32
 }
 
 # The web app image, built and pushed for each deployment by

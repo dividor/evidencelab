@@ -91,6 +91,12 @@ elif name == "aws" and args[:2] == ["secretsmanager", "get-secret-value"]:
     print(json.dumps({"API_SECRET_KEY": scenario["key"]}))
 elif name == "aws" and args[:2] == ["ecr", "get-login-password"]:
     print("registry-password")
+elif name == "az" and args[:3] == ["keyvault", "secret", "show"]:
+    vault = args[args.index("--vault-name") + 1]
+    secret = args[args.index("--name") + 1]
+    if (vault, secret) != ("vault", "api-secret-key"):
+        sys.exit(3)
+    print(scenario["key"])
 elif name == "gcloud":
     print("access-token")
 elif name == "docker" and "--password-stdin" in args:
@@ -121,12 +127,15 @@ CLOUDS = {
             "subscription_id": "sub",
             "registry": "registry",
             "registry_login_server": "registry.azurecr.io",
+            "key_vault": "vault",
         },
     },
     "gcp": {
         "tools": ["terraform", "gcloud", "docker"],
         "args": ["v1"],
         "outputs": {"registry": "europe-docker.pkg.dev/project/evidencelab"},
+        # Only Google Cloud's script reads the key from a Terraform output.
+        "key_output": "api_secret_key",
     },
 }
 
@@ -143,8 +152,9 @@ def run_build(tmp_path, cloud, key):
         **COMMON_OUTPUTS,
         **setup["outputs"],
         "anonymous_access": "true" if key else "false",
-        "api_secret_key": key,
     }
+    if "key_output" in setup:
+        outputs[setup["key_output"]] = key
     scenario = tmp_path / "scenario.json"
     scenario.write_text(json.dumps({"outputs": outputs, "key": key}))
     calls = tmp_path / "calls.log"

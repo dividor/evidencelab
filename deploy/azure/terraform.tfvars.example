@@ -1,4 +1,6 @@
-# Copy to terraform.tfvars and fill in. terraform.tfvars is not committed.
+# Copy to terraform.tfvars and fill in. terraform.tfvars is not committed, but
+# it is a plain file: keep passwords and keys out of it. Keys you supply go in
+# the TF_VAR_provider_secrets and TF_VAR_qdrant_api_key environment variables.
 
 # Your subscription's ID: az account show --query id -o tsv
 subscription_id = "00000000-0000-0000-0000-000000000000"
