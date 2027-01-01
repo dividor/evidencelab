@@ -7,6 +7,9 @@
 # and goes to Docker through a file only root can read. It is fetched before
 # the running container is touched: if that fails, the old container keeps
 # running and this script stops with an error. Nothing here prints the key.
+#
+# Key version: ${key_version}. Raising generated_secrets_version changes this line,
+# so Terraform runs the script again and Qdrant restarts with its new key.
 set -euo pipefail
 
 script=/usr/local/sbin/qdrant-start.sh

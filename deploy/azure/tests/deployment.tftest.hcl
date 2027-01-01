@@ -437,6 +437,10 @@ run "raising_the_version_replaces_every_generated_password" {
     condition     = alltrue([for name in local.generated_secret_names : azurerm_key_vault_secret.this[name].value_wo_version == 2]) && azurerm_postgresql_flexible_server.main.administrator_password_wo_version == 2
     error_message = "Key Vault and Postgres should both take the new passwords."
   }
+  assert {
+    condition     = strcontains(one(azurerm_virtual_machine_run_command.qdrant[0].source).script, "# Key version: 2.")
+    error_message = "A new version should change the Qdrant machine's script, so that it runs again and Qdrant takes its new key."
+  }
 }
 
 run "a_generated_secrets_version_that_is_not_a_whole_number_is_refused" {
