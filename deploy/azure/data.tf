@@ -228,8 +228,10 @@ resource "azurerm_linux_virtual_machine" "qdrant" {
 }
 
 # Installs Docker and a service that starts Qdrant at every boot, reading its
-# key from Key Vault (qdrant-start.sh.tftpl). Runs again when the script or
-# qdrant_image changes, restarting Qdrant with its index kept on the disk.
+# key from Key Vault (qdrant-start.sh.tftpl). Runs again when the script,
+# qdrant_image or generated_secrets_version changes, restarting Qdrant with its
+# index kept on the disk. Without the version, a new key would reach Key Vault
+# and the apps while Qdrant still asked for the old one.
 resource "azurerm_virtual_machine_run_command" "qdrant" {
   count              = local.qdrant_on_vm ? 1 : 0
   name               = "start-qdrant"
@@ -239,8 +241,9 @@ resource "azurerm_virtual_machine_run_command" "qdrant" {
 
   source {
     script = templatefile("${path.module}/qdrant-start.sh.tftpl", {
-      image      = local.qdrant_image
-      secret_url = "${azurerm_key_vault.main.vault_uri}secrets/${azurerm_key_vault_secret.this["QDRANT_API_KEY"].name}"
+      image       = local.qdrant_image
+      key_version = var.generated_secrets_version
+      secret_url  = "${azurerm_key_vault.main.vault_uri}secrets/${azurerm_key_vault_secret.this["QDRANT_API_KEY"].name}"
     })
   }
 

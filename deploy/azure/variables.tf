@@ -279,7 +279,7 @@ variable "provider_secrets" {
 }
 
 variable "generated_secrets_version" {
-  description = "Raise this by 1 to replace every password Terraform generates: the API key, the key that signs sign-ins (everyone is signed out), and the Postgres and Qdrant passwords. The apps can take up to 30 minutes to pick up the new values from Key Vault."
+  description = "Raise this by 1 to replace every password Terraform generates: the API key, the key that signs sign-ins (everyone is signed out), and the Postgres and Qdrant passwords. The deploy restarts Qdrant with its new password. The apps can take up to 30 minutes to pick up the new values from Key Vault."
   type        = number
   default     = 1
 
