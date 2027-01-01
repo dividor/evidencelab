@@ -6,6 +6,10 @@ All notable changes to Evidence Lab will be documented in this file.
 
 Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
 
+### Dependencies
+
+- Removed pdfplumber, and pdfminer.six with it. Nothing in Evidence Lab used it: Docling reads the PDFs. Its newer releases need pypdfium2 5 and Evidence Lab keeps pypdfium2 4.30.0, so every Dependabot update to it failed to install (#893). No other package version changed (#938).
+
 ## [1.7.2] - 2026-12-30
 
 Evidence Lab 1.7.2 lets administrators choose which AI model translates, for the whole site in `config.json` and for each group in Group Settings. A brief can now show, under each reference, the passage it cites, with the same highlights as the citation's hover card, on screen and in the Word export. When the pipeline scans a document again, the document keeps its tags and other processed results, and a document whose file changed is parsed again instead of dropping out of search. The release also fixes a high-severity advisory in transformers. Read the Upgrade Notes before upgrading a site that translates with an AI model.
