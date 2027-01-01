@@ -16,6 +16,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Dependencies
 
+- TypeScript 7.1.2 checks the web app's types, in the production build and in CI. The lint tools don't run on TypeScript 7 yet, so they keep using TypeScript 6 through Microsoft's `@typescript/typescript6` package, installed beside it. The pages people load don't change (#926).
 - Removed pdfplumber, and pdfminer.six with it. Nothing in Evidence Lab used it: Docling reads the PDFs. Its newer releases need pypdfium2 5 and Evidence Lab keeps pypdfium2 4.30.0, so every Dependabot update to it failed to install (#893). No other package version changed (#938).
 
 ## [1.7.2] - 2026-12-30

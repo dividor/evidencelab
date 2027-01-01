@@ -462,7 +462,7 @@ quick checks, in about ten minutes. Each one blocks the merge when it fails:
 - **container-scan**: Trivy on the production web image, always. Trivy on the API image only when the pull request changes what goes into it (the Dockerfile, the requirements files, the Heatmapper app's packages or `ci.yml`), because building and scanning it takes about 13 minutes.
 - **service-images** (caddy, embedding, mailpit, postgres, qdrant, redis): Hadolint on each service image's Dockerfile, always. Each image is built and scanned with Trivy only when the pull request changes its folder in `docker/` or `ci.yml`.
 - **tests**: the Python unit tests (`pytest tests/unit/`).
-- **ui-tests**: the React unit tests (Vitest), lint and the production build.
+- **ui-tests**: the React unit tests (Vitest), lint and the production build. TypeScript 7 does the type check in the build (`tsc`, from the package named `@typescript/native`). The lint tools still need TypeScript 6, so the package named `typescript` is Microsoft's `@typescript/typescript6`, whose command is `tsc6`. Keep both until typescript-eslint and eslint-plugin-sonarjs accept TypeScript 7.
 - **terraform** (aws, azure, gcp), **docs-check** and the image builds from Publish images: **build (amd64)** and **build (arm64)** for the Python image, and **build embedding** and **build qdrant** for both platforms.
 
 **A merge to `main`** runs the same checks again, except container-scan and
