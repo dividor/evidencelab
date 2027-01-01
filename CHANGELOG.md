@@ -14,6 +14,10 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 - The Azure template no longer leaves passwords in plain files. The passwords Terraform generates are only in Key Vault, and no longer in Terraform's state. The state still holds keys that Azure makes, so `deploy.sh` now refuses to keep it on your computer, and a new script, `create-state-storage.sh`, makes private Azure storage for it. `deploy.sh` also refuses keys written in `terraform.tfvars`. `generated_secrets_version` replaces every generated password.
 
+### Dependencies
+
+- Removed pdfplumber, and pdfminer.six with it. Nothing in Evidence Lab used it: Docling reads the PDFs. Its newer releases need pypdfium2 5 and Evidence Lab keeps pypdfium2 4.30.0, so every Dependabot update to it failed to install (#893). No other package version changed (#938).
+
 ## [1.7.2] - 2026-12-30
 
 Evidence Lab 1.7.2 lets administrators choose which AI model translates, for the whole site in `config.json` and for each group in Group Settings. A brief can now show, under each reference, the passage it cites, with the same highlights as the citation's hover card, on screen and in the Word export. When the pipeline scans a document again, the document keeps its tags and other processed results, and a document whose file changed is parsed again instead of dropping out of search. The release also fixes a high-severity advisory in transformers. Read the Upgrade Notes before upgrading a site that translates with an AI model.
