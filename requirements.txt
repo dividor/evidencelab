@@ -27,7 +27,7 @@ docling-core==2.110.0
 # into headings, filing whole chapters under the wrong section and changing
 # their chunks. tests/unit/test_parser_heading_postprocessor.py fails if a
 # newer version still does.
-docling-hierarchical-pdf==0.1.2
+docling-hierarchical-pdf==0.2.0
 docling-ibm-models==4.0.6
 docling-parse==7.29.1
 # Reads Word files for Docling, and pipeline/processors/parsing/word_footnotes.py
