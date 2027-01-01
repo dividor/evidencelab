@@ -46,12 +46,6 @@ output "config_json_path" {
   value = var.config_json_path
 }
 
-output "api_secret_key" {
-  description = "The site's API key. scripts/build-ui-image.sh builds it into the web app when anonymous_access is true."
-  value       = random_password.api_secret_key.result
-  sensitive   = true
-}
-
 output "job_ids" {
   description = "Container Apps jobs, started by scripts/run-job.sh."
   value       = { for k, job in azurerm_container_app_job.this : k => job.id }

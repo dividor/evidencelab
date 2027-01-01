@@ -6,6 +6,14 @@ All notable changes to Evidence Lab will be documented in this file.
 
 Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
 
+### Upgrade Notes
+
+- **Azure deployments:** use Terraform 1.11 or later. Before the next deploy, move Terraform's state into private storage: run `deploy/azure/scripts/create-state-storage.sh` and follow what it prints. Then run `deploy/azure/scripts/deploy.sh`, not `terraform apply`, so that the existing passwords are kept. If `terraform.tfvars` sets `provider_secrets` or `qdrant_api_key`, take them out and set `TF_VAR_provider_secrets` or `TF_VAR_qdrant_api_key` instead. The `api_secret_key` Terraform output is gone: read `api-secret-key` from Key Vault.
+
+### Security
+
+- The Azure template no longer leaves passwords in plain files. The passwords Terraform generates are only in Key Vault, and no longer in Terraform's state. The state still holds keys that Azure makes, so `deploy.sh` now refuses to keep it on your computer, and a new script, `create-state-storage.sh`, makes private Azure storage for it. `deploy.sh` also refuses keys written in `terraform.tfvars`. `generated_secrets_version` replaces every generated password.
+
 ## [1.7.2] - 2026-12-30
 
 Evidence Lab 1.7.2 lets administrators choose which AI model translates, for the whole site in `config.json` and for each group in Group Settings. A brief can now show, under each reference, the passage it cites, with the same highlights as the citation's hover card, on screen and in the Word export. When the pipeline scans a document again, the document keeps its tags and other processed results, and a document whose file changed is parsed again instead of dropping out of search. The release also fixes a high-severity advisory in transformers. Read the Upgrade Notes before upgrading a site that translates with an AI model.

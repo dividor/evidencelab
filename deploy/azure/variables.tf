@@ -110,7 +110,7 @@ variable "qdrant_url" {
 }
 
 variable "qdrant_api_key" {
-  description = "API key for qdrant_url. Ignored when Qdrant runs on the virtual machine, which gets a generated key."
+  description = "API key for qdrant_url. Ignored when Qdrant runs on the virtual machine, which gets a generated key. Do not write it in terraform.tfvars: set it in the TF_VAR_qdrant_api_key environment variable."
   type        = string
   default     = ""
   sensitive   = true
@@ -267,7 +267,7 @@ variable "log_retention_days" {
 }
 
 variable "provider_secrets" {
-  description = "Keys for model providers other than this deployment's Azure AI Foundry models, by setting name, for example { HUGGINGFACE_API_KEY = \"...\" }. They become Container Apps secrets, and are kept in Terraform's state."
+  description = "Keys for model providers other than this deployment's Azure AI Foundry models, by setting name, for example { HUGGINGFACE_API_KEY = \"...\" }. They go to Key Vault, and are also kept in Terraform's state. Do not write them in terraform.tfvars: set them in the TF_VAR_provider_secrets environment variable, as JSON."
   type        = map(string)
   default     = {}
   sensitive   = true
@@ -275,6 +275,30 @@ variable "provider_secrets" {
   validation {
     condition     = var.microsoft_sign_in == "" || !contains(nonsensitive(keys(var.provider_secrets)), "OAUTH_MICROSOFT_CLIENT_SECRET")
     error_message = "With microsoft_sign_in set, Terraform makes the Microsoft client secret itself. Remove OAUTH_MICROSOFT_CLIENT_SECRET from provider_secrets."
+  }
+}
+
+variable "generated_secrets_version" {
+  description = "Raise this by 1 to replace every password Terraform generates: the API key, the key that signs sign-ins (everyone is signed out), and the Postgres and Qdrant passwords. The apps can take up to 30 minutes to pick up the new values from Key Vault."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.generated_secrets_version >= 1 && floor(var.generated_secrets_version) == var.generated_secrets_version
+    error_message = "generated_secrets_version must be a whole number, 1 or more."
+  }
+}
+
+variable "existing_secrets" {
+  description = "Values to store in Key Vault instead of newly generated ones, by setting name. scripts/deploy.sh fills it when it upgrades a deployment whose passwords are still in Terraform's state, so they stay the same. Never saved. Leave it empty otherwise."
+  type        = map(string)
+  default     = {}
+  sensitive   = true
+  ephemeral   = true
+
+  validation {
+    condition     = length(setsubtract(keys(var.existing_secrets), ["API_SECRET_KEY", "AUTH_SECRET_KEY", "KEY_ENCRYPTION_KEY", "POSTGRES_PASSWORD", "QDRANT_API_KEY"])) == 0
+    error_message = "existing_secrets only takes API_SECRET_KEY, AUTH_SECRET_KEY, KEY_ENCRYPTION_KEY, POSTGRES_PASSWORD and QDRANT_API_KEY."
   }
 }
 
