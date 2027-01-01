@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, TextIO, Tuple, cast
 
 import fitz  # PyMuPDF
-from hierarchical.postprocessor import ResultPostprocessor
+
+from pipeline.processors.parsing.heading_postprocessor import HeadingPostprocessor
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +21,7 @@ def apply_hierarchical_postprocessor(_parser, result: Any, filepath: Path) -> No
     """
     Apply hierarchical postprocessor with revert if it removes all headers.
 
-    The ResultPostprocessor tries to extract TOC from PDF metadata first.
+    The HeadingPostprocessor tries to extract TOC from PDF metadata first.
     If metadata extraction removes most headers, we revert to original Docling headers.
     """
     headers_before = sum(
@@ -58,13 +59,13 @@ def apply_hierarchical_postprocessor(_parser, result: Any, filepath: Path) -> No
         with contextlib.redirect_stdout(
             cast(TextIO, stdout_tee)
         ), contextlib.redirect_stderr(cast(TextIO, stderr_tee)):
-            if ResultPostprocessor is not None:
-                ResultPostprocessor(
+            if HeadingPostprocessor is not None:
+                HeadingPostprocessor(
                     result, source=filepath, raise_on_error=False
                 ).process()
             else:
                 logger.warning(
-                    "ResultPostprocessor not available, "
+                    "HeadingPostprocessor not available, "
                     "skipping hierarchical processing"
                 )
     except IndexError as exc:
