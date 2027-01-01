@@ -10,8 +10,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import fitz  # PyMuPDF
 from docling_core.types.doc import DoclingDocument, ImageRefMode
-from hierarchical.postprocessor import ResultPostprocessor
 
+from pipeline.processors.parsing.heading_postprocessor import HeadingPostprocessor
 from pipeline.processors.parsing.parser_constants import PAGE_SEPARATOR
 
 logger = logging.getLogger(__name__)
@@ -166,11 +166,11 @@ def parse_chunk(parser, chunk_path: str, _chunk_num: int, start_page: int) -> Di
         if parser.enable_superscripts:
             chunk_superscripts = parser._detect_superscripts_via_geometry(chunk_path)
 
-        if ResultPostprocessor is not None:
-            ResultPostprocessor(result, source=chunk_path).process()
+        if HeadingPostprocessor is not None:
+            HeadingPostprocessor(result, source=chunk_path).process()
         else:
             logger.warning(
-                "ResultPostprocessor not available, skipping hierarchical processing for chunk"
+                "HeadingPostprocessor not available, skipping hierarchical processing for chunk"
             )
 
         parser._apply_hybrid_heading_detection(result, Path(chunk_path))

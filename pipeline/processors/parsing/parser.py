@@ -1283,7 +1283,7 @@ class ParseProcessor(BaseProcessor):
         """
         Apply hierarchical postprocessor with revert if it removes all headers.
 
-        The ResultPostprocessor tries to extract TOC from PDF metadata first.
+        The HeadingPostprocessor tries to extract TOC from PDF metadata first.
         If metadata extraction removes most headers, we revert to original Docling headers.
         """
         apply_hierarchical_postprocessor(self, result, filepath)
