@@ -17,6 +17,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 ### Dependencies
 
 - TypeScript 7.1.2 checks the web app's types, in the production build and in CI. The lint tools don't run on TypeScript 7 yet, so they keep using TypeScript 6 through Microsoft's `@typescript/typescript6` package, installed beside it. The pages people load don't change (#939).
+- docling-hierarchical-pdf 0.2.0, which sets the levels of PDF headings. Since 0.1.6 it also turned numbered paragraphs and list items into headings, so Evidence Lab stayed on 0.1.2; it now uses the new version with that step turned off, and numbered lists stay lists (#940). Parsed before and after, two of four evaluation reports gave exactly the same headings and passages. In the other two, the same headings were found at different levels, because the new version also counts headings that appear several times. In one, chapters moved from the top level to just under the report's title, so search passages now show the title above the chapter. No text was lost. Documents already processed keep their headings until they are processed again.
 - Removed pdfplumber, and pdfminer.six with it. Nothing in Evidence Lab used it: Docling reads the PDFs. Its newer releases need pypdfium2 5 and Evidence Lab keeps pypdfium2 4.30.0, so every Dependabot update to it failed to install (#893). No other package version changed (#938).
 
 ## [1.7.2] - 2026-12-30
