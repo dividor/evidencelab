@@ -161,17 +161,17 @@ Recommendation 5. The country office must continue to drive its value propositio
 
 ------- Page Break -------
 
-## BACKGROUND AND INTRODUCTION CHAPTER 1
+### BACKGROUND AND INTRODUCTION CHAPTER 1
 
 ------- Page Break -------
 
-### 1.1 Purpose, objectives, and scope of the evaluation
+#### 1.1 Purpose, objectives, and scope of the evaluation
 
 The UNDP Independent Evaluation Office (IEO) conducts Independent Country Programme Evaluations (ICPEs) to gather and present evidence of the organization's contributions to national development priorities, as well as the effectiveness of its strategy in facilitating and leveraging national efforts to achieve sustainable development results. ICPEs are independent evaluations conducted within the framework of the general provisions of the UNDP Evaluation Policy. ^1
 
 This was the sectiond independent country evaluation conducted by the IEO in Liberia. ^2 The overall objective of this ICPE was to inform the preparation of UNDP Liberia's next country programme document (CPD) for 2026-2030. In addition, it aimed to support
 
-#### BOX 1. Evaluation questions
+##### BOX 1. Evaluation questions
 
 1. What did the UNDP country programme intend to achieve during the period under review?
 2. To what extent has the programme achieved (or is likely to achieve) its intended objectives?
@@ -180,7 +180,7 @@ This was the sectiond independent country evaluation conducted by the IEO in Lib
 
 UNDP's accountability to its stakeholders, including the Executive Board, the Government of Liberia, donor partners, civil societies, and the community at large, and to contribute to institutional learning and knowledge sharing, particularly at the country and regional levels. The evaluation covered the current programme cycle (2020-2024) 3 and all UNDP activities from January 2020 to December 2023, including development projects and non-project activities, regardless of their source of funding (Annex 5).
 
-### 1.2 Evaluation methodology
+#### 1.2 Evaluation methodology
 
 This ICPE was conducted according to the approved IEO process and adhered to United Nations Evaluation Group norms and standards. ^4 Four main evaluation questions framed the whole exercise. In line with UNDP's gender mainstreaming strategy and 'leave no one behind' principle, the evaluation examined the level of mainstreaming across the country programme and operations, as well as results achieved. The detailed methodology of the ICPE is described in Annex 1 (Terms of Reference).
 
@@ -202,11 +202,11 @@ The evaluation assessed outcome-level results using the capacity development fra
 
 The draft ICPE report went through an internal and external quality assurance process, before being submitted to the country office and the Regional Bureau for Africa for review and identification of factual errors, and finally shared with government officials and other national partners for feedback.
 
-### 1.3 Evaluation limitations
+#### 1.3 Evaluation limitations
 
 Many projects in the country programme portfolio were in the early stages or in the middle of implementation, in which case the evaluation added a forward-looking element to the analysis. The CO shifted to a portfolio approach mid-cycle, but some of the components remain underfunded and/or not yet implemented. Reference documentation, including monitoring and reporting data, was made available mainly during or after the in-country mission. To determine the actual level of implementation of some interventions, the evaluation team had to rely on interviews and validations with the Programme Management Support Unit. In addition, the timing of the ICPE resulted in constraints for multiple reasons: (1) the high demand on the country office and the limited level of attention from external stakeholders due to the election period; ^8 (2) two project-level evaluations in the governance portfolio were conducted between September and October, leading to some level of 'evaluation fatigue'; (3) the end of the rainy season still affected the road conditions and plans for project site visits; and (4) multiple competing priorities and commitments burdened the overstretched CO team. The evaluation team conducted remote interviews until March 2024 to mitigate these constraints, including the unavailability of national counterparts given the election results and change of government. Despite this flexibility, some public officials were not available to participate in the evaluation exercise.
 
-### 1.4 Context
+#### 1.4 Context
 
 The year 2023 was a pivotal one in Liberia's recent history of peace and democracy, with the first nationally administered presidential and legislative elections since the withdrawal of the United Nations Mission in Liberia (UNMIL) in 2018. At this point, Liberia had sustained peace for two decades following the Accra Comprehensive Peace Agreement in August 2003. Peace remains fragile ^9 in this West African nation plagued by institutional weaknesses and socio-economic and health crises. Hence, ensuring credible elections and an orderly transition of power was a priority for the next chapter of the country's development.
 
@@ -244,7 +244,7 @@ The tight fiscal space and limited domestic revenue mobilization, ^20 coupled wi
 
 Even with notable progress in terms of rebuilding government capacity, restoring rule of law, and ensuring rights and freedoms over the past two decades, ^24 the stakes in the elections were high, given the levels of frustration and distrust in public institutions. Against the trend of rising coups in West Africa since 2020, ^25 Liberia's war-weariness and national drive towards reconciliation, coupled with security reforms, promoted the nation-wide plea for peace and stability, and a sectiond peaceful transition of power. ^26
 
-### 1.5 UNDP in Liberia and country programme under review
+#### 1.5 UNDP in Liberia and country programme under review
 
 UNDP's presence in Liberia since 1977 focused on supporting institution building and capacity development to build back better - from post-war reconstruction to the multiple crises the country faced over the past two decades. During the transition and post-UNMIL, UNDP took the lead in the core areas of Security and Peace and Governance and Transparency. Apart from long-term development objectives, the past and current programme cycle were characterized by crisis response, recovery, and resilience building. The UNDP country programme 2020-2024 was defined around key priorities set out in the PAPD 2018-2023, aligned with the 2030 Agenda, and aiming to contribute to three outcome areas articulated in the United Nations Sustainable Development Cooperation Framework (UNSDCF) 2020-2024 for Liberia. These were: Outcome 1 - Inclusive Governance, closely interlinked with Outcome 2 - Peacebuilding and Social Cohesion, and Outcome 3 - Inclusive Growth, with the integration of environmental sustainability, climate change, and disaster risk management.
 
@@ -276,7 +276,7 @@ UNDP's presence in Liberia since 1977 focused on supporting institution building
 
 ------- Page Break -------
 
-#### GRAPH 2. UNDP Liberia Country Programme Document snapshot
+##### GRAPH 2. UNDP Liberia Country Programme Document snapshot
 
 ![Image]()
 
@@ -328,7 +328,7 @@ FINDINGS CHAPTER 2
 
 This chapter presents the results of the programme and contribution analysis, along with the assessment of operational and cross-cutting issues. The findings are organized into three sections, in line with the key evaluation questions and criteria 34 (1) UNDP's strategic and programmatic responsiveness and coherence; (2) UNDP's contributions to programme objectives and sustainable development results; and (3) main factors, including strategies, approaches, and cross-cutting aspects that influenced UNDP's performance and broader adoption of results.
 
-### 2.1 Programme responsiveness and coherence
+#### 2.1 Programme responsiveness and coherence
 
 Finding 1. Relevance. In line with the evolving nature of the country's peace and development trajectory, UNDP Liberia's programmatic offer reflected long-standing support and positioning in core thematic areas and the organization's flagship work. It supported national efforts to address both the drivers of conflict and inclusive sustainable development, with a stronger focus on resilience for its people-centred implementation at the subnational level.
 
@@ -384,11 +384,11 @@ To operationalize the portfolio approach, the CO made management and operational
 
 Expectations that portfolios would enhance development financing and resource mobilization, including pooled funding, did not fully materialize. Given the pilot stage of this new approach, both at the corporate and country office level, continued effort and engagement is required to fully overcome the project-based approach of major donors and UNDP's business model. This entails a clear engagement strategy and marketing of the new value proposition, i.e., new partnerships and working jointly with other UN agencies. It is important to recognize that the CO remained without a Resident Representative as of May 2023, adding to the workload of the senior management during an election year. ^43 Competition for funding among agencies also continues to be a reality, in addition to the increasing shift of donor funding to international NGOs and CSOs. Nevertheless, donors recognized the interest and value of joint UN initiatives, and as a modality to be further strengthened. Thus, integrated portfolios would be a way forward. Ultimately, portfolio funding targets were not met during this pilot phase, and implementation was driven primarily by existing projects and UNDP funding.
 
-### 2.2 UNDP's contributions to programme objectives and sustainable development results
+#### 2.2 UNDP's contributions to programme objectives and sustainable development results
 
 The qualitative assessment was based on analysis of the correlation between project and programme results and their contribution to the expected outputs under each outcome, and consequently to the overall outcome objectives.
 
-#### Inclusive, Effective, Transparent, and Accountable Governance - linked to CPD Outcomes 1 and 2
+##### Inclusive, Effective, Transparent, and Accountable Governance - linked to CPD Outcomes 1 and 2
 
 Finding 4. Enabling environment and policy support. UNDP directed much of its support to institutional efforts to effectively implement legal and policy frameworks derived from the previous cycle or to develop new policy instruments for improved functioning and delivery of essential public services. UNDP's role in convening stakeholders, positioning issues on the political agenda, and facilitating processes and mechanisms to foster alliances, exchange, and inclusion of non-governmental actors was widely recognized. Enabling environment level results and changes required long-term efforts and time to mature. In many cases, these processes were ambitious and remained subject to political will and leadership to move the reform agenda effectively forward.
 
@@ -484,7 +484,7 @@ Moreover, a proliferation of situation rooms and early warning networks during t
 
 Inclusion and removal of barriers to inclusive political participation. Significant constraints remained for a fully inclusive electoral process, particularly for women and PWD. These were observed in the process for BVR registration and set-up of polling stations (e.g., distance, accessibility, costs, and protection issues) ^68 as well as the CVE. Despite efforts to develop and disseminate gender and disability sensitive materials with UNDP support, timeliness was an issue. Tactile ballots were used in the elections, but the late arrival of mock ballots and of the start of training affected the process, along with access to and conditions of polling stations, despite the initial mapping and control visits. UNDP's support for the signing of a Memorandum of Understanding between political parties and the NEC on women's political participation, the development and implementation of NEC's gender equality and social inclusion policy, and the VAViE-P were highlighted as achievements. Yet, entrenched patriarchal norms in political parties, limited accountability towards women's political rights, the lack of enforcement, and the continued risk of violence against women undermined efforts to strengthen women's agency to seek political office.
 
-##### 2023 Elections: Facts, figures, and main achievements
+###### 2023 Elections: Facts, figures, and main achievements
 
 - Voter registration increased by 13% in 2023 to more than 2.47 million (50.1% female/49.9% male), compared to 2017.
 - BVR indicate 12,399 persons as people with disabilities.
@@ -507,7 +507,7 @@ Finding 6. Inclusive and responsive decentralized service delivery. ^70 UNDP con
 
 The Liberia Decentralization Support Programme Phase 2 (LDSP II), the Joint Rule of Law Programme Phase 2, and the EU/UN Spotlight Initiative were part of UNDP's long-standing support to strengthen institutional capacities for the delivery of essential services at the subnational level through the County Service Centres (CSCs) and along the justice and security chains. UNDP continued to work closely with a wide range of ministries, agencies, and commissions; technical departments and units (with main partners being the Ministry of Finance and Development Planning, Ministry of Internal Affairs, and Ministry of Justice); legislative actors; security offices and officials; justice and judicial institutions and stakeholders; and specialized authorities (Revenue Authority, Land Authority), among others. The support ranged from the provision of resources and equipment; the development of systems, tools, and platforms (including digital solutions); to multi-sector capacity-building at different levels.
 
-#### Bringing essential public services closer to the people: Decentralized service delivery
+##### Bringing essential public services closer to the people: Decentralized service delivery
 
 For the decentralization agenda, the LDSP II focused on supporting the effective transfer of authority and responsibilities from national to local governments, operationalizing the Local Government Act, citizens' participation and oversight, as well as the efficient and sustainable functioning of local government structures. The resources secured to implement an ambitious set of objectives amounted to nearly $2.95 million (a funding deficit of 81 per cent), with contributions from the Swedish International Development Cooperation Agency (SIDA), Irish Aid, and UNDP. ^71 The external evaluations conducted in both phases underscored the high relevance of efforts to progressively achieve decentralization, deconcentration, and devolution, with the CSCs being the cornerstone for ensuring equitable access to state services to all citizens. As part of a broader strategy to address exclusion and conflict drivers, UNDP's support for capacity-building and the establishment and operation of the CSCs in the country's 15 counties was widely acknowledged in interviews. A 'one-stop shop' approach brings government services closer to citizens, including access to civil registration documentation, tax payments, business registration, and social protection services. This is a relevant contribution to national development goals and the LNOB principle. More locally accessible and affordable services, especially for the most marginalized populations in remote areas and hard-to-reach counties (e.g., Southeast), was highlighted by interviewees as a critical need. In addition, the boost to county-level revenue generation through CSCs opened opportunities for locally driven resource planning, budgeting, and management through fiscal decentralization.
 
@@ -539,7 +539,7 @@ Despite the alignment of the decentralization process with the Public Sector Ref
 
 Even with the law's approval, the continuity and success of this process rely heavily on political commitment, the willingness to enforce regulatory frameworks, the establishment of necessary structures, and the allocation of adequate resources. Nevertheless, the resources invested by UNDP and the continuity over the two programming cycles led to key milestones and spurred progress, albeit somewhat scattered and still unsustainable.
 
-#### Strengthening of local service delivery: Gender-based violence (GBV) prevention and response services
+##### Strengthening of local service delivery: Gender-based violence (GBV) prevention and response services
 
 UNDP's work at the subnational level focused on establishing and supporting integrated, rights-based, multi-sectoral services for survivors of sexual gender-based violence (SGBV) as part of the EU-UN Spotlight initiative ^78 and the Rule of Law workstream. This involved collaborating with line ministries, local police, authorities, specialized courts, social workers, health-care providers, CSOs/ CBOs, and traditional leaders, following a multi-pronged approach. Efforts included capacity development in SGBV preparedness, prevention, and response; developing the National Accountability Framework, referral pathways, and inter-institutional case management; raising public awareness; advocacy for GBV inclusion in development plans and budgets; and providing infrastructure, operational, and human resource support (e.g., Women and Children Protection Sections at police stations; Women, Child, and Social Protection departments in the CSCs; specialized courts; Justice and Confidence Centres). While the Spotlight initiative focused on six counties, ^79 legal, psychosocial, and medical services were offered to SGBV survivors in all CSCs, ^80 but were rarely requested. It was also evidenced that conditions of the office spaces do not provide an adequate, confidential, and protective environment.
 
@@ -581,7 +581,7 @@ Finding 7. Increased access to justice and security. ^88 UNDP's contributions to
 
 During this cycle, despite the sizeable underfunding, UNDP largely maintained the types of access to justice and rule of law activities from previous cycles. The desk study and interviews showed that, despite the levels of investment over the past 20 years, systemic change remains diluted due to such issues as corruption, budget constraints, geographic remoteness, and centralized services. Recent studies have highlighted the so-called 'capacity trap' in security and justice institutions. This includes unrealistic ambitions and expectations on the scale, pace, and effectiveness of changes in policy, legal and institutional frameworks, and the appropriateness of approaches in their contextual and resource applicability. ^89
 
-#### Accessibility and efficiency of a strengthened justice system and alternative dispute resolution
+##### Accessibility and efficiency of a strengthened justice system and alternative dispute resolution
 
 Through the Joint Rule of Law (RoL) Programme Phase II, ^90 UNDP continued to focus on the formal justice system, with emphasis on establishing presence and extending state justice and security services. The programme was significantly underfunded, with $4.2 million out of the forecasted $11.9 million. UNDP provided over 76 per cent of the funds, with an additional 3 per cent from Irish Aid. ^91 The large-scale, sector-wide programme posed risks related to national counterparts' expectations towards UNDP to maintain UNMIL support levels, but also in terms of absorptive capacity, scalability, and sustainability. National revenues and budget allocations for the security and RoL sector have declined since 2015, primarily covering recurrent expenses. ^92 Additionally, past issues surrounding UNDP's administration of the Justice and Security Trust Fund (2009-2021) 93 and concerns over progress, performance, and corruption appeared to have jeopardized future international funding for Liberia's RoL sector. ^94
 
@@ -633,7 +633,7 @@ The legal aid approach, implemented through CSO partnerships and small grants, a
 
 ------- Page Break -------
 
-#### Trust building through effective delivery of essential security and protection services
+##### Trust building through effective delivery of essential security and protection services
 
 UNDP continued to support the professionalization of the Liberia National Police and Liberia Immigration Services at the central level and the training for officers deployed in the counties. Addressing abuse of power and corruption to build trust remained critical. Resource constraints led efforts to concentrate on specialized and gender-sensitive service delivery, as mentioned. Measuring performance and quality based on improved knowledge and skills remains challenging due to numerous obstacles officers face in their duties, as noted in interviews and field visits. Security, migration, and judiciary personnel deployed to or serving in highly remote areas are particularly disincentivized due to structural issues, insufficient resources, and a poor work environment. This contrasted with the notion of integrity and trustworthy professional services promoted through the programme. The perception of corruption remained high and that of insecurity increased, which seemed not to be mitigated by the presence of police or their professionalization. ^106
 
@@ -673,7 +673,7 @@ Similarly, through the support for land governance issues, in collaboration with
 
 Moreover, since the previous cycle UNDP, in partnership with UN IOM and the Liberia Refugee Repatriation and Resettlement Commission, supported peaceful relations across border communities in Liberia and Côte d'Ivoire. This involved confidence-building measures between authorities and communities on both sides, joint border patrols, the establishment of prevention and peace committees, along with livelihood support. The evaluation revealed that cross-border work was particularly relevant during the pandemic, but overall showed modest results. Design issues and limited needs assessments, including consultation processes with the target groups (e.g., cross-border women traders), as well as duplication of efforts with other initiatives, were highlighted. Likewise, given that projects such as the Peacebuilding Fund's 'Peace Dividends in Liberia' and the Liberia Multi-Stakeholder Trust Fund's 'Sustaining Peace and Reconciliation through Strengthening Land Governance' addressed and integrated components related to CPD Outcome 3, the evaluation found rather limited cross-fertilization in implementation, or in the alignment of strategies and approaches. The relevance of activities to promote peace, social cohesion, and reconciliation was recognized, particularly creating spaces for dialogue and social activities (including infrastructures), as well as opportunities for income generation. Nevertheless, most livelihood activities within these initiatives were spread among a small number of beneficiaries, following a quick impact approach with limited transformational value in addressing the root causes of conflict factors.
 
-#### Mainstreaming energy and environment and inclusive green growth - linked to CPD Outcome 3
+##### Mainstreaming energy and environment and inclusive green growth - linked to CPD Outcome 3
 
 Finding 9. Enabling environment and system strengthening. ^112 UNDP was a key contributor to Liberia's growing focus on climate change and environmental protection, positioning and advancing the agenda and the revised National Determined Contributions and Action Plans. Conditions and commitment for effective implementation of systems and plans, including disaster risk management capacities at central and subnational levels, were still not fully secured. The country office had difficulties in finding entry points for meaningful engagement with the private sector in general, and particularly extractive sectors to ensure adequate safeguards and equitable benefit-sharing for communities located in natural resource and protected areas.
 
@@ -796,7 +796,7 @@ Given the above constraints, UNDP Liberia, with the support of the Regional Bure
 
 ------- Page Break -------
 
-### 2.3 Factors influencing programme performance and cross-cutting issues
+#### 2.3 Factors influencing programme performance and cross-cutting issues
 
 Finding 12. Implementing modalities and partnership approach. The Liberia country office pursued a broad and active partnership approach, involving a large number of national counterparts, implementing partners, and collaborators. The level and type of engagement varied across initiatives, while a clear strategy and action plans to foster the national implementation modality and around collaboration with non-state actors was missing. While overcoming the country's overdependence on foreign aid and international partners was a goal, overly ambitious commitments and targets undermined the realistic management of expectation on both sides.
 
@@ -884,13 +884,13 @@ The evaluation revealed that the continuity of many processes was uncertain due 
 
 ------- Page Break -------
 
-## CONCLUSIONS, RECOMMENDATIONS, AND MANAGEMENT RESPONSE CHAPTER 3
+### CONCLUSIONS, RECOMMENDATIONS, AND MANAGEMENT RESPONSE CHAPTER 3
 
 ------- Page Break -------
 
 This chapter presents the evaluation conclusions on UNDP performance and contributions to development results in Liberia during the programme cycle 2020-2024, as well as the recommendations and management response.
 
-### 3.1 Conclusions
+#### 3.1 Conclusions
 
 During this cycle, UNDP Liberia navigated the implementation of its country programme against a backdrop of years of economic stagnation and external shocks that threatened the country's fragile peace and development trajectory. After a 12-year period of stabilization and the end of the UNMIL mandate, the first peaceful transition of government in 2018 marked a new chapter for Liberia, embodied in the Pro-Poor Agenda for Prosperity and Development 2018-2023. Building on the peace trajectory, the Joint Government/UN Transition Plan and long-standing support and investments, UNDP was positioned, due to its mandate, to continue to play a pivotal role during this cycle. To achieve positive and lasting peace, it was necessary to address the weak capacities of public institutions, affected by entrenched corruption, deep economic and social inequalities, lack of reconciliation, and the persistence of drivers of conflict, division, and mistrust within the social fabric of the country. Declining donor focus, new crises affecting the development trajectory, and the high dependence on foreign aid in a context of persistent structural constraints challenged the government and international partners to meet ambitious goals and targets. The stocktaking of UNDP's CPD implementation showed areas of progress, some relevant gains, and certain setbacks, but above all it demonstrated efforts to maintain processes and help consolidate peace. Following the remarkable milestone of a successful, nationally owned electoral process and the peaceful transition of power, a new government took office in January 2024. With the next national development strategy to be elaborated, UNDP Liberia stands at a critical juncture to continue the transition of its role beyond the UNMIL legacy, and to redefine its strategic development offer and overall positioning.
 
@@ -926,7 +926,7 @@ The country office as a whole managed to mitigate and minimize gaps at the techn
 
 ------- Page Break -------
 
-### 3.2 Recommendations
+#### 3.2 Recommendations
 
 Recommendation 1. For the upcoming country programme and in anticipation of Liberia's forthcoming national development strategy, UNDP must pursue a more focused strategy, prioritizing consolidation, building on the portfolio approach, and setting achievable goals. Overly ambitious targets must be avoided, instead refocusing thematically and geographically on priority areas and investment needs. This implies a clear understanding of the office's comparative advantages, and recognition of where contributions will be sustained and scaled up, which may require targeting fewer counties, but with deepened and more impactful interventions.
 
@@ -960,7 +960,7 @@ In-house expertise is crucial to further drive strategic programming and positio
 
 ------- Page Break -------
 
-### 3.3 Key Recommendations and Management Response
+#### 3.3 Key Recommendations and Management Response
 
 ![Image]()
 
@@ -968,7 +968,7 @@ In-house expertise is crucial to further drive strategic programming and positio
 
 For the upcoming country programme and in anticipation of Liberia's forthcoming national development strategy, UNDP must pursue a more focused strategy, prioritizing consolidation, building on the portfolio approach and setting achievable goals. Overly ambitious targets must be avoided, instead refocusing thematically and geographically on priority areas and investment needs. This implies a clear understanding of the office's comparative advantages, and recognition of where contributions will be sustained and scaled up, which may require targeting less counties but with deepened and more impactful interventions.
 
-#### Management response: Accepted
+##### Management response: Accepted
 
 ![Image]()
 
@@ -986,7 +986,7 @@ The country office is in the process of designing its CPD for the period 2026-20
 
 The new administration's commitments to accountability and transparency, as well as its vision for Liberia's development through the ARREST agenda and comprehensive and interconnected development strategies, provides UNDP with an opportunity to consolidate ongoing processes. This requires attention to the transition of roles and responsibility, conditions for sustainability, while acknowledging resource constraints, operational realities and the need for better adapted strategies.
 
-#### Management response: Accepted
+##### Management response: Accepted
 
 ![Image]()
 
@@ -1004,7 +1004,7 @@ To align with the government's national development efforts, the upcoming CPD wi
 
 The broad recognition of the need for locally driven and strengthened articulation of development interventions at the subnational level, presents opportunities for UNDP Liberia to leverage its convener and coordination role, including the effective localization of the SDGs. Based on its comparative advantages, the country office should further focus on conflict drivers and the removal of structural barriers in the enabling environments for the inclusive green growth areas of work.
 
-#### Management response: Accepted
+##### Management response: Accepted
 
 ![Image]()
 
@@ -1023,7 +1023,7 @@ UNDP will use the new CPD to strengthen partnership with national and local gove
 
 The transition to a national implementation modality should be pursued gradually and prioritized where feasible, while revising overall UNDP's partnership approach with governmental and non-governmental actors, as well as within joint UN programming and in collaboration with the RCO.
 
-#### Management response: Accepted
+##### Management response: Accepted
 
 ![Image]()
 
@@ -1041,7 +1041,7 @@ The institutional capacities of national entities have not yet been fully develo
 
 The country office must continue to drive its value proposition and resource mobilization by strengthening results-based systems, reporting and feedback practices and communication of results. These efforts imply the need to establish a clear and cohesive narrative of what UNDP has achieved and aims to achieve in Liberia, and harmonized results and indicator frameworks to effectively measure progress, results and change.
 
-#### Management response: Accepted
+##### Management response: Accepted
 
 ![Image]()
 
@@ -1059,7 +1059,7 @@ UNDP Liberia will develop a strong monitoring and evaluation framework, as well 
 
 In developing the new country programme and prioritizing areas of intervention, UNDP should invest in internal capacities, especially in senior technical advisory roles and cross-cutting areas (gender, PMSU) to strengthen its value proposition and to drive innovation in priority and emerging thematic areas.
 
-#### Management response: Accepted
+##### Management response: Accepted
 
 ![Image]()
 
@@ -1074,7 +1074,7 @@ There is a need to enhance the capabilities of specific units, and the country o
 
 ------- Page Break -------
 
-### ANNEXES
+#### ANNEXES
 
 ![Image]()
 
