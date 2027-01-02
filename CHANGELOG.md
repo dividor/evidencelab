@@ -16,7 +16,7 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 ### Release tests
 
-- The integration tests that run before a release no longer skip themselves. The MCP and A2A tests for search, facets, document lookup and research citations ran before the test report was loaded, so they found nothing and skipped their checks; the report is now loaded before the first test that needs it. The highlighting test called an address that doesn't exist, with no API key and no model, so it skipped on every run; it now calls the highlighter as the web app does. A missing result, browser or web app now fails the test.
+- The integration tests that run before a release no longer skip themselves. The MCP and A2A tests for search, facets, document lookup and research citations ran before the test report was loaded, so they found nothing and skipped their checks; the report is now loaded before the first test that needs it. The highlighting test called an address that doesn't exist, with no API key and no model, so it skipped on every run; it now calls the highlighter as the web app does. A missing result, browser or web app now fails the test (#941).
 
 ### Dependencies
 
