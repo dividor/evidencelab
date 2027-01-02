@@ -20,7 +20,7 @@ Evidence Lab 1.7.3 makes cloud deployments safer and steadier. On AWS, the site 
 
 ### Release tests
 
-- The integration tests that run before a release no longer skip themselves. The MCP and A2A tests for search, facets, document lookup and research citations ran before the test report was loaded, so they found nothing and skipped their checks; the report is now loaded before the first test that needs it. The highlighting test called an address that doesn't exist, with no API key and no model, so it skipped on every run; it now calls the highlighter as the web app does. A missing result, browser or web app now fails the test (#941).
+- The integration tests that run before a release no longer skip themselves. The MCP and A2A tests for search, facets, document lookup and research citations ran before the test report was loaded, so they found nothing and skipped their checks; the report is now loaded before the first test that needs it. The highlighting test called an address that doesn't exist, with no API key and no model, so it skipped on every run; it now calls the highlighter as the web app does. A missing result, browser or web app now fails the test (#941). The research test also asks a question the test report answers, and shows the assistant's reply when it has no sources: its earlier, more general question got a reply with no sources in 3 of 24 tries, which failed the first release candidate (#944).
 
 ### Dependencies
 

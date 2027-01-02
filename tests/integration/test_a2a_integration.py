@@ -16,6 +16,14 @@ AGENT_CARD_URL = _BASE_URL + "/.well-known/agent.json"
 API_KEY = os.getenv("API_SECRET_KEY", os.getenv("REACT_APP_API_KEY", ""))
 # The CI config lists several data sources, so a task must name one.
 DATA_SOURCE = "uneg"
+# A question the processed test report answers. The assistant removes every
+# sentence its citation check can't confirm, and says it found no evidence when
+# none is left. Asked about "humanitarian evaluations", which the report is not
+# about, it did that in 3 of 24 tries; with this question, in none of 84.
+RESEARCH_QUESTION = (
+    "What are the key findings of the evaluation of the UNDP country programme "
+    "in Liberia?"
+)
 
 
 def _a2a_call(method: str, params: dict | None = None, call_id: int = 1) -> dict:
@@ -301,7 +309,7 @@ class TestA2AIntegration:
                     "parts": [
                         {
                             "type": "text",
-                            "text": "what are the key findings on humanitarian evaluations?",
+                            "text": RESEARCH_QUESTION,
                         }
                     ],
                     "metadata": {"skill": "research", "data_source": DATA_SOURCE},
@@ -336,7 +344,9 @@ class TestA2AIntegration:
         citations = research_data["citations"]
         assert isinstance(citations, list)
 
-        assert citations, "The answer cites nothing from the processed test report"
+        assert (
+            citations
+        ), f"The answer cites nothing from the processed test report: {summary!r}"
 
         # Each citation should carry basic document metadata
         first_cit = citations[0]
