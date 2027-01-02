@@ -372,6 +372,49 @@ run "the_database_password_changes_on_a_saturday_each_quarter_without_rotating_o
   }
 }
 
+run "the_app_can_read_a_changed_database_password" {
+  command = plan
+
+  override_resource {
+    target          = aws_eip.nat
+    override_during = plan
+    values          = { public_ip = "203.0.113.10" }
+  }
+  override_resource {
+    target          = aws_db_instance.main
+    override_during = plan
+    values = {
+      master_user_secret = [{ secret_arn = format("arn:aws:secretsmanager:us-east-2:%s:secret:rds!db-test", "123456789012") }]
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for name in ["api", "mcp", "pipeline"] :
+      local.app_containers[name].env["POSTGRES_PASSWORD_SECRET_ARN"] == aws_db_instance.main.master_user_secret[0].secret_arn
+    ])
+    error_message = "The containers that stay connected should know where the database password is kept."
+  }
+  assert {
+    condition     = !contains(keys(local.app_containers["restore"].env), "POSTGRES_PASSWORD_SECRET_ARN")
+    error_message = "The restore task runs as its own role, which may not read the password."
+  }
+  assert {
+    condition     = aws_iam_role_policy.read_db_password.role == aws_iam_role.task.id
+    error_message = "The role the containers run as should be allowed to read the password."
+  }
+  assert {
+    condition = (
+      length(data.aws_iam_policy_document.read_db_password.statement) == 1
+      && tolist(data.aws_iam_policy_document.read_db_password.statement[0].actions) == tolist(["secretsmanager:GetSecretValue"])
+      && tolist(data.aws_iam_policy_document.read_db_password.statement[0].resources) == tolist(["arn:aws:secretsmanager:us-east-2:123456789012:secret:rds!db-test"])
+      && one(data.aws_iam_policy_document.read_db_password.statement[0].condition).variable == "aws:SourceIp"
+      && tolist(one(data.aws_iam_policy_document.read_db_password.statement[0].condition).values) == tolist(["203.0.113.10/32"])
+    )
+    error_message = "It should read that one secret only, and only from the deployment's own network."
+  }
+}
+
 run "a_database_password_change_restarts_the_api_and_mcp" {
   command = plan
 

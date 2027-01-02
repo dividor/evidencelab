@@ -128,11 +128,9 @@ def _connect():
     ``localhost`` → ``postgres`` host remap and env-var fallbacks stay in
     one place.
     """
-    import psycopg2
+    from pipeline.db.postgres_client_base import connect_postgres
 
-    from pipeline.db.postgres_client_base import build_postgres_dsn
-
-    return psycopg2.connect(build_postgres_dsn())
+    return connect_postgres()
 
 
 _INSERT_SQL = sql.SQL("""

@@ -1,8 +1,9 @@
-# Two roles: the execution role ECS uses to pull images, write logs and read
+# The roles: the execution role ECS uses to pull images, write logs and read
 # the secrets (the app keys, the model provider keys and the RDS-managed
 # database password), and the task role the api, mcp, pipeline and migrate
 # containers run as, which may call the Amazon Bedrock models config.json
-# lists and no others, and only from the deployment's own network.
+# lists and no others, and may read the database password, both only from the
+# deployment's own network.
 
 data "aws_iam_policy_document" "ecs_tasks_assume" {
   statement {
@@ -95,6 +96,28 @@ resource "aws_iam_role" "task" {
   # A policy attached to the role outside Terraform is detached before the
   # role is deleted, so removing the deployment doesn't fail on it.
   force_detach_policies = true
+}
+
+# The containers get the database password when they start, and read it again
+# here after RDS changes it (pipeline/db/postgres_password.py). Only that one
+# secret, and only through the NAT gateway, as for Bedrock below.
+data "aws_iam_policy_document" "read_db_password" {
+  statement {
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_db_instance.main.master_user_secret[0].secret_arn]
+
+    condition {
+      test     = "IpAddress"
+      variable = "aws:SourceIp"
+      values   = ["${aws_eip.nat.public_ip}/32"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "read_db_password" {
+  name   = "read-db-password"
+  role   = aws_iam_role.task.id
+  policy = data.aws_iam_policy_document.read_db_password.json
 }
 
 # Which Bedrock calls the role may make: only the models config.json offers,

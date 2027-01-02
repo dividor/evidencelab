@@ -36,20 +36,21 @@ async def _get_pool():
     try:
         import asyncpg
 
+        from pipeline.db.postgres_password import connect_asyncpg
+
         host = os.getenv("POSTGRES_HOST", "localhost")
         if os.path.exists("/.dockerenv") and host in {"localhost", "127.0.0.1"}:
             host = "postgres"
         port = int(os.getenv("POSTGRES_PORT", "5432"))
         dbname = os.getenv("POSTGRES_DBNAME") or os.getenv("POSTGRES_DB", "evidencelab")
         user = os.getenv("POSTGRES_USER", "evidencelab")
-        password = os.getenv("POSTGRES_PASSWORD", "evidencelab")
 
         _pool = await asyncpg.create_pool(
             host=host,
             port=port,
             database=dbname,
             user=user,
-            password=password,
+            connect=connect_asyncpg,
             min_size=1,
             max_size=3,
         )

@@ -11,9 +11,11 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 import psycopg2
+from psycopg2.extensions import make_dsn
 from psycopg2.pool import PoolError, ThreadedConnectionPool
 
 from pipeline.db.config import resolve_data_source
+from pipeline.db.postgres_password import connect_with_password
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +60,19 @@ class QueueingConnectionPool(ThreadedConnectionPool):
         self.timeout = timeout
         self._free_places = threading.BoundedSemaphore(maxconn)
 
+    def _connect(self, key: Any = None) -> Any:
+        """Open a connection, with the new password if it has changed.
+
+        The parent calls this, holding its lock, for every connection it opens.
+        """
+        parent_connect = super()._connect
+
+        def connect(password: str) -> Any:
+            self._kwargs["password"] = password
+            return parent_connect(key)
+
+        return connect_with_password(connect)
+
     def getconn(self, key: Any = None) -> Any:
         if key is not None:
             raise ValueError(
@@ -101,7 +116,16 @@ def build_postgres_dsn() -> str:
     db = os.getenv("POSTGRES_DBNAME") or os.getenv("POSTGRES_DB", "evidencelab")
     user = os.getenv("POSTGRES_USER", "evidencelab")
     password = os.getenv("POSTGRES_PASSWORD", "evidencelab")
-    return f"dbname={db} user={user} password={password} host={host} port={port}"
+    return make_dsn(dbname=db, user=user, password=password, host=host, port=port)
+
+
+def connect_postgres(**kwargs: Any) -> Any:
+    """Open one connection outside the pools, with the password in force now."""
+    return connect_with_password(
+        lambda password: psycopg2.connect(
+            build_postgres_dsn(), password=password, **kwargs
+        )
+    )
 
 
 def _pool_bounds() -> tuple[int, int]:
