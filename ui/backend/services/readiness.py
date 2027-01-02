@@ -14,10 +14,8 @@ import logging
 import time
 from typing import Any, Callable, Dict, Optional, Tuple
 
-import psycopg2
-
 from pipeline.db.database import connect_to_qdrant
-from pipeline.db.postgres_client_base import build_postgres_dsn
+from pipeline.db.postgres_client_base import connect_postgres
 
 logger = logging.getLogger(__name__)
 
@@ -32,9 +30,7 @@ REUSE_SECONDS = 10
 
 def check_database() -> None:
     """Open a new database connection, and close it. Raises if refused."""
-    connection = psycopg2.connect(
-        build_postgres_dsn(), connect_timeout=CONNECT_TIMEOUT_SECONDS
-    )
+    connection = connect_postgres(connect_timeout=CONNECT_TIMEOUT_SECONDS)
     connection.close()
 
 

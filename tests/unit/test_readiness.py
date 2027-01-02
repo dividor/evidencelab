@@ -30,7 +30,7 @@ def _refuse(*args, **kwargs):
 def postgres(monkeypatch):
     """Stands in for psycopg2.connect; succeeds unless a test says otherwise."""
     connect = MagicMock()
-    monkeypatch.setattr(readiness.psycopg2, "connect", connect)
+    monkeypatch.setattr(psycopg2, "connect", connect)
     return connect
 
 
@@ -121,9 +121,8 @@ def test_check_database_when_called_then_opens_and_closes_a_new_connection(postg
     readiness.check_database()
 
     assert postgres.call_count == 2
-    assert postgres.call_args.kwargs == {
-        "connect_timeout": readiness.CONNECT_TIMEOUT_SECONDS
-    }
+    timeout = postgres.call_args.kwargs["connect_timeout"]
+    assert timeout == readiness.CONNECT_TIMEOUT_SECONDS
     assert postgres.return_value.close.call_count == 2
 
 

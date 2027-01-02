@@ -3,18 +3,19 @@
 # RDS makes the password and keeps it in Secrets Manager
 # (manage_master_user_password, data.tf), and changes it on a schedule: every
 # 7 days unless told otherwise. ECS copies it into a container once, when the
-# task starts (POSTGRES_PASSWORD, ecs.tf). After a change, every connection a
-# running task opens is refused until the task is replaced. In December 2026
-# that broke sign-in on a production deployment for two days.
+# task starts (POSTGRES_PASSWORD, ecs.tf). In December 2026 a change broke
+# sign-in on a production deployment for two days, because running tasks kept
+# the old password. The app now reads the password again from Secrets Manager
+# when the database refuses it (pipeline/db/postgres_password.py).
 #
 # So the password changes only on db_credentials_rotation_schedule (by default the
 # first Saturday of each quarter), and when it has changed, the api and mcp
 # services are restarted: an EventBridge rule on Secrets Manager's "Secret
 # Label Updated" event for this secret starts a state machine that forces a new
 # deployment of each. ECS starts the new task before stopping the old one, so
-# the site stays up; connections opened between the change and the new task (a
-# few minutes) can fail. Pipeline and migrate tasks are started per run and read
-# the password then; a pipeline run that spans a change fails and is run again.
+# the site stays up; until then the old task connects with the new password it
+# read itself. So does a pipeline run that spans a change. Migrate tasks are
+# short and read the password when they start.
 #
 # A restart that fails emails alert_emails (alerts.tf), when set.
 

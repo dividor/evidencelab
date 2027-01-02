@@ -83,6 +83,13 @@ locals {
     [{ name = "POSTGRES_PASSWORD", valueFrom = "${aws_db_instance.main.master_user_secret[0].secret_arn}:password::" }],
   )
 
+  # Where the app reads the database password again when the database refuses
+  # the one from its start (pipeline/db/postgres_password.py). The task role
+  # may read that secret (iam.tf).
+  db_password_secret_env = {
+    POSTGRES_PASSWORD_SECRET_ARN = aws_db_instance.main.master_user_secret[0].secret_arn
+  }
+
   # One definition per Evidence Lab image container; the services and tasks
   # differ only in command, port, size and extra settings.
   app_containers = {
@@ -90,10 +97,10 @@ locals {
       command = ["uvicorn", "ui.backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
       port    = 8000
       size    = var.api
-      env = {
+      env = merge(local.db_password_secret_env, {
         API_ROOT_PATH       = "/api"
         FORWARDED_ALLOW_IPS = local.vpc_cidr
-      }
+      })
       fetch_pipeline_files = false
       task_role_arn        = aws_iam_role.task.arn
     }
@@ -103,7 +110,7 @@ locals {
       size    = var.mcp
       # The MCP server has no default address; listen on all of them so the
       # ui reaches it.
-      env                  = { MCP_HOST = "0.0.0.0" }
+      env                  = merge(local.db_password_secret_env, { MCP_HOST = "0.0.0.0" })
       fetch_pipeline_files = false
       task_role_arn        = aws_iam_role.task.arn
     }
@@ -121,9 +128,9 @@ locals {
       command = ["python", "-m", "pipeline.orchestrator", "--help"]
       port    = null
       size    = var.pipeline_task
-      env = local.pipeline_files_enabled ? {
+      env = merge(local.db_password_secret_env, local.pipeline_files_enabled ? {
         PIPELINE_FILES_BUCKET = aws_s3_bucket.pipeline_files[0].bucket
-      } : {}
+      } : {})
       fetch_pipeline_files = local.pipeline_files_enabled
       task_role_arn        = aws_iam_role.task.arn
     }

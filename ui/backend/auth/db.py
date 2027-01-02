@@ -4,7 +4,10 @@ import os
 from typing import AsyncGenerator
 from urllib.parse import quote_plus
 
+import asyncpg
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from pipeline.db.postgres_password import connect_asyncpg
 
 POSTGRES_HOST = os.environ.get("POSTGRES_HOST", "localhost")
 POSTGRES_PORT = os.environ.get("POSTGRES_PORT", "5432")
@@ -26,8 +29,20 @@ DATABASE_URL = (
 AUTH_DB_POOL_SIZE = int(os.environ.get("AUTH_DB_POOL_SIZE", "10"))
 AUTH_DB_MAX_OVERFLOW = int(os.environ.get("AUTH_DB_MAX_OVERFLOW", "20"))
 
+
+async def _connect() -> asyncpg.Connection:
+    """Open a connection for the engine, with the password in force now."""
+    return await connect_asyncpg(
+        host=POSTGRES_HOST,
+        port=int(POSTGRES_PORT),
+        user=POSTGRES_USER,
+        database=POSTGRES_DBNAME,
+    )
+
+
 engine = create_async_engine(
     DATABASE_URL,
+    async_creator=_connect,
     pool_size=AUTH_DB_POOL_SIZE,
     max_overflow=AUTH_DB_MAX_OVERFLOW,
     pool_pre_ping=True,
