@@ -14,6 +14,10 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 - The Azure template no longer leaves passwords in plain files. The passwords Terraform generates are only in Key Vault, and no longer in Terraform's state. The state still holds keys that Azure makes, so `deploy.sh` now refuses to keep it on your computer, and a new script, `create-state-storage.sh`, makes private Azure storage for it. `deploy.sh` also refuses keys written in `terraform.tfvars`. `generated_secrets_version` replaces every generated password, and restarts Qdrant so that it uses its new one.
 
+### Release tests
+
+- The integration tests that run before a release no longer skip themselves. The MCP and A2A tests for search, facets, document lookup and research citations ran before the test report was loaded, so they found nothing and skipped their checks; the report is now loaded before the first test that needs it. The highlighting test called an address that doesn't exist, with no API key and no model, so it skipped on every run; it now calls the highlighter as the web app does. A missing result, browser or web app now fails the test (#941).
+
 ### Dependencies
 
 - TypeScript 7.1.2 checks the web app's types, in the production build and in CI. The lint tools don't run on TypeScript 7 yet, so they keep using TypeScript 6 through Microsoft's `@typescript/typescript6` package, installed beside it. The pages people load don't change (#939).
