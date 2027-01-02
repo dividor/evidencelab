@@ -62,3 +62,48 @@ export const requestTranslation = async (
 /** The message to show for an error thrown while translating. */
 export const translationErrorMessage = (error: unknown): string =>
   error instanceof TranslationRequestError ? error.message : TRANSLATION_FAILED_MESSAGE;
+
+/** The parts of one excerpt that are translated together. */
+export interface TranslatableParts {
+  title: string;
+  text: string;
+  /** The section path, outermost heading first. */
+  headings: string[];
+}
+
+/** `headings` is the translated section path joined with " > ". */
+export interface TranslatedParts {
+  title: string;
+  text: string;
+  headings?: string;
+}
+
+/** Translate a section path as one " > " line; nothing to do without headings. */
+export const translateHeadings = async (
+  headings: string[],
+  targetLanguage: string,
+  sourceLanguage?: string
+): Promise<string | undefined> => {
+  if (!headings.length) {
+    return undefined;
+  }
+  return requestTranslation(headings.join(' > '), targetLanguage, sourceLanguage);
+};
+
+/**
+ * Translate an excerpt's title, text and section path. Search result cards
+ * and citation cards both translate through this, so they show the same
+ * parts in the chosen language. Rejects if any part fails.
+ */
+export const translateParts = async (
+  parts: TranslatableParts,
+  targetLanguage: string,
+  sourceLanguage?: string
+): Promise<TranslatedParts> => {
+  const [title, text, headings] = await Promise.all([
+    requestTranslation(parts.title, targetLanguage, sourceLanguage),
+    requestTranslation(parts.text, targetLanguage, sourceLanguage),
+    translateHeadings(parts.headings, targetLanguage, sourceLanguage),
+  ]);
+  return { title, text, headings };
+};

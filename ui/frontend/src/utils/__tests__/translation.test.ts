@@ -2,6 +2,8 @@ import {
   TRANSLATION_FAILED_MESSAGE,
   TranslationRequestError,
   requestTranslation,
+  translateHeadings,
+  translateParts,
   translationErrorMessage,
 } from '../translation';
 
@@ -91,5 +93,65 @@ describe('translationErrorMessage', () => {
     expect(translationErrorMessage(new Error('internal detail'))).toBe(
       TRANSLATION_FAILED_MESSAGE
     );
+  });
+});
+
+describe('translateParts', () => {
+  const originalFetch = global.fetch;
+
+  const echoFetch = () => {
+    const fetchMock = vi.fn(async (_url: string, init: { body: string }) => {
+      const sent = JSON.parse(init.body);
+      return jsonResponse(200, {
+        translated_text: `[${sent.target_language}] ${sent.text}`,
+      });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  };
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  test('translates the title, the text and the section path as one line', async () => {
+    const fetchMock = echoFetch();
+
+    await expect(
+      translateParts(
+        { title: 'Doc', text: 'Body', headings: ['Findings', 'Education'] },
+        'fr',
+        'en'
+      )
+    ).resolves.toEqual({
+      title: '[fr] Doc',
+      text: '[fr] Body',
+      headings: '[fr] Findings > Education',
+    });
+    const sent = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body));
+    expect(sent).toHaveLength(3);
+    expect(sent.every((body) => body.source_language === 'en')).toBe(true);
+  });
+
+  test('sends no request for an excerpt without headings', async () => {
+    const fetchMock = echoFetch();
+
+    const translated = await translateParts({ title: 'Doc', text: 'Body', headings: [] }, 'es');
+
+    expect(translated.headings).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await expect(translateHeadings([], 'es')).resolves.toBeUndefined();
+  });
+
+  test('fails as a whole when one part fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    global.fetch = vi.fn().mockResolvedValue(
+      jsonResponse(502, { detail: TRANSLATION_FAILED_MESSAGE })
+    ) as unknown as typeof fetch;
+
+    await expect(
+      translateParts({ title: 'Doc', text: 'Body', headings: [] }, 'fr')
+    ).rejects.toThrow(TRANSLATION_FAILED_MESSAGE);
   });
 });

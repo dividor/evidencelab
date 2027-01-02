@@ -12,7 +12,7 @@ The Research Assistant is an AI-powered chat interface that answers questions ab
 
 Each response includes:
 - **Structured sections** with headings that organize the findings
-- **Inline citation numbers** (e.g., 1 7 19) that reference specific document chunks
+- **Inline citation numbers** (e.g., 1 7 19) that reference specific document chunks. Hover over a number to read the cited passage in a card; the language dropdown on the card translates it (see [Reading citations](brief.md#reading-citations))
 - **An expandable References section** listing all cited documents with titles and page numbers
 - **A star rating** so you can provide feedback on response quality
 

@@ -3,12 +3,18 @@
 // references list grouped by document. Used by the Research Assistant
 // (ChatMessage) and the Brief tab so both render citations identically.
 
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { SourceReference } from '../../types/api';
-import { CitationExcerpt } from './CitationExcerpt';
+import { CitationHoverCard } from './CitationHoverCard';
+import { useCitationCard } from './useCitationCard';
+import {
+  CitationTranslationContext,
+  useCardTranslation,
+  useCitationTranslations,
+} from './useCitationTranslations';
 
 const CITATION_REGEX = /\[(\d+(?:,\s*\d+)*)\]/g;
 // A citation the API could not match to a source is written `[?n]` (n = the
@@ -149,19 +155,8 @@ const InlineCitation: React.FC<{
   // excerpt). The card re-renders from state, so it fills in while open.
   onRequestHighlight?: RequestCitationHighlight;
 }> = ({ num, source, onClick, claim, onRequestHighlight }) => {
-  const ref = useRef<HTMLAnchorElement>(null);
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [card, setCard] = useState<{ top: number; left: number } | null>(null);
-  // The excerpt is clipped until the reader asks for the rest; expanding turns
-  // the body into a scroll area (with its scrollbar) rather than a long card.
-  const [expanded, setExpanded] = useState(false);
-  const [clipped, setClipped] = useState(false);
   const [highlighting, setHighlighting] = useState(false);
   const requestedHighlight = useRef(false);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  // Whether this card's on-screen placement has been settled for this open.
-  const placedRef = useRef(false);
 
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -169,74 +164,28 @@ const InlineCitation: React.FC<{
   };
 
   const shown = source ? resolveForClaim(source, claim) : null;
-  const { section: breadcrumb, body: excerptBody } = parseSectionBreadcrumb(
-    shown?.source.text || '',
+  const { section, body } = parseSectionBreadcrumb(shown?.source.text || '');
+
+  // Nothing highlighted for this claim yet — kick off a pass for it.
+  const requestHighlight = () => {
+    if (!source || shown?.matches?.length || requestedHighlight.current) return;
+    const request = onRequestHighlight?.(source, claim);
+    if (!request) return;
+    requestedHighlight.current = true;
+    setHighlighting(true);
+    void request.then(() => setHighlighting(false), () => setHighlighting(false));
+  };
+
+  const { anchorRef, cardRef, card, show, scheduleHide, ...picker } = useCitationCard(
+    Boolean(source),
+    requestHighlight,
   );
-
-  const show = () => {
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    if (!source) return;
-    // Nothing highlighted for this claim yet — kick off a pass for it.
-    if (!shown?.matches?.length && !requestedHighlight.current) {
-      const request = onRequestHighlight?.(source, claim);
-      if (request) {
-        requestedHighlight.current = true;
-        setHighlighting(true);
-        void request.then(() => setHighlighting(false), () => setHighlighting(false));
-      }
-    }
-    const r = ref.current?.getBoundingClientRect();
-    if (!r) return;
-    // Provisional spot below the badge; the layout effect below flips it above
-    // once the real height is known and there is not room underneath.
-    const CARD_W = 360;
-    placedRef.current = false;
-    setCard({ top: r.bottom + 6, left: Math.min(r.left, window.innerWidth - CARD_W - 12) });
-  };
-  const scheduleHide = () => {
-    hideTimer.current = setTimeout(() => {
-      setCard(null);
-      setExpanded(false);
-      placedRef.current = false;
-    }, 120);
-  };
-
-  // Is there more text than the collapsed height shows? Measured after the
-  // card renders, so "Show more" only appears when it would do something.
-  useEffect(() => {
-    const el = bodyRef.current;
-    if (!card || !el) return;
-    setClipped(el.scrollHeight > el.clientHeight + 4);
-  }, [card, excerptBody, expanded]);
-
-  // Highlight enrichment re-renders these badges constantly. If the pointer is
-  // already resting on one, no pointer event fires for the new node, so the
-  // card would only appear after the user moved (or clicked). Re-open it here.
-  useEffect(() => {
-    if (card || !ref.current) return;
-    if (ref.current.matches(':hover')) show();
-  });
-
-  // Keep the card on screen: flip above the citation when it would overflow
-  // the bottom. Runs once per open (placedRef), never in a setCard→effect→
-  // setCard loop, which froze the page.
-  useLayoutEffect(() => {
-    const el = cardRef.current;
-    const anchor = ref.current;
-    if (!card || !el || !anchor || placedRef.current) return;
-    placedRef.current = true;
-    const height = el.offsetHeight;
-    const a = anchor.getBoundingClientRect();
-    const room = window.innerHeight - a.bottom - 12;
-    if (height > room && a.top > room) {
-      setCard({ top: Math.max(8, a.top - height - 6), left: card.left });
-    }
-  }, [card]);
+  const { translation, changeLanguage } = useCardTranslation(num, shown?.source, section, body);
 
   return (
     <>
       <a
-        ref={ref}
+        ref={anchorRef}
         href="#"
         className="ai-summary-citation"
         onClick={handleClick}
@@ -257,44 +206,29 @@ const InlineCitation: React.FC<{
       {card &&
         shown &&
         createPortal(
-          <div
-            ref={cardRef}
-            className="citation-hover-card"
-            style={{ top: card.top, left: card.left }}
+          <CitationHoverCard
+            cardRef={cardRef}
+            position={card}
+            num={num}
+            source={shown.source}
+            section={section}
+            body={body}
+            matches={shown.matches}
+            claim={claim}
+            highlighting={highlighting}
+            translation={translation}
+            onLanguageChange={
+              changeLanguage &&
+              ((newLang) => {
+                picker.notePicked();
+                changeLanguage(newLang);
+              })
+            }
+            onPickerOpen={picker.holdForPicker}
             onMouseEnter={show}
+            onMouseMove={picker.releasePickerHold}
             onMouseLeave={scheduleHide}
-          >
-            <div className="citation-hover-title">{shown.source.title || `Source ${num}`}</div>
-            {typeof shown.source.page === 'number' && (
-              <div className="citation-hover-meta">Page {shown.source.page}</div>
-            )}
-            {shown.source.text && (
-              <div
-                ref={bodyRef}
-                className={`citation-hover-excerpt${
-                  expanded ? ' citation-hover-excerpt-open' : ''
-                }`}
-              >
-                {breadcrumb && <div className="citation-hover-section">{breadcrumb}</div>}
-                {!shown.matches?.length && highlighting && (
-                  <div className="citation-hover-pending">
-                    <span className="brief-spinner citation-hover-spinner" />
-                    Highlighting relevant text …
-                  </div>
-                )}
-                <CitationExcerpt text={excerptBody} claim={claim} matches={shown.matches} />
-              </div>
-            )}
-            {shown.source.text && (clipped || expanded) && (
-              <button
-                type="button"
-                className="citation-hover-more"
-                onClick={() => setExpanded((v) => !v)}
-              >
-                {expanded ? 'Show less' : 'Show more'}
-              </button>
-            )}
-          </div>,
+          />,
           document.body,
         )}
     </>
@@ -414,10 +348,14 @@ export const CitedMarkdown: React.FC<{
     [sourceByIndex, onSourceClick, onRequestHighlight],
   );
 
+  const translations = useCitationTranslations();
+
   return (
-    <UnmatchedClick.Provider value={onUnmatchedClick}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
-    </UnmatchedClick.Provider>
+    <CitationTranslationContext.Provider value={translations}>
+      <UnmatchedClick.Provider value={onUnmatchedClick}>
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{content}</ReactMarkdown>
+      </UnmatchedClick.Provider>
+    </CitationTranslationContext.Provider>
   );
 };
 
