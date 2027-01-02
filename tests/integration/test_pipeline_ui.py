@@ -12,42 +12,34 @@ NOTE: These tests use the 'uneg' data source and reindex a single test document.
 import json
 import os
 import re
-import subprocess
-import sys
 import time
 import urllib.parse
-from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 import pytest
 import requests
-from dotenv import load_dotenv
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
-from qdrant_client.http.models import FieldCondition, Filter, MatchValue
 
 from pipeline.db import Database
-from pipeline.processors.scanning.scanner import _make_relative_path
 from tests.integration.markdown_reference import (
     markdown_differences,
     parsed_markdown_path,
 )
-from tests.integration.purge_test_doc import (
-    purge_test_document_data as purge_test_document_data_helper,
+from tests.integration.pipeline_report import (
+    DATA_SOURCE,
+    REPO_ROOT,
+    TEST_DATA_DIR,
+    TEST_DOCUMENT_TITLE,
 )
 
-# Load environment variables from .env
-load_dotenv()
-
 # Configuration
-DATA_SOURCE = "uneg"  # Use main data source
 DATASET_LABEL = "UN Humanitarian Evaluation Reports"
 MODEL_COMBO = "Azure Foundry"
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
 # A search can wait for the embedding and reranking models to load.
 SEARCH_TIMEOUT_SECONDS = 120
 API_KEY = os.getenv("API_SECRET_KEY")  # Get API key from environment
-RUN_PIPELINE_ON_HOST = os.getenv("RUN_PIPELINE_ON_HOST", "0") == "1"
 
 
 def get_ui_base_url():
@@ -76,12 +68,16 @@ def get_api_headers():
     return headers
 
 
-def launch_browser_or_skip(playwright):
-    """Launch Chromium or skip if Playwright browsers are not installed."""
-    try:
-        return playwright.chromium.launch(headless=True)
-    except Exception as exc:  # pragma: no cover - environment dependent
-        pytest.skip(f"Playwright browser not available: {exc}")
+def launch_browser(playwright):
+    """Launch headless Chromium. A missing browser raises, which fails the test."""
+    return playwright.chromium.launch(headless=True)
+
+
+def highlighting_model() -> Dict[str, Any]:
+    """The model the web app highlights with, for the combo these tests pick."""
+    config = json.loads((REPO_ROOT / "config.json").read_text())
+    combo = config["ui_model_combos"][MODEL_COMBO]
+    return combo["semantic_highlighting_model"]
 
 
 def dismiss_cookie_consent(page):
@@ -95,24 +91,20 @@ def dismiss_cookie_consent(page):
     page.add_init_script("localStorage.setItem('ga-consent', 'denied');")
 
 
-def ensure_ui_available_or_skip():
-    """Skip UI tests if the UI base URL is not reachable."""
-    try:
-        response = requests.get(UI_BASE_URL, timeout=3)
-        if response.status_code >= 500:
-            pytest.skip(
-                f"UI unavailable at {UI_BASE_URL} (status {response.status_code})"
-            )
-    except Exception as exc:
-        pytest.skip(f"UI unavailable at {UI_BASE_URL}: {exc}")
+def ensure_ui_available():
+    """Fail the test if the web app does not answer."""
+    response = requests.get(UI_BASE_URL, timeout=3)
+    assert (
+        response.status_code < 500
+    ), f"The web app at {UI_BASE_URL} answered {response.status_code}"
 
 
-def wait_for_results_or_skip(page, query):
-    """Wait for result cards, skip if UI does not render them in time."""
+def wait_for_results(page, query):
+    """Wait for result cards, and fail if the web app shows none in time."""
     try:
         page.wait_for_selector(".result-card", timeout=15000)
     except PlaywrightTimeoutError:
-        pytest.skip(f"No UI results rendered for query '{query}'")
+        pytest.fail(f"No UI results rendered for query '{query}'")
 
 
 def setup_api_route_interception(page):
@@ -141,285 +133,10 @@ def setup_api_route_interception(page):
 
 
 UI_BASE_URL = get_ui_base_url()
-TEST_DATA_DIR = Path(__file__).parent / "data"
-METADATA_FILE = TEST_DATA_DIR / "metadata.json"
 # The parser's markdown for the test document; see markdown_reference.py.
 MARKDOWN_REFERENCE = (
     TEST_DATA_DIR / "independent_country_programme_evaluation_liberia_4121.md"
 )
-TEST_DOCUMENT_TITLE = "Independent Country Programme Evaluation: Liberia - Main Report"
-
-
-def _fetch_doc_by_sys_filepath(
-    db: Database, sys_filepath: str
-) -> Optional[Dict[str, Any]]:
-    if not sys_filepath:
-        return None
-    return db.pg.fetch_doc_by_sys_filepath(sys_filepath)
-
-
-@pytest.fixture(scope="module")
-def test_document() -> Dict[str, Any]:
-    """Load test document metadata."""
-    with open(METADATA_FILE, "r") as f:
-        metadata = json.load(f)
-    file_path = metadata.get("file_path", "")
-    if file_path:
-        metadata["expected_sys_filepath"] = _make_relative_path(
-            str(Path(file_path).resolve())
-        )
-    else:
-        metadata["expected_sys_filepath"] = ""
-    return metadata
-
-
-@pytest.fixture(scope="module", autouse=True)
-def purge_test_document_data() -> None:
-    """Remove all docs/chunks matching the test document title."""
-    if os.getenv("SKIP_PURGE", "0") == "1":
-        print("\n🧹 SKIP_PURGE=1 - skipping integration test purge")
-        return
-    purge_test_document_data_helper(
-        data_source=DATA_SOURCE,
-        title=TEST_DOCUMENT_TITLE,
-        metadata_path=str(METADATA_FILE),
-    )
-
-
-@pytest.fixture(scope="module", autouse=True)
-def pipeline_processed(
-    test_document: Dict[str, Any], purge_test_document_data: None
-) -> Dict[str, Any]:
-    """
-    Run the pipeline on the test document and return processing results.
-
-    Steps:
-    1. If document exists, reprocess in-place (reset + reindex).
-    2. If not, run full pipeline from the test document file path.
-    3. Verify document is indexed with chunks.
-
-    Set SKIP_PIPELINE=1 env var to skip reindexing and only run tests.
-    """
-    db = Database(data_source=DATA_SOURCE)
-
-    # Check if we should skip pipeline (for test-only runs)
-    skip_pipeline = os.getenv("SKIP_PIPELINE", "0") == "1"
-
-    if skip_pipeline:
-        print("\n⏭️  SKIP_PIPELINE=1 -Using existing test document")
-        doc = _fetch_doc_by_sys_filepath(db, test_document["expected_sys_filepath"])
-        if not doc:
-            pytest.fail(
-                "SKIP_PIPELINE=1 but document not found. "
-                "Run pipeline first or unset SKIP_PIPELINE."
-            )
-        doc_id = doc["doc_id"]
-        if doc.get("sys_status") not in ["parsed", "summarized", "indexed"]:
-            pytest.fail(
-                "SKIP_PIPELINE=1 but document not properly indexed. "
-                "Run pipeline first or unset SKIP_PIPELINE."
-            )
-        print(
-            f"✅ Document already indexed with {doc.get('sys_chunk_count', 0)} chunks"
-        )
-        return {
-            "doc_id": doc_id,
-            "title": doc.get("map_title", test_document.get("title", "Unknown")),
-            "status": doc.get("sys_status"),
-            "chunk_count": doc.get("sys_chunk_count", 0),
-        }
-
-    # Reprocess existing document in-place to avoid creating new Doc entries.
-    print("\n🔁 Reprocessing existing test document...")
-    existing_doc = _fetch_doc_by_sys_filepath(
-        db, test_document["expected_sys_filepath"]
-    )
-
-    if not existing_doc:
-        report_path = str(Path(test_document["file_path"]).resolve())
-        print("\n📄 Test document not found. Running full pipeline from file path...")
-        print(f"   Report path: {report_path}")
-
-        if RUN_PIPELINE_ON_HOST:
-            if Path("/.dockerenv").exists():
-                pytest.fail(
-                    "RUN_PIPELINE_ON_HOST=1 requires running tests on the host, "
-                    "not inside Docker."
-                )
-            script_path = (
-                Path(__file__).resolve().parents[2]
-                / "scripts/pipeline/run_pipeline_host.sh"
-            )
-            pipeline_cmd = [
-                str(script_path),
-                "--data-source",
-                DATA_SOURCE,
-                "--report",
-                report_path,
-                "--skip-download",
-            ]
-            env = os.environ.copy()
-        else:
-            pipeline_cmd = [
-                sys.executable,
-                "-m",
-                "pipeline.orchestrator",
-                "--data-source",
-                DATA_SOURCE,
-                "--report",
-                report_path,
-                "--skip-download",
-            ]
-            env = os.environ.copy()
-            env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
-            env["EMBEDDING_API_URL"] = ""
-
-        start_time = time.time()
-        result = subprocess.run(pipeline_cmd, timeout=1200, env=env)
-        elapsed = time.time() - start_time
-
-        print("=" * 70)
-
-        if result.returncode != 0:
-            print(f"\n❌ Pipeline failed after {elapsed:.1f}s")
-            pytest.fail(f"Pipeline failed with return code {result.returncode}")
-
-        print(f"\n✅ Pipeline completed in {elapsed:.1f}s")
-    else:
-        existing_doc_id = existing_doc["doc_id"]
-        print(f"   Using existing document ID: {existing_doc_id}")
-
-        # Delete associated chunks to avoid duplicates on reindex
-        db.client.delete(
-            collection_name=f"chunks_{DATA_SOURCE}",
-            points_selector=Filter(
-                must=[
-                    FieldCondition(
-                        key="doc_id", match=MatchValue(value=str(existing_doc_id))
-                    )
-                ]
-            ),
-        )
-
-        # Reset status so the pipeline reprocesses the existing doc in-place
-        db.update_document(
-            existing_doc_id,
-            {
-                "sys_status": "downloaded",
-                "sys_error_message": None,
-                "is_duplicate": False,
-            },
-            wait=True,
-        )
-
-        # Run pipeline targeting the existing document ID so it is reprocessed in-place
-        print(
-            f"\n🚀 Running pipeline for test document ID: {existing_doc_id} "
-            f"({test_document['file_path']})"
-        )
-        print("=" * 70)
-        if RUN_PIPELINE_ON_HOST:
-            if Path("/.dockerenv").exists():
-                pytest.fail(
-                    "RUN_PIPELINE_ON_HOST=1 requires running tests on the host, "
-                    "not inside Docker."
-                )
-            script_path = (
-                Path(__file__).resolve().parents[2]
-                / "scripts/pipeline/run_pipeline_host.sh"
-            )
-            pipeline_cmd = [
-                str(script_path),
-                "--data-source",
-                DATA_SOURCE,
-                "--file-id",
-                str(existing_doc_id),
-                "--skip-download",
-                "--skip-scan",
-            ]
-            env = os.environ.copy()
-        else:
-            pipeline_cmd = [
-                sys.executable,
-                "-m",
-                "pipeline.orchestrator",
-                "--data-source",
-                DATA_SOURCE,
-                "--file-id",
-                str(existing_doc_id),
-                "--skip-download",
-                "--skip-scan",
-            ]
-            env = os.environ.copy()
-            env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
-            env["EMBEDDING_API_URL"] = ""
-
-        start_time = time.time()
-        result = subprocess.run(pipeline_cmd, timeout=1200, env=env)
-        elapsed = time.time() - start_time
-
-        print("=" * 70)
-
-        if result.returncode != 0:
-            print(f"\n❌ Pipeline failed after {elapsed:.1f}s")
-            pytest.fail(f"Pipeline failed with return code {result.returncode}")
-
-        print(f"\n✅ Pipeline completed in {elapsed:.1f}s")
-
-    # Find the document by filepath (should be same ID)
-    print(f"\n🔍 Verifying document by filepath: {test_document['file_path']}")
-
-    doc_payload = _fetch_doc_by_sys_filepath(db, test_document["expected_sys_filepath"])
-    if not doc_payload:
-        pytest.fail(
-            "Document not found with filepath: "
-            f"{test_document['expected_sys_filepath']}"
-        )
-
-    # Get the document ID (should match existing_doc_id)
-    assigned_doc_id = doc_payload["doc_id"]
-
-    print(f"✅ Found document with ID: {assigned_doc_id}")
-    print(f"   Status: {doc_payload.get('sys_status')}")
-    print(f"   Title: {doc_payload.get('map_title', 'N/A')[:60]}...")
-
-    # Verify document was processed
-    if doc_payload.get("sys_status") not in [
-        "parsed",
-        "summarized",
-        "indexing",
-        "indexed",
-    ]:
-        pytest.fail(
-            f"Document status is '{doc_payload.get('sys_status')}', expected at least 'parsed'"
-        )
-
-    # Count chunks
-    count_response = db.client.count(
-        collection_name=f"chunks_{DATA_SOURCE}",
-        count_filter=Filter(
-            must=[
-                FieldCondition(
-                    key="doc_id", match=MatchValue(value=str(assigned_doc_id))
-                )
-            ]
-        ),
-        exact=True,
-    )
-    chunk_count = count_response.count
-
-    if chunk_count == 0:
-        pytest.fail("Test document has 0 chunks after processing")
-
-    print(f"✅ Document processed: {chunk_count} chunks")
-
-    # Return document info with the ID assigned by pipeline
-    return {
-        "doc_id": assigned_doc_id,
-        "title": doc_payload.get("map_title", test_document.get("title", "Unknown")),
-        "status": doc_payload.get("sys_status"),
-        "chunk_count": chunk_count,
-    }
 
 
 class TestPipelineIntegration:
@@ -683,9 +400,9 @@ class TestPipelineIntegration:
         )
 
         with sync_playwright() as p:
-            ensure_ui_available_or_skip()
+            ensure_ui_available()
             # Launch browser in headless mode
-            browser = launch_browser_or_skip(p)
+            browser = launch_browser(p)
             page = browser.new_page()
             setup_api_route_interception(page)
             dismiss_cookie_consent(page)
@@ -733,7 +450,7 @@ class TestPipelineIntegration:
                         break
 
                 if target_card is None:
-                    pytest.skip("No result with captions found in top results")
+                    pytest.fail("No result with captions found in top results")
 
                 # Test 1: Verify reference with superscript exists in any result
                 reference_elem = result_cards.first.locator(".result-snippet-reference")
@@ -778,7 +495,7 @@ class TestPipelineIntegration:
                 images = target_card.locator("img.table-image-thumbnail-clickable")
                 image_count = images.count()
                 if image_count < 1:
-                    pytest.skip("No images found for captioned result card")
+                    pytest.fail("No images found for captioned result card")
                 assert image_count >= 1, f"Expected >= 1 image, found {image_count}"
                 print(f"   ✓ Found {image_count} images")
 
@@ -804,9 +521,9 @@ class TestPipelineIntegration:
         )
 
         with sync_playwright() as p:
-            ensure_ui_available_or_skip()
+            ensure_ui_available()
             # Launch browser in headless mode
-            browser = launch_browser_or_skip(p)
+            browser = launch_browser(p)
             page = browser.new_page()
             setup_api_route_interception(page)
             dismiss_cookie_consent(page)
@@ -849,7 +566,7 @@ class TestPipelineIntegration:
                         break
 
                 if first_result is None or table_images is None:
-                    pytest.skip("No table images found in top results")
+                    pytest.fail("No table images found in top results")
 
                 # Wait for the first image to be visible (images load asynchronously)
                 first_table_img = table_images.first
@@ -945,8 +662,8 @@ class TestPipelineIntegration:
         )
 
         with sync_playwright() as p:
-            ensure_ui_available_or_skip()
-            browser = launch_browser_or_skip(p)
+            ensure_ui_available()
+            browser = launch_browser(p)
             page = browser.new_page()
             setup_api_route_interception(page)
             dismiss_cookie_consent(page)
@@ -956,7 +673,7 @@ class TestPipelineIntegration:
                 print(f"\n🌐 Opened UI at {url}")
                 print(f"   Searched for: {query}")
 
-                wait_for_results_or_skip(page, query)
+                wait_for_results(page, query)
                 time.sleep(2)  # Give time for all elements to render
 
                 result_cards = page.locator(".result-card")
@@ -1000,8 +717,8 @@ class TestPipelineIntegration:
         )
 
         with sync_playwright() as p:
-            ensure_ui_available_or_skip()
-            browser = launch_browser_or_skip(p)
+            ensure_ui_available()
+            browser = launch_browser(p)
             page = browser.new_page()
             setup_api_route_interception(page)
             dismiss_cookie_consent(page)
@@ -1011,7 +728,7 @@ class TestPipelineIntegration:
                 print(f"\n🌐 Opened UI at {url}")
                 print(f"   Searched for: {query}")
 
-                wait_for_results_or_skip(page, query)
+                wait_for_results(page, query)
                 time.sleep(2)  # Give time for all elements to render
 
                 first_result = page.locator(".result-card").first
@@ -1070,41 +787,31 @@ class TestPipelineIntegration:
         )
 
         with sync_playwright() as p:
-            ensure_ui_available_or_skip()
-            browser = launch_browser_or_skip(p)
+            ensure_ui_available()
+            browser = launch_browser(p)
             page = browser.new_page()
             setup_api_route_interception(page)
             dismiss_cookie_consent(page)
 
             try:
-                # Pre-flight: verify the /highlight API is functional before
-                # running the full UI test.  The endpoint depends on an LLM
-                # (Azure OpenAI) which may be unavailable in CI.
-                api_base = os.environ.get("API_BASE_URL", "http://api:8000")
-                try:
-                    preflight = requests.post(
-                        f"{api_base}/api/highlight",
-                        json={
-                            "query": query,
-                            "text": "The government capacity programme was effective.",
-                            "highlight_type": "semantic",
-                            "semantic_threshold": 0.4,
-                        },
-                        timeout=30,
-                    )
-                    preflight_ok = (
-                        preflight.status_code == 200
-                        and len(preflight.json().get("matches", [])) > 0
-                    )
-                except Exception as exc:
-                    print(f"   ⚠ Highlight API preflight failed: {exc}")
-                    preflight_ok = False
-
-                if not preflight_ok:
-                    pytest.skip(
-                        "Highlight API unavailable or returned no matches "
-                        "(LLM endpoint likely unreachable in CI)"
-                    )
+                # Ask the highlighter directly first, so a failure says whether
+                # the API or the page is at fault.
+                response = requests.post(
+                    f"{API_BASE_URL}/highlight",
+                    json={
+                        "query": query,
+                        "text": "The government capacity programme was effective.",
+                        "highlight_type": "semantic",
+                        "semantic_threshold": 0.4,
+                        "semantic_model_config": highlighting_model(),
+                    },
+                    headers=get_api_headers(),
+                    timeout=60,
+                )
+                assert (
+                    response.status_code == 200
+                ), f"/highlight answered {response.status_code}: {response.text}"
+                assert response.json()["matches"], "/highlight found no matches"
 
                 page.goto(url, wait_until="networkidle")
                 print(f"\n🌐 Opened UI at {url}")
@@ -1236,7 +943,7 @@ class TestPipelineIntegration:
         )
 
         with sync_playwright() as p:
-            browser = launch_browser_or_skip(p)
+            browser = launch_browser(p)
             page = browser.new_page()
             setup_api_route_interception(page)
             dismiss_cookie_consent(page)
@@ -1294,7 +1001,7 @@ class TestPipelineIntegration:
             finally:
                 browser.close()
 
-    def test_search_health_keyword_boost(self):
+    def test_search_health_keyword_boost(self, pipeline_processed: Dict[str, Any]):
         """
         Test: Search for 'health' returns results containing the word 'health'.
         Verifies that short query keyword boost works correctly.
@@ -1433,7 +1140,7 @@ class TestPipelineIntegration:
         print(f"\n✅ No duplicate chunks ({len(chunks)} total, all unique)")
 
     def test_parsed_markdown_matches_reference(
-        self, pipeline_processed: Dict[str, Any], test_document: Dict[str, Any]
+        self, pipeline_processed: Dict[str, Any]
     ):
         """
         Test: The parsed markdown is exactly the stored reference.
@@ -1443,7 +1150,8 @@ class TestPipelineIntegration:
         diff, rerun with UPDATE_MARKDOWN_REFERENCE=1 and commit the new file.
         """
         db = Database(data_source=DATA_SOURCE)
-        doc = _fetch_doc_by_sys_filepath(db, test_document["expected_sys_filepath"])
+        doc_id = str(pipeline_processed["doc_id"])
+        doc = db.pg.fetch_docs([doc_id]).get(doc_id)
         assert doc, "Test document not found in the database"
         markdown = parsed_markdown_path(doc["sys_parsed_folder"]).read_text(
             encoding="utf-8"

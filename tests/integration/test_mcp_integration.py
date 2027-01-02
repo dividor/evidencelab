@@ -206,13 +206,12 @@ class TestMCPIntegration:
                 len(tool["description"]) > 50
             ), f"{tool['name']} description too short"
 
-    def test_search_tool_returns_results(self):
+    def test_search_tool_returns_results(self, pipeline_processed):
         """Search returns results from ingested test data."""
         result = _tool_call("search", {"query": "health", "limit": 5})
         assert "total" in result
         assert "results" in result
-        if result["total"] == 0:
-            pytest.skip("No indexed documents — skipping result data assertions")
+        assert result["total"] > 0, "The processed test report was not found"
         first = result["results"][0]
         assert "text" in first
         assert "title" in first
@@ -233,33 +232,29 @@ class TestMCPIntegration:
         assert "total" in result
         assert "results" in result
 
-    def test_search_with_facets(self):
+    def test_search_with_facets(self, pipeline_processed):
         """Search with include_facets returns facet data."""
         result = _tool_call(
             "search",
             {"query": "health", "limit": 1, "include_facets": True},
         )
         assert "facets" in result
-        if not result["facets"]:
-            pytest.skip("No indexed documents — skipping facet data assertions")
-        # At least one facet should have values
-        for field, values in result["facets"].items():
-            if values:
-                assert "value" in values[0]
-                assert "count" in values[0]
-                break
+        filled = [values for values in result["facets"].values() if values]
+        assert filled, "No facet has any values"
+        for values in filled:
+            assert "value" in values[0]
+            assert "count" in values[0]
 
     def test_search_no_facets_by_default(self):
         """Search without include_facets returns no facets."""
         result = _tool_call("search", {"query": "health", "limit": 1})
         assert result.get("facets") is None
 
-    def test_get_document(self):
+    def test_get_document(self, pipeline_processed):
         """get_document returns metadata for a known doc_id."""
         # First search to get a doc_id
         search_result = _tool_call("search", {"query": "health", "limit": 1})
-        if search_result["total"] == 0:
-            pytest.skip("No documents to test with")
+        assert search_result["total"] > 0, "The processed test report was not found"
         doc_id = search_result["results"][0]["doc_id"]
 
         result = _tool_call("get_document", {"doc_id": doc_id})
