@@ -6,17 +6,17 @@ All notable changes to Evidence Lab will be documented in this file.
 
 Changes merged to `main` since the last release. Each pull request adds its own lines here, and anything people running Evidence Lab must do when they upgrade goes under Upgrade Notes. At release, this section becomes the version's entry, and a release can't be tagged while this section still lists changes.
 
-### Upgrade Notes
+## [1.7.3] - 2027-01-01
 
-- **Azure deployments:** use Terraform 1.11 or later. Before the next deploy, move Terraform's state into private storage: run `deploy/azure/scripts/create-state-storage.sh` and follow what it prints. Then run `deploy/azure/scripts/deploy.sh`, not `terraform apply`, so that the existing passwords are kept. If `terraform.tfvars` sets `provider_secrets` or `qdrant_api_key`, take them out and set `TF_VAR_provider_secrets` or `TF_VAR_qdrant_api_key` instead. The `api_secret_key` Terraform output is gone: read `api-secret-key` from Key Vault.
+Evidence Lab 1.7.3 makes cloud deployments safer and steadier. On AWS, the site keeps working when the database password changes, instead of losing its database for about five minutes. On Azure, generated passwords are kept only in Key Vault and no longer in Terraform's files. The release also updates the packages that read PDFs and removes one that nothing used, and the tests that run before each release no longer skip any checks. Read the Upgrade Notes before upgrading an Azure deployment.
 
 ### Security
 
-- The Azure template no longer leaves passwords in plain files. The passwords Terraform generates are only in Key Vault, and no longer in Terraform's state. The state still holds keys that Azure makes, so `deploy.sh` now refuses to keep it on your computer, and a new script, `create-state-storage.sh`, makes private Azure storage for it. `deploy.sh` also refuses keys written in `terraform.tfvars`. `generated_secrets_version` replaces every generated password, and restarts Qdrant so that it uses its new one.
+- The Azure template no longer leaves passwords in plain files. The passwords Terraform generates are only in Key Vault, and no longer in Terraform's state. The state still holds keys that Azure makes, so `deploy.sh` now refuses to keep it on your computer, and a new script, `create-state-storage.sh`, makes private Azure storage for it. `deploy.sh` also refuses keys written in `terraform.tfvars`. `generated_secrets_version` replaces every generated password, and restarts Qdrant so that it uses its new one (#937).
 
 ### Fixed
 
-- **AWS deployments:** the site keeps working when RDS changes the database password. Until now, running services were refused by the database for about five minutes after each change, until they had restarted. They now read the new password from Secrets Manager as soon as the old one is refused. Deploy with this version's template to get the permission and the setting this needs.
+- **AWS deployments:** the site keeps working when RDS changes the database password. Until now, running services were refused by the database for about five minutes after each change, until they had restarted. They now read the new password from Secrets Manager as soon as the old one is refused. Deploy with this version's template to get the permission and the setting this needs (#942).
 
 ### Release tests
 
@@ -27,6 +27,22 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 - TypeScript 7.1.2 checks the web app's types, in the production build and in CI. The lint tools don't run on TypeScript 7 yet, so they keep using TypeScript 6 through Microsoft's `@typescript/typescript6` package, installed beside it. The pages people load don't change (#939).
 - docling-hierarchical-pdf 0.2.0, which sets the levels of PDF headings. Since 0.1.6 it also turned numbered paragraphs and list items into headings, so Evidence Lab stayed on 0.1.2; it now uses the new version with that step turned off, and numbered lists stay lists (#940). Parsed before and after, two of four evaluation reports gave exactly the same headings and passages. In the other two, the same headings were found at different levels, because the new version also counts headings that appear several times. In one, chapters moved from the top level to just under the report's title, so search passages now show the title above the chapter. No text was lost. Documents already processed keep their headings until they are processed again.
 - Removed pdfplumber, and pdfminer.six with it. Nothing in Evidence Lab used it: Docling reads the PDFs. Its newer releases need pypdfium2 5 and Evidence Lab keeps pypdfium2 4.30.0, so every Dependabot update to it failed to install (#893). No other package version changed (#938).
+- Dependabot updates. Document parsing: docling 2.159.2, docling-core 2.110.0 and docling-parse 7.29.1 (#933, #934, #936). Web app: axios 1.23.0, plotly.js 4.4.0, @vitejs/plugin-react 6.4.0 and minimatch 11.0.31 (#927, #929, #928, #920). Base images: Python 3.12 for the API and the embedding server, and Go for the Postgres image (#925, #930, #931). Notebooks: openai 3.76.1 (#932).
+
+### Upgrade Notes
+
+**Breaking changes: check these before you upgrade.**
+
+- **Azure deployments:** use Terraform 1.11 or later. Before the next deploy, move Terraform's state into private storage: run `deploy/azure/scripts/create-state-storage.sh` and follow what it prints. Then run `deploy/azure/scripts/deploy.sh`, not `terraform apply`, so that the existing passwords are kept. If `terraform.tfvars` sets `provider_secrets` or `qdrant_api_key`, take them out and set `TF_VAR_provider_secrets` or `TF_VAR_qdrant_api_key` instead. The `api_secret_key` Terraform output is gone: read `api-secret-key` from Key Vault (#937).
+
+**Other changes you may notice**
+
+- **AWS deployments:** apply this version's Terraform template as well as its image. The template gives the services permission to read the new database password (#942).
+- **Documents processed from now on** can have some headings at a different level than before. Documents already processed don't change until they are processed again (#940).
+
+**Migrations, settings and dependencies**
+
+- New optional environment variable `POSTGRES_PASSWORD_SECRET_ARN`, which the AWS template sets by itself (#942). New Azure template setting `generated_secrets_version` (#937). There are no new database migrations.
 
 ## [1.7.2] - 2026-12-30
 
