@@ -291,7 +291,7 @@ class TestA2AIntegration:
         assert "error" in data
         assert data["error"]["code"] == -32004  # A2A_UNSUPPORTED_OPERATION
 
-    def test_research_task_returns_summary_and_citations(self):
+    def test_research_task_returns_summary_and_citations(self, pipeline_processed):
         """tasks/send with research skill returns a synthesised summary with citations."""
         data = _a2a_call(
             "tasks/send",
@@ -326,7 +326,7 @@ class TestA2AIntegration:
         summary = text_parts[0]["text"]
         assert len(summary) > 50, "Summary text should be substantive, not empty"
 
-        # Must contain a data part (always present; citations list may be empty if no data)
+        # Must contain a data part with the citations
         data_parts = [p for p in artifact["parts"] if p.get("type") == "data"]
         assert data_parts, "Research artifact must include a structured data part"
         research_data = data_parts[0]["data"]
@@ -336,13 +336,7 @@ class TestA2AIntegration:
         citations = research_data["citations"]
         assert isinstance(citations, list)
 
-        # Citation data-quality assertions require indexed documents in Qdrant
-        if not citations:
-            import pytest as _pytest
-
-            _pytest.skip(
-                "No indexed documents available — skipping citation assertions"
-            )
+        assert citations, "The answer cites nothing from the processed test report"
 
         # Each citation should carry basic document metadata
         first_cit = citations[0]

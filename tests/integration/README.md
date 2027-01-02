@@ -141,22 +141,16 @@ docker compose exec pipeline python -m playwright install-deps
 
 ## Test Fixtures
 
-### `test_document` (module-scoped)
-Loads document metadata from `metadata.json`.
+### `pipeline_processed` (once per test run)
+In `conftest.py`, with the work in `pipeline_report.py`. It loads the test report before the first test that asks for it, whichever file that test is in:
+1. Removes documents with the report's title
+2. Runs the whole pipeline on the report: parse, chunk, summarize, tag, index
+3. Checks that the report was stored with at least one chunk
+4. Returns the document's ID, title, status and chunk count
 
-### `pipeline_processed` (module-scoped)
-Reindexes the test document:
-1. Verifies document exists and is parsed
-2. Deletes existing chunks for the document
-3. Resets status to 'parsed'
-4. Runs orchestrator: `--skip-download --skip-scan --skip-parse --skip-summarize`
-5. Verifies document reaches `status="indexed"`
-6. Returns document ID, status, and chunk count
+**Every test that searches for documents must ask for this fixture.** The files run in alphabetical order, so a test without it can run before the report is loaded.
 
-**Why module-scoped?**
-- Indexing takes ~2 minutes
-- All tests use same indexed document
-- Reduces test time from 10min → 2min
+**Tests here never skip.** They block a release, so a test that can't check anything must fail. `tests/unit/test_integration_tests_never_skip.py` enforces this.
 
 ## Environment Variables
 

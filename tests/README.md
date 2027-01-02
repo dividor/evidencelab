@@ -169,8 +169,7 @@ rendering behavior end-to-end.
 - Fast execution
 
 ### Integration Tests
-- `test_document`: Loads test metadata
-- `pipeline_processed`: Runs full pipeline once unless `SKIP_PIPELINE=1`
+- `pipeline_processed`: Loads the test report once, before the first test that needs it, unless `SKIP_PIPELINE=1`
 - Cleanup automatic before each test run
 
 ## Key Changes

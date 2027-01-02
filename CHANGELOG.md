@@ -18,6 +18,10 @@ Changes merged to `main` since the last release. Each pull request adds its own 
 
 - **AWS deployments:** the site keeps working when RDS changes the database password. Until now, running services were refused by the database for about five minutes after each change, until they had restarted. They now read the new password from Secrets Manager as soon as the old one is refused. Deploy with this version's template to get the permission and the setting this needs.
 
+### Release tests
+
+- The integration tests that run before a release no longer skip themselves. The MCP and A2A tests for search, facets, document lookup and research citations ran before the test report was loaded, so they found nothing and skipped their checks; the report is now loaded before the first test that needs it. The highlighting test called an address that doesn't exist, with no API key and no model, so it skipped on every run; it now calls the highlighter as the web app does. A missing result, browser or web app now fails the test (#941).
+
 ### Dependencies
 
 - TypeScript 7.1.2 checks the web app's types, in the production build and in CI. The lint tools don't run on TypeScript 7 yet, so they keep using TypeScript 6 through Microsoft's `@typescript/typescript6` package, installed beside it. The pages people load don't change (#939).
